@@ -1,12 +1,12 @@
 module github.com/ahmedtd/gogames
 
-go 1.26.0
+go 1.27.0
 
 require (
 	github.com/barnex/fmath v0.0.0-20150108074215-ec9671f295c2
-	github.com/gogpu/gogpu v0.55.1
-	github.com/gogpu/gputypes v0.9.2
-	github.com/gogpu/wgpu v0.35.5
+	github.com/gogpu/gogpu v0.56.4
+	github.com/gogpu/gputypes v0.9.3
+	github.com/gogpu/wgpu v0.35.12
 	github.com/google/go-cmp v0.6.0
 	github.com/google/subcommands v1.2.0
 	github.com/hajimehoshi/ebiten/v2 v2.8.5
@@ -20,10 +20,10 @@ require (
 	github.com/ebitengine/hideconsole v1.0.0 // indirect
 	github.com/ebitengine/purego v0.8.0 // indirect
 	github.com/go-text/typesetting v0.2.0 // indirect
-	github.com/go-webgpu/goffi v0.6.8 // indirect
-	github.com/go-webgpu/webgpu v0.5.5 // indirect
-	github.com/gogpu/gpucontext v0.32.0 // indirect
-	github.com/gogpu/naga v0.22.7 // indirect
+	github.com/go-webgpu/goffi v0.6.10 // indirect
+	github.com/go-webgpu/webgpu v0.6.2 // indirect
+	github.com/gogpu/gpucontext v0.32.3 // indirect
+	github.com/gogpu/naga v0.22.9 // indirect
 	github.com/jezek/xgb v1.1.1 // indirect
 	golang.org/x/image v0.20.0 // indirect
 	golang.org/x/mod v0.26.0 // indirect

@@ -48,7 +48,7 @@ func run() error {
 			WithContinuousRender(true).
 			WithGraphicsAPI(types.GraphicsAPIVulkan).
 			WithRequiredFeatures(gputypes.Features(gputypes.FeatureRayQuery)),
-		//WithRequiredLimits(wgpu.LimitsWithMinimumAccelerationStructureValues(gputypes.DefaultLimits())),
+		//WithRequiredLimits(gputypes.DefaultLimits().UsingMinimumSupportedAccelerationStructureValues()),
 	)
 
 	// TODO: WGPU state needs to be constructed on demand since the device

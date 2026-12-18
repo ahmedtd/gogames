@@ -2,6 +2,5 @@ go 1.27.4
 
 use (
 	.
-	../go-wgpu
-	../gogpu
+	../workspaces/wgpu-rayquery/go-wgpu
 )
