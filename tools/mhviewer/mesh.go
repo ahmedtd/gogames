@@ -177,26 +177,27 @@ type topology struct {
 	indices []uint32 // triangles over GPU vertices
 }
 
-// bodyTopology draws the skin untextured, one GPU vertex per position.
+// bodyTopology draws the base skin with its UVs.
 func bodyTopology(model *mh.Model) *topology {
-	t := &topology{}
-	for _, q := range model.BodyQuads {
-		t.polys = append(t.polys, q[:])
+	faces := make([][]int32, len(model.BodyQuads))
+	faceUVs := make([][]int32, len(model.BodyQuads))
+	for i := range model.BodyQuads {
+		faces[i] = model.BodyQuads[i][:]
+		faceUVs[i] = model.BodyQuadUVs[i][:]
 	}
-	for i := range model.BodyVerts {
-		t.src = append(t.src, int32(i))
-	}
-	t.uvs = make([][2]float32, model.BodyVerts)
-	for _, tri := range model.Triangles() {
-		t.indices = append(t.indices, uint32(tri[0]), uint32(tri[1]), uint32(tri[2]))
-	}
-	return t
+	return uvTopology(faces, faceUVs, model.Base.UVs)
 }
 
-// proxyTopology makes one GPU vertex per distinct (position, UV) pair.
-// OBJ UVs have v up; textures have v down.
+// proxyTopology draws a proxy mesh with its UVs.
 func proxyTopology(p *mh.Proxy) *topology {
-	t := &topology{polys: p.Faces}
+	return uvTopology(p.Faces, p.FaceUVs, p.UVs)
+}
+
+// uvTopology makes one GPU vertex per distinct (position, UV) pair, and
+// fans the polygons into triangles. OBJ UVs have v up; textures have v
+// down.
+func uvTopology(faces, faceUVs [][]int32, uvs [][2]float64) *topology {
+	t := &topology{polys: faces}
 	ids := map[[2]int32]uint32{}
 	vertex := func(v, uv int32) uint32 {
 		k := [2]int32{v, uv}
@@ -207,16 +208,18 @@ func proxyTopology(p *mh.Proxy) *topology {
 		ids[k] = id
 		t.src = append(t.src, v)
 		var c [2]float32
-		if int(uv) < len(p.UVs) {
-			c = [2]float32{float32(p.UVs[uv][0]), float32(1 - p.UVs[uv][1])}
+		if uv >= 0 && int(uv) < len(uvs) {
+			c = [2]float32{float32(uvs[uv][0]), float32(1 - uvs[uv][1])}
 		}
 		t.uvs = append(t.uvs, c)
 		return id
 	}
-	tris, uvTris := p.Triangles()
-	for i, tri := range tris {
-		for k := range 3 {
-			t.indices = append(t.indices, vertex(tri[k], uvTris[i][k]))
+	for fi, f := range faces {
+		fu := faceUVs[fi]
+		for k := 1; k+1 < len(f); k++ {
+			for _, c := range [3]int{0, k, k + 1} {
+				t.indices = append(t.indices, vertex(f[c], fu[c]))
+			}
 		}
 	}
 	return t

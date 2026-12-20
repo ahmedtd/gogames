@@ -123,28 +123,29 @@ func parseV3(fs []string) (V3, error) {
 	return v, nil
 }
 
-// GroupQuads returns the quads of the named group.
-func (b *Base) GroupQuads(name string) [][4]int32 {
+// GroupQuads returns the quads of the named group, and their UV indices.
+func (b *Base) GroupQuads(name string) (quads, uvs [][4]int32) {
 	gi := int16(-1)
 	for i, g := range b.Groups {
 		if g == name {
 			gi = int16(i)
 		}
 	}
-	var out [][4]int32
 	for i, q := range b.Quads {
 		if b.QuadGroup[i] == gi {
-			out = append(out, q)
+			quads = append(quads, q)
+			uvs = append(uvs, b.QuadUVs[i])
 		}
 	}
-	return out
+	return quads, uvs
 }
 
 // BodyVertexCount is the number of leading vertices used by the body group
 // (hm08 stores the skin vertices first).
 func (b *Base) BodyVertexCount() int {
 	n := int32(0)
-	for _, q := range b.GroupQuads(BodyGroup) {
+	quads, _ := b.GroupQuads(BodyGroup)
+	for _, q := range quads {
 		for _, v := range q {
 			n = max(n, v+1)
 		}

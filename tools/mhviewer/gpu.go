@@ -56,6 +56,8 @@ type gpuMesh struct {
 	nindex     uint32
 	bindGroup  *wgpu.BindGroup
 	visible    bool
+	tex        *wgpu.Texture
+	texSize    image.Point
 }
 
 func newRenderer(device *wgpu.Device, queue *wgpu.Queue, format gputypes.TextureFormat) (*renderer, error) {
@@ -206,9 +208,16 @@ func (r *renderer) addMesh(label string, nverts int, indices []uint32, mat mater
 		img = image.NewRGBA(image.Rect(0, 0, 1, 1))
 		copy(img.Pix, []byte{255, 255, 255, 255})
 	}
-	view, err := r.uploadTexture(label, img)
-	if err != nil {
+	m.texSize = img.Bounds().Size()
+	if m.tex, err = r.createTexture(label, m.texSize); err != nil {
 		return nil, fmt.Errorf("%s texture: %w", label, err)
+	}
+	if err := r.writeTexture(m.tex, img); err != nil {
+		return nil, fmt.Errorf("%s texture: %w", label, err)
+	}
+	view, err := r.device.CreateTextureView(m.tex, nil)
+	if err != nil {
+		return nil, err
 	}
 	if m.bindGroup, err = r.device.CreateBindGroup(&wgpu.BindGroupDescriptor{
 		Layout: r.materialBGL,
@@ -224,23 +233,39 @@ func (r *renderer) addMesh(label string, nverts int, indices []uint32, mat mater
 	return m, nil
 }
 
-// uploadTexture uploads an sRGB image with a full mip chain.
-func (r *renderer) uploadTexture(label string, img *image.RGBA) (*wgpu.TextureView, error) {
-	levels := mipChain(img)
-	b := img.Bounds()
-	tex, err := r.device.CreateTexture(&wgpu.TextureDescriptor{
+// mipLevels is the length of a full mip chain for size.
+func mipLevels(size image.Point) int {
+	n := 1
+	for w, h := size.X, size.Y; w > 1 || h > 1; w, h = max(1, w/2), max(1, h/2) {
+		n++
+	}
+	return n
+}
+
+// createTexture makes an sRGB texture with room for a full mip chain.
+func (r *renderer) createTexture(label string, size image.Point) (*wgpu.Texture, error) {
+	return r.device.CreateTexture(&wgpu.TextureDescriptor{
 		Label:         label,
-		Size:          wgpu.Extent3D{Width: uint32(b.Dx()), Height: uint32(b.Dy()), DepthOrArrayLayers: 1},
-		MipLevelCount: uint32(len(levels)),
+		Size:          wgpu.Extent3D{Width: uint32(size.X), Height: uint32(size.Y), DepthOrArrayLayers: 1},
+		MipLevelCount: uint32(mipLevels(size)),
 		SampleCount:   1,
 		Dimension:     gputypes.TextureDimension2D,
 		Format:        gputypes.TextureFormatRGBA8UnormSrgb,
 		Usage:         gputypes.TextureUsageTextureBinding | gputypes.TextureUsageCopyDst,
 	})
-	if err != nil {
-		return nil, err
+}
+
+// updateTexture replaces a mesh's texture image, which must keep its size.
+func (r *renderer) updateTexture(m *gpuMesh, img *image.RGBA) error {
+	if img.Bounds().Size() != m.texSize {
+		return fmt.Errorf("texture is %v, not %v", img.Bounds().Size(), m.texSize)
 	}
-	for l, m := range levels {
+	return r.writeTexture(m.tex, img)
+}
+
+// writeTexture uploads img and its mip chain.
+func (r *renderer) writeTexture(tex *wgpu.Texture, img *image.RGBA) error {
+	for l, m := range mipChain(img) {
 		w, h := m.Bounds().Dx(), m.Bounds().Dy()
 		if err := r.queue.WriteTexture(
 			&wgpu.ImageCopyTexture{Texture: tex, MipLevel: uint32(l), Aspect: gputypes.TextureAspectAll},
@@ -248,10 +273,10 @@ func (r *renderer) uploadTexture(label string, img *image.RGBA) (*wgpu.TextureVi
 			&wgpu.ImageDataLayout{BytesPerRow: uint32(4 * w), RowsPerImage: uint32(h)},
 			&wgpu.Extent3D{Width: uint32(w), Height: uint32(h), DepthOrArrayLayers: 1},
 		); err != nil {
-			return nil, fmt.Errorf("mip %d: %w", l, err)
+			return fmt.Errorf("mip %d: %w", l, err)
 		}
 	}
-	return r.device.CreateTextureView(tex, nil)
+	return nil
 }
 
 // mipChain returns img and its successive 2x box-filtered reductions down

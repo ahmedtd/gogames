@@ -1,0 +1,198 @@
+{
+  "skins": {
+    "middleage_african_female": {
+      "melanin": 0.2587858009341771,
+      "hemoglobin": 0.02,
+      "color": [
+        105,
+        60,
+        42
+      ]
+    },
+    "middleage_african_male": {
+      "melanin": 0.26261241891378306,
+      "hemoglobin": 0.02,
+      "color": [
+        99,
+        61,
+        41
+      ]
+    },
+    "middleage_asian_female": {
+      "melanin": 0.01380708951614297,
+      "hemoglobin": 0.02,
+      "color": [
+        218,
+        176,
+        145
+      ]
+    },
+    "middleage_asian_male": {
+      "melanin": 0.025327629459370053,
+      "hemoglobin": 0.02,
+      "color": [
+        211,
+        165,
+        135
+      ]
+    },
+    "middleage_caucasian_female": {
+      "melanin": 0.019734342816746527,
+      "hemoglobin": 0.02,
+      "color": [
+        212,
+        170,
+        141
+      ]
+    },
+    "middleage_caucasian_male": {
+      "melanin": 0.027795108896932416,
+      "hemoglobin": 0.02,
+      "color": [
+        208,
+        163,
+        133
+      ]
+    },
+    "old_african_female": {
+      "melanin": 0.31014385234516073,
+      "hemoglobin": 0.02,
+      "color": [
+        101,
+        44,
+        25
+      ]
+    },
+    "old_african_male": {
+      "melanin": 0.2757811938688086,
+      "hemoglobin": 0.02,
+      "color": [
+        105,
+        58,
+        35
+      ]
+    },
+    "old_asian_female": {
+      "melanin": 0.04556036474487416,
+      "hemoglobin": 0.02,
+      "color": [
+        206,
+        151,
+        115
+      ]
+    },
+    "old_asian_male": {
+      "melanin": 0.0864876639278167,
+      "hemoglobin": 0.02,
+      "color": [
+        191,
+        125,
+        90
+      ]
+    },
+    "old_caucasian_female": {
+      "melanin": 0.008889097182032419,
+      "hemoglobin": 0.02,
+      "color": [
+        216,
+        177,
+        153
+      ]
+    },
+    "old_caucasian_male": {
+      "melanin": 0.0110243999044166,
+      "hemoglobin": 0.02,
+      "color": [
+        230,
+        180,
+        144
+      ]
+    },
+    "young_african_female": {
+      "melanin": 0.25626574990044076,
+      "hemoglobin": 0.02,
+      "color": [
+        104,
+        60,
+        43
+      ]
+    },
+    "young_african_male": {
+      "melanin": 0.2812317843035107,
+      "hemoglobin": 0.02,
+      "color": [
+        85,
+        54,
+        37
+      ]
+    },
+    "young_asian_female": {
+      "melanin": 0.024118214677253388,
+      "hemoglobin": 0.02,
+      "color": [
+        215,
+        168,
+        133
+      ]
+    },
+    "young_asian_male": {
+      "melanin": 0.03413624971350317,
+      "hemoglobin": 0.02,
+      "color": [
+        201,
+        157,
+        130
+      ]
+    },
+    "young_caucasian_female": {
+      "melanin": 0.020322273915060925,
+      "hemoglobin": 0.02,
+      "color": [
+        213,
+        169,
+        140
+      ]
+    },
+    "young_caucasian_female2": {
+      "melanin": 0.025451857475200335,
+      "hemoglobin": 0.02,
+      "color": [
+        214,
+        163,
+        135
+      ]
+    },
+    "young_caucasian_male": {
+      "melanin": 0.02296655042870121,
+      "hemoglobin": 0.02,
+      "color": [
+        222,
+        166,
+        134
+      ]
+    },
+    "young_caucasian_male2": {
+      "melanin": 0.03430368261821296,
+      "hemoglobin": 0.02,
+      "color": [
+        201,
+        157,
+        130
+      ]
+    }
+  },
+  "ethnicities": {
+    "african": {
+      "melanin": 0.2735414109910926,
+      "hemoglobin": 0.02
+    },
+    "asian": {
+      "melanin": 0.032294842272659226,
+      "hemoglobin": 0.02
+    },
+    "caucasian": {
+      "melanin": 0.019614014629583617,
+      "hemoglobin": 0.02
+    }
+  }
+}

@@ -106,7 +106,7 @@ var (
 
 type row struct {
 	header string
-	mod    int // index into Modifiers.List, or -1 for a header
+	mod    *mh.Modifier // nil for a header
 }
 
 type rect struct{ x0, y0, x1, y1 int }
@@ -115,11 +115,16 @@ func (r rect) contains(x, y int) bool { return x >= r.x0 && x < r.x1 && y >= r.y
 
 // panel is the slider UI. It holds no GPU state: render draws into img and
 // the caller uploads it.
+//
+// Sliders are MakeHuman modifiers, plus extra sliders the viewer adds
+// (shaped as modifiers too) whose values sit in the same Values under
+// their own IDs.
 type panel struct {
-	mods *mh.Modifiers
-	tabs []string
-	tab  int
-	rows map[string][]row
+	mods  *mh.Modifiers
+	extra []mh.Modifier
+	tabs  []string
+	tab   int
+	rows  map[string][]row
 
 	m        *metrics
 	tabRects []rect
@@ -127,27 +132,47 @@ type panel struct {
 	scroll   int
 	h        int
 
-	drag  int // modifier being dragged, or -1
+	drag  *mh.Modifier // slider being dragged, or nil
 	dirty bool
 	img   *image.RGBA
 	info  []string
 }
 
-func newPanel(mods *mh.Modifiers) *panel {
-	p := &panel{mods: mods, rows: map[string][]row{}, drag: -1, dirty: true}
+func newPanel(mods *mh.Modifiers, extra []mh.Modifier) *panel {
+	p := &panel{mods: mods, extra: extra, rows: map[string][]row{}, dirty: true}
 	lastSection := map[string]string{}
-	for i := range mods.List {
-		m := &mods.List[i]
+	for _, m := range p.all() {
 		if _, ok := p.rows[m.Tab]; !ok {
 			p.tabs = append(p.tabs, m.Tab)
 		}
 		if lastSection[m.Tab] != m.Section || len(p.rows[m.Tab]) == 0 {
-			p.rows[m.Tab] = append(p.rows[m.Tab], row{header: capitalize(m.Section), mod: -1})
+			p.rows[m.Tab] = append(p.rows[m.Tab], row{header: capitalize(m.Section)})
 			lastSection[m.Tab] = m.Section
 		}
-		p.rows[m.Tab] = append(p.rows[m.Tab], row{mod: i})
+		p.rows[m.Tab] = append(p.rows[m.Tab], row{mod: m})
 	}
 	return p
+}
+
+// all returns every slider: the modifiers, then the extras.
+func (p *panel) all() []*mh.Modifier {
+	var out []*mh.Modifier
+	for i := range p.mods.List {
+		out = append(out, &p.mods.List[i])
+	}
+	for i := range p.extra {
+		out = append(out, &p.extra[i])
+	}
+	return out
+}
+
+// set sets a slider's value.
+func (p *panel) set(vals mh.Values, m *mh.Modifier, x float64) {
+	if _, ok := p.mods.Get(m.ID); ok {
+		p.mods.Set(vals, m.ID, x)
+		return
+	}
+	vals[m.ID] = min(max(x, m.Min), m.Max)
 }
 
 func capitalize(s string) string {
@@ -210,7 +235,7 @@ func (p *panel) clampScroll() {
 }
 
 func (p *panel) rowHeight(r row) int {
-	if r.mod < 0 {
+	if r.mod == nil {
 		return p.m.headerH
 	}
 	return p.m.rowH
@@ -266,30 +291,30 @@ func (p *panel) mouse(x, y int, leftDown, leftPressed, rightPressed bool, scroll
 				return false
 			}
 		}
-		if r, _, ok := p.rowAt(y); ok && y >= p.listY && r.mod >= 0 && x >= p.m.trackX0-p.m.knobW && x <= p.m.trackX1+p.m.knobW {
+		if r, _, ok := p.rowAt(y); ok && y >= p.listY && r.mod != nil && x >= p.m.trackX0-p.m.knobW && x <= p.m.trackX1+p.m.knobW {
 			p.drag = r.mod
 		}
 	}
 	if rightPressed && y >= p.listY {
-		if r, _, ok := p.rowAt(y); ok && r.mod >= 0 {
-			m := &p.mods.List[r.mod]
+		if r, _, ok := p.rowAt(y); ok && r.mod != nil {
+			m := r.mod
 			def := m.Default
 			if b, ok := baseline[m.ID]; ok {
 				def = b
 			}
-			p.mods.Set(vals, m.ID, def)
+			p.set(vals, m, def)
 			changed = true
 		}
 	}
-	if p.drag >= 0 {
+	if p.drag != nil {
 		if !leftDown {
-			p.drag = -1
+			p.drag = nil
 			p.dirty = true
 		} else {
-			m := &p.mods.List[p.drag]
+			m := p.drag
 			v := p.valueAt(m, x)
 			if v != vals.Value(m) {
-				p.mods.Set(vals, m.ID, v)
+				p.set(vals, m, v)
 				changed = true
 			}
 		}
@@ -302,6 +327,9 @@ func (p *panel) mouse(x, y int, leftDown, leftPressed, rightPressed bool, scroll
 
 // formatValue shows a modifier value in its natural unit where there is one.
 func formatValue(m *mh.Modifier, v float64) string {
+	if f, ok := extraFormat[m.ID]; ok {
+		return f(v)
+	}
 	switch m.MacroVar {
 	case "Age":
 		return fmt.Sprintf("%.0f y", ageYears(v))
@@ -362,8 +390,8 @@ func (p *panel) render(vals mh.Values, baseline mh.Values) bool {
 		}
 		return math.Abs(vals.Value(d)-base) > 1e-6
 	}
-	for i := range p.mods.List {
-		if d := &p.mods.List[i]; isModified(d) {
+	for _, d := range p.all() {
+		if isModified(d) {
 			modified[d.Tab] = true
 		}
 	}
@@ -393,10 +421,10 @@ func (p *panel) render(vals mh.Values, baseline mh.Values) bool {
 	for _, r := range p.rows[p.tabs[p.tab]] {
 		h := p.rowHeight(r)
 		if top+h > p.listY && top < p.h {
-			if r.mod < 0 {
+			if r.mod == nil {
 				p.text(m.pad, m.baseline(top+(h-m.rowH), m.rowH), r.header, colHeader)
 			} else {
-				p.drawSlider(&p.mods.List[r.mod], r.mod == p.drag, isModified(&p.mods.List[r.mod]), top, vals)
+				p.drawSlider(r.mod, r.mod == p.drag, isModified(r.mod), top, vals)
 			}
 		}
 		top += h

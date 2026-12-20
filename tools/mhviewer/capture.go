@@ -7,6 +7,7 @@ import (
 	"image/draw"
 	"image/png"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -117,8 +118,8 @@ func (v *viewer) saveCapture(format gputypes.TextureFormat, fbH int) error {
 	return f.Close()
 }
 
-// parseSettings reads "id=value,id=value" modifier settings.
-func parseSettings(mods *mh.Modifiers, vals mh.Values, s string) error {
+// parseSettings reads "id=value,id=value" slider settings.
+func parseSettings(p *panel, vals mh.Values, s string) error {
 	if s == "" {
 		return nil
 	}
@@ -127,14 +128,15 @@ func parseSettings(mods *mh.Modifiers, vals mh.Values, s string) error {
 		if !ok {
 			return fmt.Errorf("setting %q: want id=value", kv)
 		}
-		if _, ok := mods.Get(k); !ok {
-			return fmt.Errorf("unknown modifier %q", k)
+		i := slices.IndexFunc(p.all(), func(m *mh.Modifier) bool { return m.ID == k })
+		if i < 0 {
+			return fmt.Errorf("unknown slider %q", k)
 		}
 		x, err := strconv.ParseFloat(val, 64)
 		if err != nil {
 			return fmt.Errorf("setting %q: %w", kv, err)
 		}
-		mods.Set(vals, k, x)
+		p.set(vals, p.all()[i], x)
 	}
 	return nil
 }

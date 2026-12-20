@@ -10,6 +10,10 @@
 // the front, side and back, Space toggles turntable rotation, E toggles
 // the eyes, K cycles the skin (the base skin, or a replacement skin from
 // third_party/makehuman/data/proxymeshes).
+//
+// The skin is coloured by lib/skin's spectral model from the layer maps in
+// third_party/makehuman/data/skinlayers: gender, age and ethnicity come
+// from the macro sliders, and the Skin tab adjusts pigments from there.
 package main
 
 import (
@@ -26,6 +30,7 @@ import (
 	"time"
 
 	mh "github.com/ahmedtd/gogames/lib/makehuman"
+	sk "github.com/ahmedtd/gogames/lib/skin"
 	"github.com/gogpu/gogpu"
 	"github.com/gogpu/gogpu/gpu/types"
 	"github.com/gogpu/gogpu/input"
@@ -44,6 +49,7 @@ func main() {
 	flag.StringVar(&o.capture, "capture", "", "render one frame to this PNG and exit")
 	flag.Float64Var(&o.dist, "dist", 0, "initial camera distance in meters (0: whole body)")
 	flag.Float64Var(&o.lookAt, "lookat", 0, "initial camera target height as a fraction of body height (0: middle)")
+	flag.StringVar(&o.texture, "texture", "", "debug: a skin colour texture (PNG, MakeHuman UV layout) to draw the skin with")
 	flag.StringVar(&o.skin, "skin", "base", "skin mesh: base, or a replacement skin's name in data/proxymeshes")
 	flag.StringVar(&o.eyes, "eyes", "high-poly", "eye mesh: high-poly, low-poly or none")
 	flag.Float64Var(&o.uiScale, "uiscale", 0, "panel scale (default: the window's device scale)")
@@ -67,6 +73,11 @@ type viewer struct {
 
 	eyes     *mh.Proxy
 	eyeTex   *image.RGBA
+	skinTex  *image.RGBA // debug -texture, or the first bake, or nil
+	baker    *baker      // nil without layer maps or with -texture
+	tone     skinTone    // last requested
+	baking   bool
+	pigments [2]float64 // melanin, hemoglobin of the shown bake
 	gpu      *renderer
 	skins    []skin
 	skin     int      // index into skins
@@ -98,9 +109,9 @@ type viewer struct {
 }
 
 type options struct {
-	set, tab, capture, eyes, skin string
-	yaw, uiScale, dist, lookAt    float64
-	male                          bool
+	set, tab, capture, eyes, skin, texture string
+	yaw, uiScale, dist, lookAt             float64
+	male                                   bool
 }
 
 func run(dataDir string, width, height int, o options) error {
@@ -151,6 +162,16 @@ func run(dataDir string, width, height int, o options) error {
 		}
 		return fmt.Errorf("no skin %q; skins are %q", o.skin, all)
 	}
+	var layers *sk.Layers
+	var extra []mh.Modifier
+	if o.texture == "" {
+		if layers, err = sk.LoadLayers(sk.LayersDir(dataDir)); err != nil {
+			log.Printf("no skin layer maps, using a flat skin colour: %v", err)
+			layers = nil
+		} else {
+			extra = skinSliders
+		}
+	}
 	v := &viewer{
 		model:    model,
 		mods:     mods,
@@ -159,7 +180,7 @@ func run(dataDir string, width, height int, o options) error {
 		skins:    skins,
 		skin:     skinIdx,
 		morph:    newMorpher(model, mods, eyes, proxies),
-		panel:    newPanel(mods),
+		panel:    newPanel(mods, extra),
 		baseline: femalePreset(),
 		cam:      defaultCamera(1.65),
 	}
@@ -167,7 +188,7 @@ func run(dataDir string, width, height int, o options) error {
 		v.baseline = malePreset()
 	}
 	v.vals = copyValues(v.baseline)
-	if err := parseSettings(mods, v.vals, o.set); err != nil {
+	if err := parseSettings(v.panel, v.vals, o.set); err != nil {
 		return err
 	}
 	if o.tab != "" {
@@ -180,7 +201,19 @@ func run(dataDir string, width, height int, o options) error {
 	v.yaw0 = o.yaw * math.Pi / 180
 	v.dist0, v.lookAt0 = o.dist, o.lookAt
 	v.captureTo = o.capture
+	if o.texture != "" {
+		if v.skinTex, err = loadImage(o.texture); err != nil {
+			return fmt.Errorf("texture: %w", err)
+		}
+	}
 	v.uiScale = o.uiScale
+	if layers != nil {
+		// Bake the first skin now, so the first frame has it.
+		v.tone = toneOf(mods, v.vals)
+		v.skinTex = layers.Bake(v.tone.app, sk.NewLUT(64, v.tone.eumelanin, v.tone.oxygenation))
+		v.pigments[0], v.pigments[1] = layers.Pigments(v.tone.app)
+		v.baker = newBaker(layers)
+	}
 	v.requestMorph()
 	go v.morph.preload()
 
@@ -201,6 +234,13 @@ func (v *viewer) requestMorph() {
 	v.morph.request(v.vals)
 	v.morphTime = time.Now()
 	v.pending = true
+	if v.baker != nil {
+		if t := toneOf(v.mods, v.vals); t != v.tone {
+			v.tone = t
+			v.baker.request(t)
+			v.baking = true
+		}
+	}
 }
 
 func (v *viewer) frame(app *gogpu.App, dc *gogpu.Context) error {
@@ -269,9 +309,20 @@ func (v *viewer) frame(app *gogpu.App, dc *gogpu.Context) error {
 		v.pending = false
 		v.morphDur = time.Since(v.morphTime)
 	}
+	if v.baker != nil {
+		if img, t := v.baker.take(); img != nil {
+			for _, s := range v.skins {
+				if err := v.gpu.updateTexture(s.mesh, img); err != nil {
+					return err
+				}
+			}
+			v.pigments[0], v.pigments[1] = v.baker.layers.Pigments(t.app)
+			v.baking = t != v.tone
+		}
+	}
 	v.updatePivot()
 	v.panel.setInfo(v.infoLines())
-	if v.captureTo != "" && v.haveMesh && !v.pending {
+	if v.captureTo != "" && v.haveMesh && !v.pending && !v.baking {
 		if err := v.saveCapture(dc.Format(), fbH); err != nil {
 			log.Fatal(err)
 		}
@@ -333,8 +384,16 @@ func (v *viewer) infoLines() []string {
 		"L-drag orbit  R-drag up/down  wheel zoom",
 		"R reset  F/M preset  1/3/7 views",
 		"Space spin  E eyes  K skin",
-		"skin: " + v.skins[v.skin].label,
+		v.skinLine(),
 	}
+}
+
+func (v *viewer) skinLine() string {
+	s := "skin: " + v.skins[v.skin].label
+	if v.baker != nil {
+		s += fmt.Sprintf(", melanin %.3f blood %.3f", v.pigments[0], v.pigments[1])
+	}
+	return s
 }
 
 func (v *viewer) handleInput(in *input.State, scale float32, fbW int, dt float64) {
@@ -348,7 +407,7 @@ func (v *viewer) handleInput(in *input.State, scale float32, fbW int, dt float64
 	inPanel := int(mx) >= fbW-pw
 
 	// Panel: a slider drag keeps going even if the mouse leaves the panel.
-	if inPanel || v.panel.drag >= 0 {
+	if inPanel || v.panel.drag != nil {
 		if v.dragView == 0 {
 			px, py := int(mx)-(fbW-pw), int(my)
 			w := wheel
@@ -362,7 +421,7 @@ func (v *viewer) handleInput(in *input.State, scale float32, fbW int, dt float64
 			}
 		}
 	}
-	if !inPanel && v.panel.drag < 0 {
+	if !inPanel && v.panel.drag == nil {
 		if ms.JustPressed(input.MouseButtonLeft) {
 			v.dragView = 1
 		} else if ms.JustPressed(input.MouseButtonRight) || ms.JustPressed(input.MouseButtonMiddle) {
@@ -450,7 +509,11 @@ func (v *viewer) initGPU(device *wgpu.Device, queue *wgpu.Queue, dc *gogpu.Conte
 		if s.proxy != nil {
 			t = proxyTopology(s.proxy)
 		}
-		if s.mesh, err = r.addMesh("skin "+s.name, len(t.src), t.indices, skinMaterial); err != nil {
+		mat := skinMaterial
+		if v.skinTex != nil { // baked or debug
+			mat.texture, mat.tint = v.skinTex, [4]float32{1, 1, 1, 1}
+		}
+		if s.mesh, err = r.addMesh("skin "+s.name, len(t.src), t.indices, mat); err != nil {
 			return err
 		}
 	}

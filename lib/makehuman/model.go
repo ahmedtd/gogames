@@ -13,8 +13,10 @@ type Model struct {
 	Skeleton *Skeleton
 	// BodyVerts is the number of leading vertices the skin uses.
 	BodyVerts int
-	// BodyQuads are the skin quads.
-	BodyQuads [][4]int32
+	// BodyQuads are the skin quads; BodyQuadUVs their UV indices into
+	// Base.UVs, which every MakeHuman skin texture is painted against.
+	BodyQuads   [][4]int32
+	BodyQuadUVs [][4]int32
 
 	mu      sync.Mutex
 	targets map[string]*Target
@@ -31,13 +33,15 @@ func Load(dataDir string) (*Model, error) {
 	if err != nil {
 		return nil, err
 	}
+	quads, quadUVs := b.GroupQuads(BodyGroup)
 	return &Model{
-		DataDir:   dataDir,
-		Base:      b,
-		Skeleton:  s,
-		BodyVerts: b.BodyVertexCount(),
-		BodyQuads: b.GroupQuads(BodyGroup),
-		targets:   map[string]*Target{},
+		DataDir:     dataDir,
+		Base:        b,
+		Skeleton:    s,
+		BodyVerts:   b.BodyVertexCount(),
+		BodyQuads:   quads,
+		BodyQuadUVs: quadUVs,
+		targets:     map[string]*Target{},
 	}, nil
 }
 
