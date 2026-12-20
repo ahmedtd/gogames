@@ -1,0 +1,350 @@
+// Command mhviewer shows the MakeHuman body and lets you drag every
+// modifier slider to see what it does.
+//
+//	go run ./tools/mhviewer [-data third_party/makehuman/data]
+//
+// Controls: left-drag in the view orbits, right-drag moves the camera up
+// and down, the wheel zooms. In the panel, drag a slider to set it,
+// right-click to reset it, and use the wheel to scroll. Keys: R resets
+// every slider, F and M load the female and male presets, 1 / 3 / 7 show
+// the front, side and back, Space toggles turntable rotation.
+package main
+
+import (
+	"flag"
+	"fmt"
+	"log"
+	"math"
+	"os"
+	"slices"
+	"time"
+
+	mh "github.com/ahmedtd/gogames/lib/makehuman"
+	"github.com/gogpu/gogpu"
+	"github.com/gogpu/gogpu/gpu/types"
+	"github.com/gogpu/gogpu/input"
+	"github.com/gogpu/wgpu"
+)
+
+func main() {
+	dataDir := flag.String("data", "", "MakeHuman data directory (default: the repo's third_party/makehuman/data)")
+	width := flag.Int("width", 1400, "window width")
+	height := flag.Int("height", 900, "window height")
+	var o options
+	flag.StringVar(&o.set, "set", "", "initial modifier values, as id=value,id=value (ids as in the slider JSON, e.g. macrodetails/Age)")
+	flag.StringVar(&o.tab, "tab", "", "initial panel tab")
+	flag.Float64Var(&o.yaw, "yaw", 0, "initial camera yaw in degrees (90 shows the body's left side)")
+	flag.BoolVar(&o.male, "male", false, "start from the male preset")
+	flag.StringVar(&o.capture, "capture", "", "render one frame to this PNG and exit")
+	flag.Float64Var(&o.uiScale, "uiscale", 0, "panel scale (default: the window's device scale)")
+	flag.Parse()
+	if err := run(*dataDir, *width, *height, o); err != nil {
+		log.Fatal(err)
+	}
+}
+
+// presets are baseline values: R and right-click reset to these.
+func femalePreset() mh.Values { return mh.Values{"macrodetails/Gender": 0} }
+func malePreset() mh.Values   { return mh.Values{"macrodetails/Gender": 1} }
+
+type viewer struct {
+	model    *mh.Model
+	mods     *mh.Modifiers
+	morph    *morpher
+	panel    *panel
+	vals     mh.Values
+	baseline mh.Values
+
+	gpu      *renderer
+	panelTex *gogpu.Texture
+	cam      orbitCamera
+	spin     bool
+
+	bodyHeight float64
+	targets    int
+	morphErr   error
+	haveMesh   bool
+	morphTime  time.Time
+	morphDur   time.Duration
+	pending    bool
+
+	lastX, lastY float32
+	dragView     int // 0 none, 1 orbit, 2 pan
+	lastFrame    time.Time
+
+	yaw0      float64
+	captureTo string
+	uiScale   float64 // 0: follow the window
+
+	devScale float64 // framebuffer pixels per window (pointer) unit
+}
+
+type options struct {
+	set, tab, capture string
+	yaw, uiScale      float64
+	male              bool
+}
+
+func run(dataDir string, width, height int, o options) error {
+	if dataDir == "" {
+		d, err := mh.FindDataDir()
+		if err != nil {
+			return fmt.Errorf("%w (pass -data)", err)
+		}
+		dataDir = d
+	}
+	model, err := mh.Load(dataDir)
+	if err != nil {
+		return fmt.Errorf("loading MakeHuman data from %s: %w (are the Git LFS files fetched?)", dataDir, err)
+	}
+	mods, err := mh.LoadModifiers(dataDir)
+	if err != nil {
+		return err
+	}
+	v := &viewer{
+		model:    model,
+		mods:     mods,
+		morph:    newMorpher(model, mods),
+		panel:    newPanel(mods),
+		baseline: femalePreset(),
+		cam:      defaultCamera(1.65),
+	}
+	if o.male {
+		v.baseline = malePreset()
+	}
+	v.vals = copyValues(v.baseline)
+	if err := parseSettings(mods, v.vals, o.set); err != nil {
+		return err
+	}
+	if o.tab != "" {
+		i := slices.Index(v.panel.tabs, o.tab)
+		if i < 0 {
+			return fmt.Errorf("no tab %q; tabs are %q", o.tab, v.panel.tabs)
+		}
+		v.panel.tab = i
+	}
+	v.yaw0 = o.yaw * math.Pi / 180
+	v.captureTo = o.capture
+	v.uiScale = o.uiScale
+	v.requestMorph()
+	go v.morph.preload()
+
+	app := gogpu.NewApp(gogpu.DefaultConfig().
+		WithTitle("MakeHuman modifiers").
+		WithSize(width, height).
+		WithContinuousRender(true).
+		WithGraphicsAPI(types.GraphicsAPIVulkan))
+	app.OnDraw(func(dc *gogpu.Context) {
+		if err := v.frame(app, dc); err != nil {
+			log.Printf("frame: %v", err)
+		}
+	})
+	return app.Run()
+}
+
+func (v *viewer) requestMorph() {
+	v.morph.request(v.vals)
+	v.morphTime = time.Now()
+	v.pending = true
+}
+
+func (v *viewer) frame(app *gogpu.App, dc *gogpu.Context) error {
+	now := time.Now()
+	dt := 0.0
+	if !v.lastFrame.IsZero() {
+		dt = now.Sub(v.lastFrame).Seconds()
+	}
+	v.lastFrame = now
+
+	if v.gpu == nil {
+		device := wgpu.DeviceFromHandle(app.GPUContextProvider().Device())
+		queue := wgpu.QueueFromHandle(app.GPUContextProvider().Queue())
+		r, err := newRenderer(device, queue, dc.Format(), v.model.BodyVerts, newTopology(v.model).indices)
+		if err != nil {
+			return err
+		}
+		v.gpu = r
+	}
+
+	fbW, fbH := dc.FramebufferSize()
+	if fbH <= 16 || dc.Width() <= 0 {
+		return nil
+	}
+	// Pointer positions are in window units; the framebuffer may be
+	// larger on a high-DPI screen.
+	v.devScale = float64(fbW) / float64(dc.Width())
+	scale := v.uiScale
+	if scale <= 0 {
+		scale = v.devScale
+	}
+	if err := v.panel.resize(fbH, scale); err != nil {
+		return err
+	}
+	pw := v.panel.width()
+	if fbW <= pw+16 {
+		return nil
+	}
+	v.handleInput(app.Input(), float32(v.devScale), fbW, dt)
+
+	if r := v.morph.take(); r != nil {
+		v.morphErr = r.err
+		if r.err == nil {
+			if err := v.gpu.uploadVertices(r.vertices); err != nil {
+				return err
+			}
+			if !v.haveMesh {
+				v.cam = defaultCamera(r.height)
+				v.cam.yaw = v.yaw0
+			}
+			v.haveMesh = true
+			v.bodyHeight, v.targets = r.height, r.targets
+		}
+		v.pending = false
+		v.morphDur = time.Since(v.morphTime)
+	}
+	v.panel.setInfo(v.infoLines())
+	if v.captureTo != "" && v.haveMesh && !v.pending {
+		if err := v.saveCapture(dc.Format(), fbH); err != nil {
+			log.Fatal(err)
+		}
+		log.Printf("wrote %s", v.captureTo)
+		os.Exit(0)
+	}
+
+	if v.haveMesh {
+		enc := dc.CommandEncoder()
+		if enc == nil {
+			return fmt.Errorf("no frame encoder")
+		}
+		vp := viewport{0, 0, float32(fbW - pw), float32(fbH)}
+		if err := v.gpu.draw(enc, dc.SurfaceView(), fbW, fbH, vp, &v.cam); err != nil {
+			return err
+		}
+		dc.MarkPreserveContent()
+	} else {
+		dc.Clear(0.035, 0.04, 0.05, 1)
+	}
+
+	stale := v.panelTex != nil && (v.panelTex.Height() != fbH || v.panelTex.Width() != pw)
+	if v.panel.render(v.vals, v.baseline) || v.panelTex == nil || stale {
+		if stale {
+			v.panelTex.Destroy()
+			v.panelTex = nil
+		}
+		if v.panelTex == nil {
+			t, err := dc.Renderer().NewTextureFromRGBA(pw, fbH, v.panel.img.Pix)
+			if err != nil {
+				return err
+			}
+			v.panelTex = t
+		} else if err := v.panelTex.UpdateData(v.panel.img.Pix); err != nil {
+			return err
+		}
+	}
+	return dc.DrawTextureEx(v.panelTex, gogpu.DrawTextureOptions{X: float32(fbW - pw), Y: 0, Alpha: 1})
+}
+
+func (v *viewer) infoLines() []string {
+	status := fmt.Sprintf("%d targets active, morph %.0f ms", v.targets, v.morphDur.Seconds()*1000)
+	if v.pending {
+		status = "morphing..."
+	}
+	if v.morphErr != nil {
+		status = "error: " + v.morphErr.Error()
+	}
+	if l, t := v.morph.loaded.Load(), v.morph.total.Load(); t > 0 && l < t {
+		status += fmt.Sprintf(", loading %d/%d", l, t)
+	}
+	preset := "female"
+	if v.baseline["macrodetails/Gender"] == 1 {
+		preset = "male"
+	}
+	return []string{
+		fmt.Sprintf("Height %.1f cm  %s preset  UI x%.2g", 100*v.bodyHeight, preset, v.panel.m.scale),
+		status,
+		"L-drag orbit  R-drag up/down  wheel zoom",
+		"R reset  F/M preset  1/3/7 views  Space spin",
+	}
+}
+
+func (v *viewer) handleInput(in *input.State, scale float32, fbW int, dt float64) {
+	ms, kb := in.Mouse(), in.Keyboard()
+	mx, my := ms.Position()
+	mx, my = mx*scale, my*scale
+	dx, dy := mx-v.lastX, my-v.lastY
+	v.lastX, v.lastY = mx, my
+	_, wheel := ms.Scroll()
+	pw := v.panel.width()
+	inPanel := int(mx) >= fbW-pw
+
+	// Panel: a slider drag keeps going even if the mouse leaves the panel.
+	if inPanel || v.panel.drag >= 0 {
+		if v.dragView == 0 {
+			px, py := int(mx)-(fbW-pw), int(my)
+			w := wheel
+			if !inPanel {
+				w = 0
+			}
+			if v.panel.mouse(px, py, ms.Pressed(input.MouseButtonLeft),
+				inPanel && ms.JustPressed(input.MouseButtonLeft),
+				inPanel && ms.JustPressed(input.MouseButtonRight), w, v.vals, v.baseline) {
+				v.requestMorph()
+			}
+		}
+	}
+	if !inPanel && v.panel.drag < 0 {
+		if ms.JustPressed(input.MouseButtonLeft) {
+			v.dragView = 1
+		} else if ms.JustPressed(input.MouseButtonRight) || ms.JustPressed(input.MouseButtonMiddle) {
+			v.dragView = 2
+		}
+		if wheel != 0 {
+			v.cam.dist = min(max(v.cam.dist*math.Pow(0.9, float64(wheel)), 0.4), 12)
+		}
+	}
+	switch {
+	case v.dragView == 1 && ms.Pressed(input.MouseButtonLeft):
+		v.cam.yaw -= float64(dx) * 0.008
+		v.cam.pitch = min(max(v.cam.pitch+float64(dy)*0.006, -1.4), 1.4)
+	case v.dragView == 2 && (ms.Pressed(input.MouseButtonRight) || ms.Pressed(input.MouseButtonMiddle)):
+		v.cam.targetY = min(max(v.cam.targetY+float64(dy)*0.002*v.cam.dist, 0), 2.5)
+	default:
+		v.dragView = 0
+	}
+	if v.spin {
+		v.cam.yaw += 0.6 * dt
+	}
+
+	switch {
+	case kb.JustPressed(input.KeyR):
+		v.vals = copyValues(v.baseline)
+		v.requestMorph()
+		v.panel.dirty = true
+	case kb.JustPressed(input.KeyF):
+		v.baseline = femalePreset()
+		v.vals = copyValues(v.baseline)
+		v.requestMorph()
+		v.panel.dirty = true
+	case kb.JustPressed(input.KeyM):
+		v.baseline = malePreset()
+		v.vals = copyValues(v.baseline)
+		v.requestMorph()
+		v.panel.dirty = true
+	case kb.JustPressed(input.Key1):
+		v.cam.yaw, v.cam.pitch = 0, 0.08
+	case kb.JustPressed(input.Key3):
+		v.cam.yaw, v.cam.pitch = math.Pi/2, 0.08
+	case kb.JustPressed(input.Key7):
+		v.cam.yaw, v.cam.pitch = math.Pi, 0.08
+	case kb.JustPressed(input.KeySpace):
+		v.spin = !v.spin
+	}
+}
+
+func copyValues(v mh.Values) mh.Values {
+	out := make(mh.Values, len(v))
+	for k, x := range v {
+		out[k] = x
+	}
+	return out
+}

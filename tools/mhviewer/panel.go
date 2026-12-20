@@ -1,0 +1,443 @@
+package main
+
+import (
+	"fmt"
+	"image"
+	"image/color"
+	"image/draw"
+	"math"
+	"strings"
+	"sync"
+
+	"github.com/ahmedtd/gogames/embeddedassets/departuremonofont"
+	mh "github.com/ahmedtd/gogames/lib/makehuman"
+	"golang.org/x/image/font"
+	"golang.org/x/image/font/opentype"
+	"golang.org/x/image/math/fixed"
+)
+
+// uiFontPx is Departure Mono's design size: it is a pixel font drawn on an
+// 11 px grid, so it stays crisp at whole multiples of this.
+const uiFontPx = 11
+
+// infoLines is the number of status lines above the slider list.
+const infoLines = 4
+
+// labelChars and valueChars are the column widths, in characters.
+const (
+	labelChars = 26
+	valueChars = 7
+)
+
+var uiFont = sync.OnceValues(func() (*opentype.Font, error) {
+	return opentype.Parse(departuremonofont.DepartureMonoOTF)
+})
+
+// metrics is the panel layout at one UI scale, in framebuffer pixels.
+type metrics struct {
+	scale                    float64
+	face                     font.Face
+	glyphW, ascent, lineH    int
+	w, pad, gap              int
+	tabH, tabPadX            int
+	rowH, headerH, infoLineH int
+	trackX0, trackX1, valueX int
+	trackH, knobW, knobH     int
+	scrollW, markW           int
+}
+
+func newMetrics(scale float64) (*metrics, error) {
+	f, err := uiFont()
+	if err != nil {
+		return nil, err
+	}
+	// Whole multiples of the design size keep the pixel font sharp; only
+	// round to the nearest one.
+	px := uiFontPx * max(1, math.Round(scale))
+	face, err := opentype.NewFace(f, &opentype.FaceOptions{Size: px, DPI: 72, Hinting: font.HintingFull})
+	if err != nil {
+		return nil, err
+	}
+	u := func(x float64) int { return max(1, int(math.Round(x*scale))) }
+	fm := face.Metrics()
+	adv, _ := face.GlyphAdvance('0')
+	m := &metrics{
+		scale:  scale,
+		face:   face,
+		glyphW: adv.Ceil(),
+		ascent: fm.Ascent.Ceil(),
+		lineH:  (fm.Ascent + fm.Descent).Ceil(),
+		pad:    u(8),
+		gap:    u(4),
+		trackH: u(4), knobW: u(5), knobH: u(12),
+		scrollW: u(3), markW: u(3),
+	}
+	m.tabPadX = u(7)
+	m.tabH = m.lineH + u(7)
+	m.rowH = max(m.lineH+u(6), u(18))
+	m.headerH = m.rowH + u(4)
+	m.infoLineH = m.lineH + u(3)
+	m.trackX0 = m.pad + labelChars*m.glyphW + u(8)
+	m.trackX1 = m.trackX0 + u(120)
+	m.valueX = m.trackX1 + u(8)
+	m.w = m.valueX + valueChars*m.glyphW + m.pad
+	return m, nil
+}
+
+// baseline returns the text baseline that centers a line in a box.
+func (m *metrics) baseline(top, h int) int {
+	return top + (h-m.lineH)/2 + m.ascent
+}
+
+var (
+	colBG       = color.RGBA{24, 26, 30, 255}
+	colTab      = color.RGBA{40, 43, 50, 255}
+	colTabSel   = color.RGBA{70, 92, 128, 255}
+	colText     = color.RGBA{215, 218, 224, 255}
+	colDim      = color.RGBA{130, 136, 146, 255}
+	colHeader   = color.RGBA{230, 190, 120, 255}
+	colTrack    = color.RGBA{55, 59, 68, 255}
+	colFill     = color.RGBA{96, 140, 200, 255}
+	colFillHot  = color.RGBA{140, 185, 245, 255}
+	colKnob     = color.RGBA{235, 238, 242, 255}
+	colActive   = color.RGBA{36, 40, 48, 255}
+	colModified = color.RGBA{230, 190, 120, 255}
+)
+
+type row struct {
+	header string
+	mod    int // index into Modifiers.List, or -1 for a header
+}
+
+type rect struct{ x0, y0, x1, y1 int }
+
+func (r rect) contains(x, y int) bool { return x >= r.x0 && x < r.x1 && y >= r.y0 && y < r.y1 }
+
+// panel is the slider UI. It holds no GPU state: render draws into img and
+// the caller uploads it.
+type panel struct {
+	mods *mh.Modifiers
+	tabs []string
+	tab  int
+	rows map[string][]row
+
+	m        *metrics
+	tabRects []rect
+	listY    int // top of the slider list
+	scroll   int
+	h        int
+
+	drag  int // modifier being dragged, or -1
+	dirty bool
+	img   *image.RGBA
+	info  []string
+}
+
+func newPanel(mods *mh.Modifiers) *panel {
+	p := &panel{mods: mods, rows: map[string][]row{}, drag: -1, dirty: true}
+	lastSection := map[string]string{}
+	for i := range mods.List {
+		m := &mods.List[i]
+		if _, ok := p.rows[m.Tab]; !ok {
+			p.tabs = append(p.tabs, m.Tab)
+		}
+		if lastSection[m.Tab] != m.Section || len(p.rows[m.Tab]) == 0 {
+			p.rows[m.Tab] = append(p.rows[m.Tab], row{header: capitalize(m.Section), mod: -1})
+			lastSection[m.Tab] = m.Section
+		}
+		p.rows[m.Tab] = append(p.rows[m.Tab], row{mod: i})
+	}
+	return p
+}
+
+func capitalize(s string) string {
+	if s == "" {
+		return s
+	}
+	return strings.ToUpper(s[:1]) + s[1:]
+}
+
+// layout places the tab buttons, wrapping rows to the panel width.
+func (p *panel) layout() {
+	p.tabRects = p.tabRects[:0]
+	m := p.m
+	x, y := m.pad, m.pad
+	for _, t := range p.tabs {
+		w := font.MeasureString(m.face, t).Ceil() + 2*m.tabPadX
+		if x+w > m.w-m.pad {
+			x, y = m.pad, y+m.tabH+m.gap
+		}
+		p.tabRects = append(p.tabRects, rect{x, y, x + w, y + m.tabH})
+		x += w + m.gap
+	}
+	p.listY = y + m.tabH + 2*m.pad + infoLines*m.infoLineH
+}
+
+// width returns the panel width in framebuffer pixels.
+func (p *panel) width() int { return p.m.w }
+
+// resize sets the panel height and UI scale.
+func (p *panel) resize(h int, scale float64) error {
+	if p.m == nil || p.m.scale != scale {
+		m, err := newMetrics(scale)
+		if err != nil {
+			return err
+		}
+		p.m = m
+		p.img = nil
+	}
+	if p.img == nil || p.h != h {
+		p.h = h
+		p.img = image.NewRGBA(image.Rect(0, 0, p.m.w, h))
+		p.dirty = true
+	}
+	p.layout()
+	p.clampScroll()
+	return nil
+}
+
+func (p *panel) contentHeight() int {
+	n := 0
+	for _, r := range p.rows[p.tabs[p.tab]] {
+		n += p.rowHeight(r)
+	}
+	return n + p.m.pad
+}
+
+func (p *panel) clampScroll() {
+	maxScroll := max(0, p.contentHeight()-(p.h-p.listY))
+	p.scroll = min(max(p.scroll, 0), maxScroll)
+}
+
+func (p *panel) rowHeight(r row) int {
+	if r.mod < 0 {
+		return p.m.headerH
+	}
+	return p.m.rowH
+}
+
+// rowAt returns the row under list-relative y, with its top.
+func (p *panel) rowAt(y int) (row, int, bool) {
+	top := p.listY - p.scroll
+	for _, r := range p.rows[p.tabs[p.tab]] {
+		h := p.rowHeight(r)
+		if y >= top && y < top+h {
+			return r, top, true
+		}
+		top += h
+	}
+	return row{}, 0, false
+}
+
+func (p *panel) setInfo(lines []string) {
+	if strings.Join(lines, "\n") != strings.Join(p.info, "\n") {
+		p.info = lines
+		p.dirty = true
+	}
+}
+
+// valueAt maps a track x to a modifier value.
+func (p *panel) valueAt(m *mh.Modifier, x int) float64 {
+	t := float64(x-p.m.trackX0) / float64(p.m.trackX1-p.m.trackX0)
+	t = min(max(t, 0), 1)
+	v := m.Min + t*(m.Max-m.Min)
+	// Snap to the default near it, so sliders return to neutral easily.
+	if math.Abs(v-m.Default) < 0.02*(m.Max-m.Min) {
+		v = m.Default
+	}
+	return v
+}
+
+// mouse handles input at panel coordinates. It reports whether values
+// changed.
+func (p *panel) mouse(x, y int, leftDown, leftPressed, rightPressed bool, scroll float32, vals mh.Values, baseline mh.Values) bool {
+	changed := false
+	if scroll != 0 {
+		p.scroll -= int(scroll * 3 * float32(p.m.rowH))
+		p.clampScroll()
+		p.dirty = true
+	}
+	if leftPressed {
+		for i, r := range p.tabRects {
+			if r.contains(x, y) && i != p.tab {
+				p.tab, p.scroll = i, 0
+				p.clampScroll()
+				p.dirty = true
+				return false
+			}
+		}
+		if r, _, ok := p.rowAt(y); ok && y >= p.listY && r.mod >= 0 && x >= p.m.trackX0-p.m.knobW && x <= p.m.trackX1+p.m.knobW {
+			p.drag = r.mod
+		}
+	}
+	if rightPressed && y >= p.listY {
+		if r, _, ok := p.rowAt(y); ok && r.mod >= 0 {
+			m := &p.mods.List[r.mod]
+			def := m.Default
+			if b, ok := baseline[m.ID]; ok {
+				def = b
+			}
+			p.mods.Set(vals, m.ID, def)
+			changed = true
+		}
+	}
+	if p.drag >= 0 {
+		if !leftDown {
+			p.drag = -1
+			p.dirty = true
+		} else {
+			m := &p.mods.List[p.drag]
+			v := p.valueAt(m, x)
+			if v != vals.Value(m) {
+				p.mods.Set(vals, m.ID, v)
+				changed = true
+			}
+		}
+	}
+	if changed {
+		p.dirty = true
+	}
+	return changed
+}
+
+// formatValue shows a modifier value in its natural unit where there is one.
+func formatValue(m *mh.Modifier, v float64) string {
+	switch m.MacroVar {
+	case "Age":
+		return fmt.Sprintf("%.0f y", ageYears(v))
+	case "African", "Asian", "Caucasian":
+		return fmt.Sprintf("%.0f%%", 100*v)
+	case "Gender":
+		return fmt.Sprintf("%.0f%% M", 100*v)
+	}
+	if m.Kind == mh.KindBipolar {
+		return fmt.Sprintf("%+.2f", v)
+	}
+	return fmt.Sprintf("%.2f", v)
+}
+
+// ageYears maps the Age macro to years, between MakeHuman's anchors.
+func ageYears(a float64) float64 {
+	switch {
+	case a < 0.1875:
+		return 1 + a/0.1875*10
+	case a < 0.5:
+		return 11 + (a-0.1875)/(0.5-0.1875)*14
+	default:
+		return 25 + (a-0.5)/0.5*65
+	}
+}
+
+func (p *panel) fill(r rect, c color.Color) {
+	draw.Draw(p.img, image.Rect(r.x0, r.y0, r.x1, r.y1).Intersect(p.img.Bounds()), image.NewUniform(c), image.Point{}, draw.Src)
+}
+
+func (p *panel) text(x, baseline int, s string, c color.Color) {
+	d := font.Drawer{Dst: p.img, Src: image.NewUniform(c), Face: p.m.face, Dot: fixed.P(x, baseline)}
+	d.DrawString(s)
+}
+
+func truncate(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return s[:n-2] + ".."
+}
+
+// render redraws the panel if anything changed and reports whether it did.
+func (p *panel) render(vals mh.Values, baseline mh.Values) bool {
+	if !p.dirty || p.img == nil {
+		return false
+	}
+	p.dirty = false
+	m := p.m
+	p.fill(rect{0, 0, m.w, p.h}, colBG)
+
+	// modified[tab] marks tabs with a slider off its baseline.
+	modified := map[string]bool{}
+	isModified := func(d *mh.Modifier) bool {
+		base := d.Default
+		if b, ok := baseline[d.ID]; ok {
+			base = b
+		}
+		return math.Abs(vals.Value(d)-base) > 1e-6
+	}
+	for i := range p.mods.List {
+		if d := &p.mods.List[i]; isModified(d) {
+			modified[d.Tab] = true
+		}
+	}
+	for i, t := range p.tabs {
+		r := p.tabRects[i]
+		c := colTab
+		if i == p.tab {
+			c = colTabSel
+		}
+		p.fill(r, c)
+		p.text(r.x0+m.tabPadX, m.baseline(r.y0, m.tabH), t, colText)
+		if modified[t] {
+			p.fill(rect{r.x1 - 2*m.markW, r.y0 + m.markW, r.x1 - m.markW, r.y0 + 2*m.markW}, colModified)
+		}
+	}
+	y := p.tabRects[len(p.tabRects)-1].y1 + m.pad
+	for i, l := range p.info {
+		c := colDim
+		if i == 0 {
+			c = colText
+		}
+		p.text(m.pad, m.baseline(y+i*m.infoLineH, m.infoLineH), l, c)
+	}
+
+	// The list is clipped to its own area by drawing only rows inside it.
+	top := p.listY - p.scroll
+	for _, r := range p.rows[p.tabs[p.tab]] {
+		h := p.rowHeight(r)
+		if top+h > p.listY && top < p.h {
+			if r.mod < 0 {
+				p.text(m.pad, m.baseline(top+(h-m.rowH), m.rowH), r.header, colHeader)
+			} else {
+				p.drawSlider(&p.mods.List[r.mod], r.mod == p.drag, isModified(&p.mods.List[r.mod]), top, vals)
+			}
+		}
+		top += h
+	}
+	// Re-cover anything a partly scrolled row drew above the list.
+	p.fill(rect{0, p.listY - m.pad, m.w, p.listY}, colBG)
+	if total, view := float64(p.contentHeight()), float64(p.h-p.listY); total > view {
+		// Scroll bar.
+		y0 := p.listY + int(float64(p.scroll)/total*view)
+		y1 := y0 + int(view/total*view)
+		p.fill(rect{m.w - m.scrollW - 1, y0, m.w - 1, y1}, colTrack)
+	}
+	return true
+}
+
+func (p *panel) drawSlider(d *mh.Modifier, hot, modified bool, top int, vals mh.Values) {
+	m := p.m
+	if hot {
+		p.fill(rect{0, top, m.w, top + m.rowH}, colActive)
+	}
+	lc := colDim
+	if modified {
+		lc = colText
+	}
+	base := m.baseline(top, m.rowH)
+	p.text(m.pad, base, truncate(d.Label, labelChars), lc)
+
+	cy := top + m.rowH/2
+	th := m.trackH / 2
+	p.fill(rect{m.trackX0, cy - th, m.trackX1, cy - th + m.trackH}, colTrack)
+	v := vals.Value(d)
+	pos := func(x float64) int {
+		return m.trackX0 + int(math.Round((x-d.Min)/(d.Max-d.Min)*float64(m.trackX1-m.trackX0)))
+	}
+	x0, xv := pos(d.Default), pos(v)
+	fc := colFill
+	if hot {
+		fc = colFillHot
+	}
+	p.fill(rect{min(x0, xv), cy - th, max(x0, xv) + 1, cy - th + m.trackH}, fc)
+	p.fill(rect{x0, cy - m.trackH, x0 + max(1, m.knobW/4), cy + m.trackH}, colDim)
+	p.fill(rect{xv - m.knobW/2, cy - m.knobH/2, xv - m.knobW/2 + m.knobW, cy - m.knobH/2 + m.knobH}, colKnob)
+	p.text(m.valueX, base, formatValue(d, v), lc)
+}
