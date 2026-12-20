@@ -197,3 +197,64 @@ func TestEyes(t *testing.T) {
 		}
 	}
 }
+
+// TestProxyMeshes checks the vendored replacement skins: fitted to the
+// body they were authored on (MakeHuman's default female, going by their
+// scale references), they must match the authored mesh up to a shift, and
+// they must follow a morph.
+func TestProxyMeshes(t *testing.T) {
+	m := loadTestModel(t)
+	names, err := ProxyMeshes(m.DataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(names) == 0 {
+		t.Fatal("no proxy meshes")
+	}
+	for _, name := range names {
+		p, err := LoadProxy(ProxyMeshPath(m.DataDir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		authored, err := m.Morph(DefaultFemale().Targets())
+		if err != nil {
+			t.Fatal(err)
+		}
+		fit := p.Fit(authored)
+		var shift V3
+		for i, v := range fit {
+			shift = shift.Add(p.Verts[i].Sub(v))
+		}
+		shift = shift.Scale(1 / float64(len(fit)))
+		var worst, mean float64
+		for i, v := range fit {
+			d := v.Add(shift).Sub(p.Verts[i]).Len()
+			worst = max(worst, d)
+			mean += d
+		}
+		mean /= float64(len(fit))
+		t.Logf("%s: %d verts, %d faces; shift %.1f mm, residual mean %.2f mm, worst %.2f mm",
+			name, len(fit), len(p.Faces), shift.Len()*1000, mean*1000, worst*1000)
+		if mean > 8e-3 {
+			t.Errorf("%s: fit misses the authored mesh by %.1f mm on average", name, mean*1000)
+		}
+
+		// A replacement skin should stand where the body does.
+		verts, err := m.Morph(Macro{Gender: 0, Age: 0.5, Muscle: 0.9, Weight: 0.1, Height: 1, Proportions: 0.5, Asian: 1, BreastSize: 0.9, BreastFirmness: 0.5}.Targets())
+		if err != nil {
+			t.Fatal(err)
+		}
+		bodyLo, bodyHi := verts[0][1], verts[0][1]
+		for _, v := range verts[:m.BodyVerts] {
+			bodyLo, bodyHi = min(bodyLo, v[1]), max(bodyHi, v[1])
+		}
+		fit = p.Fit(verts)
+		lo, hi := fit[0][1], fit[0][1]
+		for _, v := range fit {
+			lo, hi = min(lo, v[1]), max(hi, v[1])
+		}
+		if math.Abs(lo-bodyLo) > 0.01 || math.Abs(hi-bodyHi) > 0.01 {
+			t.Errorf("%s: spans y %.3f..%.3f, body %.3f..%.3f", name, lo, hi, bodyLo, bodyHi)
+		}
+	}
+}

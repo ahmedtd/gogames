@@ -18,8 +18,11 @@ const vertexStride = 32
 
 // morphResult is one morphed body, ready to upload.
 type morphResult struct {
-	body, eyes []byte // packed vertices; eyes is nil without eyes
-	height     float64
+	// skins holds the packed vertices of every skin choice: the base
+	// skin, then each replacement skin. eyes is nil without eyes.
+	skins  [][]byte
+	eyes   []byte
+	height float64
 	// centerZ is the middle of the body's front-to-back extent in
 	// centerBins slices of its height, bottom to top: the camera pivots
 	// there.
@@ -34,7 +37,8 @@ type morphResult struct {
 type morpher struct {
 	model *mh.Model
 	mods  *mh.Modifiers
-	eyes  *mh.Proxy // or nil
+	eyes  *mh.Proxy   // or nil
+	skins []*mh.Proxy // replacement skins
 	req   chan mh.Values
 
 	mu     sync.Mutex
@@ -44,8 +48,8 @@ type morpher struct {
 	loaded, total atomic.Int64
 }
 
-func newMorpher(model *mh.Model, mods *mh.Modifiers, eyes *mh.Proxy) *morpher {
-	m := &morpher{model: model, mods: mods, eyes: eyes, req: make(chan mh.Values, 1)}
+func newMorpher(model *mh.Model, mods *mh.Modifiers, eyes *mh.Proxy, skins []*mh.Proxy) *morpher {
+	m := &morpher{model: model, mods: mods, eyes: eyes, skins: skins, req: make(chan mh.Values, 1)}
 	go m.run()
 	return m
 }
@@ -83,6 +87,10 @@ func (m *morpher) run() {
 	if m.eyes != nil {
 		eyes = proxyTopology(m.eyes)
 	}
+	var skinTopos []*topology
+	for _, p := range m.skins {
+		skinTopos = append(skinTopos, proxyTopology(p))
+	}
 	for v := range m.req {
 		r := &morphResult{}
 		w := m.mods.Targets(v)
@@ -102,7 +110,12 @@ func (m *morpher) run() {
 			}
 			r.height = hi - lo
 			r.centerZ = depthCenters(skin, lo, hi)
-			r.body = body.pack(skin, lo)
+			// Every skin stands on the base skin's ground, so switching
+			// skins doesn't make the body jump.
+			r.skins = append(r.skins, body.pack(skin, lo))
+			for i, p := range m.skins {
+				r.skins = append(r.skins, skinTopos[i].pack(p.Fit(verts), lo))
+			}
 			if eyes != nil {
 				r.eyes = eyes.pack(m.eyes.Fit(verts), lo)
 			}

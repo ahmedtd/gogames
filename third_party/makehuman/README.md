@@ -20,3 +20,21 @@ Included, with MakeHuman's layout so paths match:
 
 The `.target`, `.obj`, `.mhw` and `.png` files are stored with Git LFS (see the
 repository's `.gitattributes`).
+
+## Community proxy meshes
+
+`data/proxymeshes/` holds user-contributed skin replacements from the
+MakeHuman community site, which shut down in October 2026. They were
+retrieved from the Internet Archive; each is CC0 both on its asset page
+and in its file headers.
+
+- `female_generic_with_simplified_genitals_fixed/`: "Female generic with
+  simplified genitals (fixed)", a full-body topology with simplified
+  female genitalia (13,914 quads), fitted to the hm08 body.
+  - OBJ by wolgade, derived from MakeHuman's official CC0 female generic
+    topology; `.proxy` fitting by spamrakuen (a fix to the lips).
+  - License: CC0 (asset page and both file headers).
+  - Asset page: http://web.archive.org/web/20261019191723/http://www.makehumancommunity.org/proxy/female_generic_with_simplified_genitals_fixed.html
+  - Files: http://web.archive.org/web/20260830160136id_/http://www.makehumancommunity.org/sites/default/files/proxies/6454/1683292766/female_generic_with_simplified_genitals_fixed.proxy
+    and http://web.archive.org/web/20260830160152id_/http://www.makehumancommunity.org/sites/default/files/proxies/6454/1683293144/female_generic_with_simplified_genitals_fixed.obj
+  - SHA-256: `300a50b7…` (.proxy), `faa9be93…` (.obj).

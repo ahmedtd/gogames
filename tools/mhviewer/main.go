@@ -8,7 +8,8 @@
 // right-click to reset it, and use the wheel to scroll. Keys: R resets
 // every slider, F and M load the female and male presets, 1 / 3 / 7 show
 // the front, side and back, Space toggles turntable rotation, E toggles
-// the eyes.
+// the eyes, K cycles the skin (the base skin, or a replacement skin from
+// third_party/makehuman/data/proxymeshes).
 package main
 
 import (
@@ -21,6 +22,7 @@ import (
 	"math"
 	"os"
 	"slices"
+	"strings"
 	"time"
 
 	mh "github.com/ahmedtd/gogames/lib/makehuman"
@@ -42,6 +44,7 @@ func main() {
 	flag.StringVar(&o.capture, "capture", "", "render one frame to this PNG and exit")
 	flag.Float64Var(&o.dist, "dist", 0, "initial camera distance in meters (0: whole body)")
 	flag.Float64Var(&o.lookAt, "lookat", 0, "initial camera target height as a fraction of body height (0: middle)")
+	flag.StringVar(&o.skin, "skin", "base", "skin mesh: base, or a replacement skin's name in data/proxymeshes")
 	flag.StringVar(&o.eyes, "eyes", "high-poly", "eye mesh: high-poly, low-poly or none")
 	flag.Float64Var(&o.uiScale, "uiscale", 0, "panel scale (default: the window's device scale)")
 	flag.Parse()
@@ -65,7 +68,8 @@ type viewer struct {
 	eyes     *mh.Proxy
 	eyeTex   *image.RGBA
 	gpu      *renderer
-	bodyMesh *gpuMesh
+	skins    []skin
+	skin     int      // index into skins
 	eyeMesh  *gpuMesh // or nil
 	panelTex *gogpu.Texture
 	cam      orbitCamera
@@ -94,9 +98,9 @@ type viewer struct {
 }
 
 type options struct {
-	set, tab, capture, eyes    string
-	yaw, uiScale, dist, lookAt float64
-	male                       bool
+	set, tab, capture, eyes, skin string
+	yaw, uiScale, dist, lookAt    float64
+	male                          bool
 }
 
 func run(dataDir string, width, height int, o options) error {
@@ -125,12 +129,36 @@ func run(dataDir string, width, height int, o options) error {
 			return fmt.Errorf("eye texture: %w", err)
 		}
 	}
+	skins := []skin{{name: "base", label: "base mesh"}}
+	names, err := mh.ProxyMeshes(dataDir)
+	if err != nil {
+		return err
+	}
+	var proxies []*mh.Proxy
+	for _, n := range names {
+		p, err := mh.LoadProxy(mh.ProxyMeshPath(dataDir, n))
+		if err != nil {
+			return fmt.Errorf("skin %s: %w", n, err)
+		}
+		proxies = append(proxies, p)
+		skins = append(skins, skin{name: n, label: strings.ReplaceAll(n, "_", " "), proxy: p})
+	}
+	skinIdx := slices.IndexFunc(skins, func(s skin) bool { return s.name == o.skin })
+	if skinIdx < 0 {
+		var all []string
+		for _, s := range skins {
+			all = append(all, s.name)
+		}
+		return fmt.Errorf("no skin %q; skins are %q", o.skin, all)
+	}
 	v := &viewer{
 		model:    model,
 		mods:     mods,
 		eyes:     eyes,
 		eyeTex:   eyeTex,
-		morph:    newMorpher(model, mods, eyes),
+		skins:    skins,
+		skin:     skinIdx,
+		morph:    newMorpher(model, mods, eyes, proxies),
 		panel:    newPanel(mods),
 		baseline: femalePreset(),
 		cam:      defaultCamera(1.65),
@@ -214,8 +242,10 @@ func (v *viewer) frame(app *gogpu.App, dc *gogpu.Context) error {
 	if r := v.morph.take(); r != nil {
 		v.morphErr = r.err
 		if r.err == nil {
-			if err := v.gpu.uploadVertices(v.bodyMesh, r.body); err != nil {
-				return err
+			for i, b := range r.skins {
+				if err := v.gpu.uploadVertices(v.skins[i].mesh, b); err != nil {
+					return err
+				}
 			}
 			if v.eyeMesh != nil {
 				if err := v.gpu.uploadVertices(v.eyeMesh, r.eyes); err != nil {
@@ -302,7 +332,8 @@ func (v *viewer) infoLines() []string {
 		status,
 		"L-drag orbit  R-drag up/down  wheel zoom",
 		"R reset  F/M preset  1/3/7 views",
-		"Space spin  E eyes",
+		"Space spin  E eyes  K skin",
+		"skin: " + v.skins[v.skin].label,
 	}
 }
 
@@ -377,6 +408,8 @@ func (v *viewer) handleInput(in *input.State, scale float32, fbW int, dt float64
 		v.cam.yaw, v.cam.pitch = math.Pi, 0.08
 	case kb.JustPressed(input.KeySpace):
 		v.spin = !v.spin
+	case kb.JustPressed(input.KeyK):
+		v.setSkin((v.skin + 1) % len(v.skins))
 	case kb.JustPressed(input.KeyE):
 		if v.eyeMesh != nil {
 			v.eyeMesh.visible = !v.eyeMesh.visible
@@ -411,9 +444,15 @@ func (v *viewer) initGPU(device *wgpu.Device, queue *wgpu.Queue, dc *gogpu.Conte
 	if err != nil {
 		return err
 	}
-	body := bodyTopology(v.model)
-	if v.bodyMesh, err = r.addMesh("body", len(body.src), body.indices, skinMaterial); err != nil {
-		return err
+	for i := range v.skins {
+		s := &v.skins[i]
+		t := bodyTopology(v.model)
+		if s.proxy != nil {
+			t = proxyTopology(s.proxy)
+		}
+		if s.mesh, err = r.addMesh("skin "+s.name, len(t.src), t.indices, skinMaterial); err != nil {
+			return err
+		}
 	}
 	if v.eyes != nil {
 		t := proxyTopology(v.eyes)
@@ -424,7 +463,26 @@ func (v *viewer) initGPU(device *wgpu.Device, queue *wgpu.Queue, dc *gogpu.Conte
 		}
 	}
 	v.gpu = r
+	v.setSkin(v.skin)
 	return nil
+}
+
+// skin is one choice of body surface: the base mesh's skin, or a
+// replacement skin fitted to it.
+type skin struct {
+	name, label string
+	proxy       *mh.Proxy // nil for the base skin
+	mesh        *gpuMesh
+}
+
+func (v *viewer) setSkin(i int) {
+	v.skin = i
+	for j := range v.skins {
+		if m := v.skins[j].mesh; m != nil {
+			m.visible = j == i
+		}
+	}
+	v.panel.dirty = true
 }
 
 func loadImage(path string) (*image.RGBA, error) {

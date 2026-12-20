@@ -21,7 +21,7 @@ import (
 const uiFontPx = 11
 
 // infoLines is the number of status lines above the slider list.
-const infoLines = 5
+const infoLines = 6
 
 // labelChars and valueChars are the column widths, in characters.
 const (
@@ -385,7 +385,7 @@ func (p *panel) render(vals mh.Values, baseline mh.Values) bool {
 		if i == 0 {
 			c = colText
 		}
-		p.text(m.pad, m.baseline(y+i*m.infoLineH, m.infoLineH), l, c)
+		p.text(m.pad, m.baseline(y+i*m.infoLineH, m.infoLineH), truncate(l, (m.w-2*m.pad)/m.glyphW), c)
 	}
 
 	// The list is clipped to its own area by drawing only rows inside it.

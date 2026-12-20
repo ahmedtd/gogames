@@ -56,7 +56,35 @@ func EyesPath(dataDir, variant string) string {
 	return filepath.Join(dataDir, "eyes", variant, variant+".mhclo")
 }
 
-// LoadProxy reads a .mhclo file and the OBJ and material it names.
+// ProxyMeshes lists the vendored replacement skins (data/proxymeshes),
+// by name. ProxyMeshPath gives a name's .proxy file.
+func ProxyMeshes(dataDir string) ([]string, error) {
+	des, err := os.ReadDir(filepath.Join(dataDir, "proxymeshes"))
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	var names []string
+	for _, de := range des {
+		if de.IsDir() {
+			if _, err := os.Stat(ProxyMeshPath(dataDir, de.Name())); err == nil {
+				names = append(names, de.Name())
+			}
+		}
+	}
+	return names, nil
+}
+
+// ProxyMeshPath returns the .proxy file of a vendored replacement skin.
+// A replacement skin is drawn instead of the base mesh's body group.
+func ProxyMeshPath(dataDir, name string) string {
+	return filepath.Join(dataDir, "proxymeshes", name, name+".proxy")
+}
+
+// LoadProxy reads a .mhclo (or replacement-skin .proxy, the same format)
+// file and the OBJ and material it names.
 func LoadProxy(path string) (*Proxy, error) {
 	f, err := os.Open(path)
 	if err != nil {
