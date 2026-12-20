@@ -3,8 +3,10 @@ package main
 import (
 	"encoding/binary"
 	"io/fs"
+	"maps"
 	"math"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -27,8 +29,18 @@ type morphResult struct {
 	// centerBins slices of its height, bottom to top: the camera pivots
 	// there.
 	centerZ []float64
+	// joints are the rest-pose joint positions, and ground the height
+	// subtracted from every vertex: the bones are drawn from these.
+	joints  []mh.V3
+	ground  float64
 	targets int
 	err     error
+}
+
+// morphRequest is a body to make: modifier values and a pose.
+type morphRequest struct {
+	vals mh.Values
+	pose mh.Pose
 }
 
 // morpher morphs the body on a worker goroutine so slider drags never
@@ -39,7 +51,7 @@ type morpher struct {
 	mods  *mh.Modifiers
 	eyes  *mh.Proxy   // or nil
 	skins []*mh.Proxy // replacement skins
-	req   chan mh.Values
+	req   chan morphRequest
 
 	mu     sync.Mutex
 	latest *morphResult
@@ -49,19 +61,22 @@ type morpher struct {
 }
 
 func newMorpher(model *mh.Model, mods *mh.Modifiers, eyes *mh.Proxy, skins []*mh.Proxy) *morpher {
-	m := &morpher{model: model, mods: mods, eyes: eyes, skins: skins, req: make(chan mh.Values, 1)}
+	m := &morpher{model: model, mods: mods, eyes: eyes, skins: skins, req: make(chan morphRequest, 1)}
 	go m.run()
 	return m
 }
 
-func (m *morpher) request(v mh.Values) {
-	vc := make(mh.Values, len(v))
+func (m *morpher) request(v mh.Values, pose mh.Pose) {
+	r := morphRequest{vals: make(mh.Values, len(v)), pose: make(mh.Pose, len(pose))}
 	for k, x := range v {
-		vc[k] = x
+		r.vals[k] = x
+	}
+	for k, x := range pose {
+		r.pose[k] = x
 	}
 	for {
 		select {
-		case m.req <- vc:
+		case m.req <- r:
 			return
 		default:
 			select {
@@ -91,34 +106,60 @@ func (m *morpher) run() {
 	for _, p := range m.skins {
 		skinTopos = append(skinTopos, proxyTopology(p))
 	}
-	for v := range m.req {
+	// The morphed rest body is kept: a pose change only re-skins it.
+	var (
+		lastW        map[string]float64
+		rest, joints []mh.V3
+		lo, hi       float64
+		centerZ      []float64
+		targets      int
+		skel         = m.model.Skeleton
+		posed        = make([]mh.V3, 0)
+	)
+	for req := range m.req {
 		r := &morphResult{}
-		w := m.mods.Targets(v)
-		for _, x := range w {
-			if x != 0 {
-				r.targets++
+		w := m.mods.Targets(req.vals)
+		if rest == nil || !maps.Equal(w, lastW) {
+			verts, err := m.model.Morph(w)
+			if err != nil {
+				r.err = err
+				m.mu.Lock()
+				m.latest = r
+				m.mu.Unlock()
+				continue
 			}
-		}
-		verts, err := m.model.Morph(w)
-		if err != nil {
-			r.err = err
-		} else {
-			skin := verts[:m.model.BodyVerts]
-			lo, hi := math.Inf(1), math.Inf(-1)
-			for _, p := range skin {
+			rest, lastW = verts, w
+			lo, hi = math.Inf(1), math.Inf(-1)
+			for _, p := range rest[:m.model.BodyVerts] {
 				lo, hi = min(lo, p[1]), max(hi, p[1])
 			}
-			r.height = hi - lo
-			r.centerZ = depthCenters(skin, lo, hi)
-			// Every skin stands on the base skin's ground, so switching
-			// skins doesn't make the body jump.
-			r.skins = append(r.skins, body.pack(skin, lo))
-			for i, p := range m.skins {
-				r.skins = append(r.skins, skinTopos[i].pack(p.Fit(verts), lo))
+			centerZ = depthCenters(rest[:m.model.BodyVerts], lo, hi)
+			joints = skel.JointPositions(rest)
+			targets = 0
+			for _, x := range w {
+				if x != 0 {
+					targets++
+				}
 			}
-			if eyes != nil {
-				r.eyes = eyes.pack(m.eyes.Fit(verts), lo)
-			}
+		}
+		r.targets, r.height, r.centerZ, r.joints, r.ground = targets, hi-lo, centerZ, joints, lo
+		verts := rest
+		fit := func(p *mh.Proxy) []mh.V3 { return p.Fit(rest) }
+		if len(req.pose) > 0 {
+			g := skel.Solve(joints, req.pose)
+			posed = slices.Grow(posed[:0], m.model.BodyVerts)[:m.model.BodyVerts]
+			skel.Skin(rest, m.model.BodyVerts, g, posed, nil)
+			verts = posed
+			fit = func(p *mh.Proxy) []mh.V3 { return p.FitPosed(rest, skel, g) }
+		}
+		// Every skin stands on the rest body's ground, so switching skins
+		// or lifting a foot doesn't make the body jump.
+		r.skins = append(r.skins, body.pack(verts[:m.model.BodyVerts], lo))
+		for i, p := range m.skins {
+			r.skins = append(r.skins, skinTopos[i].pack(fit(p), lo))
+		}
+		if eyes != nil {
+			r.eyes = eyes.pack(fit(m.eyes), lo)
 		}
 		m.mu.Lock()
 		m.latest = r

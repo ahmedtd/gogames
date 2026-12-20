@@ -21,7 +21,7 @@ import (
 const uiFontPx = 11
 
 // infoLines is the number of status lines above the slider list.
-const infoLines = 6
+const infoLines = 8
 
 // labelChars and valueChars are the column widths, in characters.
 const (

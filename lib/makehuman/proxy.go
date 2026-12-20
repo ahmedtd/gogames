@@ -214,6 +214,40 @@ func (p *Proxy) Fit(verts []V3) []V3 {
 	return out
 }
 
+// FitPosed fits the proxy to the rest-pose vertices, then poses it with
+// the bone transforms g. Each proxy vertex is skinned with the blend of
+// its reference vertices' bone weights, so the fitting offsets turn with
+// the bones instead of being measured on a posed mesh.
+func (p *Proxy) FitPosed(rest []V3, s *Skeleton, g []Affine) []V3 {
+	out := p.Fit(rest)
+	for i, r := range p.Ref {
+		var t Affine
+		var sum float64
+		for k, v := range r {
+			wk := p.Weight[i][k]
+			if wk == 0 {
+				continue
+			}
+			for _, in := range s.Weights[v] {
+				b, x := g[in.Bone], wk*in.Weight
+				for j := range t.R {
+					t.R[j] += b.R[j] * x
+				}
+				t.T = t.T.Add(b.T.Scale(x))
+				sum += x
+			}
+		}
+		if sum > 1e-9 {
+			for j := range t.R {
+				t.R[j] /= sum
+			}
+			t.T = t.T.Scale(1 / sum)
+			out[i] = t.Apply(out[i])
+		}
+	}
+	return out
+}
+
 // Triangles fans the faces into triangles, returning vertex and UV
 // indices.
 func (p *Proxy) Triangles() (tris, uvTris [][3]int32) {

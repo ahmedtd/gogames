@@ -29,6 +29,7 @@ type renderer struct {
 	materialBGL *wgpu.BindGroupLayout
 	layout      *wgpu.PipelineLayout
 	pipeline    *wgpu.RenderPipeline
+	overlay     *wgpu.RenderPipeline // no depth test: bones show through
 	uniforms    *wgpu.Buffer
 	cameraBG    *wgpu.BindGroup
 	sampler     *wgpu.Sampler
@@ -56,6 +57,7 @@ type gpuMesh struct {
 	nindex     uint32
 	bindGroup  *wgpu.BindGroup
 	visible    bool
+	overlay    bool // drawn after everything, through it
 	tex        *wgpu.Texture
 	texSize    image.Point
 }
@@ -106,42 +108,48 @@ func newRenderer(device *wgpu.Device, queue *wgpu.Queue, format gputypes.Texture
 	}); err != nil {
 		return nil, fmt.Errorf("pipeline layout: %w", err)
 	}
-	if r.pipeline, err = device.CreateRenderPipeline(&wgpu.RenderPipelineDescriptor{
-		Label:  "mesh",
-		Layout: r.layout,
-		Vertex: wgpu.VertexState{
-			Module:     r.shader,
-			EntryPoint: "vs_main",
-			Buffers: []gputypes.VertexBufferLayout{{
-				ArrayStride: vertexStride,
-				StepMode:    gputypes.VertexStepModeVertex,
-				Attributes: []gputypes.VertexAttribute{
-					{Format: gputypes.VertexFormatFloat32x3, Offset: 0, ShaderLocation: 0},
-					{Format: gputypes.VertexFormatFloat32x3, Offset: 12, ShaderLocation: 1},
-					{Format: gputypes.VertexFormatFloat32x2, Offset: 24, ShaderLocation: 2},
-				},
-			}},
-		},
-		Fragment: &wgpu.FragmentState{
-			Module:     r.shader,
-			EntryPoint: "fs_main",
-			Targets:    []gputypes.ColorTargetState{{Format: format, WriteMask: gputypes.ColorWriteMaskAll}},
-		},
-		Primitive: gputypes.PrimitiveState{
-			Topology: gputypes.PrimitiveTopologyTriangleList,
-			// The shader flips back-face normals, so winding doesn't matter.
-			CullMode: gputypes.CullModeNone,
-		},
-		DepthStencil: &wgpu.DepthStencilState{
-			Format:            depthFormat,
-			DepthWriteEnabled: true,
-			DepthCompare:      gputypes.CompareFunctionLess,
-			StencilReadMask:   0xffffffff,
-			StencilWriteMask:  0xffffffff,
-		},
-		Multisample: gputypes.DefaultMultisampleState(),
-	}); err != nil {
+	pipeline := func(label string, compare gputypes.CompareFunction, write bool) (*wgpu.RenderPipeline, error) {
+		return device.CreateRenderPipeline(&wgpu.RenderPipelineDescriptor{
+			Label:  label,
+			Layout: r.layout,
+			Vertex: wgpu.VertexState{
+				Module:     r.shader,
+				EntryPoint: "vs_main",
+				Buffers: []gputypes.VertexBufferLayout{{
+					ArrayStride: vertexStride,
+					StepMode:    gputypes.VertexStepModeVertex,
+					Attributes: []gputypes.VertexAttribute{
+						{Format: gputypes.VertexFormatFloat32x3, Offset: 0, ShaderLocation: 0},
+						{Format: gputypes.VertexFormatFloat32x3, Offset: 12, ShaderLocation: 1},
+						{Format: gputypes.VertexFormatFloat32x2, Offset: 24, ShaderLocation: 2},
+					},
+				}},
+			},
+			Fragment: &wgpu.FragmentState{
+				Module:     r.shader,
+				EntryPoint: "fs_main",
+				Targets:    []gputypes.ColorTargetState{{Format: format, WriteMask: gputypes.ColorWriteMaskAll}},
+			},
+			Primitive: gputypes.PrimitiveState{
+				Topology: gputypes.PrimitiveTopologyTriangleList,
+				// The shader flips back-face normals, so winding doesn't matter.
+				CullMode: gputypes.CullModeNone,
+			},
+			DepthStencil: &wgpu.DepthStencilState{
+				Format:            depthFormat,
+				DepthWriteEnabled: write,
+				DepthCompare:      compare,
+				StencilReadMask:   0xffffffff,
+				StencilWriteMask:  0xffffffff,
+			},
+			Multisample: gputypes.DefaultMultisampleState(),
+		})
+	}
+	if r.pipeline, err = pipeline("mesh", gputypes.CompareFunctionLess, true); err != nil {
 		return nil, fmt.Errorf("pipeline: %w", err)
+	}
+	if r.overlay, err = pipeline("overlay", gputypes.CompareFunctionAlways, false); err != nil {
+		return nil, fmt.Errorf("overlay pipeline: %w", err)
 	}
 	if r.uniforms, err = device.CreateBuffer(&wgpu.BufferDescriptor{
 		Label: "camera", Size: uniformSize, Usage: wgpu.BufferUsageUniform | wgpu.BufferUsageCopyDst,
@@ -394,16 +402,22 @@ func (r *renderer) draw(enc *wgpu.CommandEncoder, target *wgpu.TextureView, fbW,
 		return err
 	}
 	pass.SetViewport(gputypes.Viewport{X: vp.x, Y: vp.y, Width: vp.w, Height: vp.h, MinDepth: 0, MaxDepth: 1})
-	pass.SetPipeline(r.pipeline)
-	pass.SetBindGroup(0, r.cameraBG, nil)
-	for _, m := range r.meshes {
-		if !m.visible {
-			continue
+	for _, overlay := range []bool{false, true} {
+		if overlay {
+			pass.SetPipeline(r.overlay)
+		} else {
+			pass.SetPipeline(r.pipeline)
 		}
-		pass.SetBindGroup(1, m.bindGroup, nil)
-		pass.SetVertexBuffer(0, m.vbuf, 0)
-		pass.SetIndexBuffer(m.ibuf, gputypes.IndexFormatUint32, 0)
-		pass.DrawIndexed(gputypes.DrawIndexedArgs{IndexCount: m.nindex, InstanceCount: 1})
+		pass.SetBindGroup(0, r.cameraBG, nil)
+		for _, m := range r.meshes {
+			if !m.visible || m.overlay != overlay || m.nindex == 0 {
+				continue
+			}
+			pass.SetBindGroup(1, m.bindGroup, nil)
+			pass.SetVertexBuffer(0, m.vbuf, 0)
+			pass.SetIndexBuffer(m.ibuf, gputypes.IndexFormatUint32, 0)
+			pass.DrawIndexed(gputypes.DrawIndexedArgs{IndexCount: m.nindex, InstanceCount: 1})
+		}
 	}
 	return pass.End()
 }
@@ -445,8 +459,8 @@ func (c *orbitCamera) frame() (eye, right, up, back v3) {
 	return
 }
 
-// uniforms packs the Uniforms struct of shader.wgsl.
-func (c *orbitCamera) uniforms(aspect float32, gamma bool) []byte {
+// viewProj returns the view-projection matrix, row-major.
+func (c *orbitCamera) viewProj(aspect float64) [4][4]float64 {
 	eye, right, up, back := c.frame()
 	// View matrix rows are the camera axes; WGSL wants column-major.
 	view := [4][4]float64{
@@ -458,7 +472,7 @@ func (c *orbitCamera) uniforms(aspect float32, gamma bool) []byte {
 	near, far := 0.05, 50.0
 	f := 1 / math.Tan(c.fovY/2)
 	proj := [4][4]float64{
-		{f / float64(aspect), 0, 0, 0},
+		{f / aspect, 0, 0, 0},
 		{0, f, 0, 0},
 		{0, 0, far / (near - far), near * far / (near - far)},
 		{0, 0, -1, 0},
@@ -471,6 +485,41 @@ func (c *orbitCamera) uniforms(aspect float32, gamma bool) []byte {
 			}
 		}
 	}
+	return vp
+}
+
+// project returns the framebuffer position of world point p in viewport
+// vp, and false if it is behind the camera.
+func (c *orbitCamera) project(p v3, vp viewport) (x, y float64, ok bool) {
+	m := c.viewProj(float64(vp.w / vp.h))
+	var q [4]float64
+	for i := range 4 {
+		q[i] = m[i][0]*p[0] + m[i][1]*p[1] + m[i][2]*p[2] + m[i][3]
+	}
+	if q[3] <= 1e-6 {
+		return 0, 0, false
+	}
+	x = float64(vp.x) + (q[0]/q[3]+1)/2*float64(vp.w)
+	y = float64(vp.y) + (1-q[1]/q[3])/2*float64(vp.h)
+	return x, y, true
+}
+
+// ray returns the eye and the unit direction through framebuffer
+// position (x, y) of viewport vp.
+func (c *orbitCamera) ray(x, y float64, vp viewport) (eye, dir v3) {
+	eye, right, up, back := c.frame()
+	nx := (x-float64(vp.x))/float64(vp.w)*2 - 1
+	ny := 1 - (y-float64(vp.y))/float64(vp.h)*2
+	t := math.Tan(c.fovY / 2)
+	aspect := float64(vp.w / vp.h)
+	dir = back.scale(-1).add(right.scale(nx * t * aspect)).add(up.scale(ny * t)).norm()
+	return eye, dir
+}
+
+// uniforms packs the Uniforms struct of shader.wgsl.
+func (c *orbitCamera) uniforms(aspect float32, gamma bool) []byte {
+	eye, right, up, back := c.frame()
+	vp := c.viewProj(float64(aspect))
 	out := make([]byte, 0, uniformSize)
 	put := func(xs ...float64) {
 		for _, x := range xs {

@@ -258,3 +258,46 @@ func TestProxyMeshes(t *testing.T) {
 		}
 	}
 }
+
+func TestLimbIK(t *testing.T) {
+	m := loadTestModel(t)
+	verts, err := m.Morph(DefaultFemale().Targets())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := m.Skeleton
+	joints := s.JointPositions(verts)
+	head := func(pose Pose, b int) V3 {
+		return s.Solve(joints, pose)[b].Apply(joints[s.Bones[b].HeadJoint])
+	}
+	for name, l := range s.Limbs() {
+		if l.Upper < 0 || l.Lower < 0 || l.End < 0 {
+			t.Fatalf("%s: missing bones %+v", name, l)
+		}
+		pose := Pose{}
+		shoulder, end := head(pose, l.Upper), head(pose, l.End)
+		footR := s.Solve(joints, pose)[l.End].R
+		// Reachable: pull the end in towards the shoulder and sideways.
+		target := shoulder.Add(end.Sub(shoulder).Scale(0.6)).Add(V3{0, 0, 0.1})
+		for range 3 { // re-solving from the solved pose must stay put
+			s.SolveLimb(joints, pose, l, target, true)
+		}
+		if d := head(pose, l.End).Sub(target).Len(); d > 1e-3 {
+			t.Errorf("%s: end %.4f m from a reachable target", name, d)
+		}
+		g := s.Solve(joints, pose)
+		for k := range footR {
+			if math.Abs(g[l.End].R[k]-footR[k]) > 1e-6 {
+				t.Errorf("%s: end bone turned with keepEnd", name)
+				break
+			}
+		}
+		// Out of reach: the limb points straight at it.
+		far := shoulder.Add(V3{0, 0, 5})
+		s.SolveLimb(joints, pose, l, far, false)
+		dir := head(pose, l.End).Sub(shoulder).Normalize()
+		if dir.Dot(V3{0, 0, 1}) < 0.999 {
+			t.Errorf("%s: unreachable target: limb points %v", name, dir)
+		}
+	}
+}

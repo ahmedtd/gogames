@@ -9,7 +9,9 @@
 // every slider, F and M load the female and male presets, 1 / 3 / 7 show
 // the front, side and back, Space toggles turntable rotation, E toggles
 // the eyes, K cycles the skin (the base skin, or a replacement skin from
-// third_party/makehuman/data/proxymeshes).
+// third_party/makehuman/data/proxymeshes), B shows the bones, P cycles
+// the preset poses and O returns to the rest pose. With the bones shown,
+// drag a bone to pose it (see bones.go).
 //
 // The skin is coloured by lib/skin's spectral model from the layer maps in
 // third_party/makehuman/data/skinlayers: gender, age and ethnicity come
@@ -53,6 +55,8 @@ func main() {
 	flag.StringVar(&o.skin, "skin", "base", "skin mesh: base, or a replacement skin's name in data/proxymeshes")
 	flag.StringVar(&o.eyes, "eyes", "high-poly", "eye mesh: high-poly, low-poly or none")
 	flag.Float64Var(&o.uiScale, "uiscale", 0, "panel scale (default: the window's device scale)")
+	flag.StringVar(&o.pose, "pose", "rest", "initial preset pose")
+	flag.BoolVar(&o.bones, "bones", false, "show the bones")
 	flag.Parse()
 	if err := run(*dataDir, *width, *height, o); err != nil {
 		log.Fatal(err)
@@ -106,12 +110,26 @@ type viewer struct {
 	uiScale   float64 // 0: follow the window
 
 	devScale float64 // framebuffer pixels per window (pointer) unit
+
+	// Posing.
+	pose          mh.Pose
+	poseIdx       int // last preset applied
+	pendingPreset int // preset to apply once the joints are known, or -1
+	joints        []mh.V3
+	ground        float64
+	showBones     bool
+	shown         []int
+	limbs         map[string]mh.Limb
+	grab          *boneGrab
+	selected      int // bone, or -1
+	boneMesh      *gpuMesh
+	selMesh       *gpuMesh
 }
 
 type options struct {
-	set, tab, capture, eyes, skin, texture string
-	yaw, uiScale, dist, lookAt             float64
-	male                                   bool
+	set, tab, capture, eyes, skin, texture, pose string
+	yaw, uiScale, dist, lookAt                   float64
+	male, bones                                  bool
 }
 
 func run(dataDir string, width, height int, o options) error {
@@ -183,6 +201,22 @@ func run(dataDir string, width, height int, o options) error {
 		panel:    newPanel(mods, extra),
 		baseline: femalePreset(),
 		cam:      defaultCamera(1.65),
+
+		pose:          mh.Pose{},
+		pendingPreset: -1,
+		showBones:     o.bones,
+		shown:         shownBones(model.Skeleton),
+		limbs:         model.Skeleton.Limbs(),
+		selected:      -1,
+	}
+	if i := slices.IndexFunc(poses, func(p poseSpec) bool { return p.name == o.pose }); i < 0 {
+		var all []string
+		for _, p := range poses {
+			all = append(all, p.name)
+		}
+		return fmt.Errorf("no pose %q; poses are %q", o.pose, all)
+	} else if i > 0 {
+		v.pendingPreset = i
 	}
 	if o.male {
 		v.baseline = malePreset()
@@ -231,7 +265,7 @@ func run(dataDir string, width, height int, o options) error {
 }
 
 func (v *viewer) requestMorph() {
-	v.morph.request(v.vals)
+	v.morph.request(v.vals, v.pose)
 	v.morphTime = time.Now()
 	v.pending = true
 	if v.baker != nil {
@@ -305,9 +339,13 @@ func (v *viewer) frame(app *gogpu.App, dc *gogpu.Context) error {
 			v.haveMesh = true
 			v.bodyHeight, v.targets = r.height, r.targets
 			v.centerZ = r.centerZ
+			v.joints, v.ground = r.joints, r.ground
 		}
 		v.pending = false
 		v.morphDur = time.Since(v.morphTime)
+		if v.pendingPreset >= 0 && v.joints != nil {
+			v.applyPreset(v.pendingPreset) // re-skins: pending again
+		}
 	}
 	if v.baker != nil {
 		if img, t := v.baker.take(); img != nil {
@@ -321,8 +359,11 @@ func (v *viewer) frame(app *gogpu.App, dc *gogpu.Context) error {
 		}
 	}
 	v.updatePivot()
+	if err := v.updateBones(); err != nil {
+		return err
+	}
 	v.panel.setInfo(v.infoLines())
-	if v.captureTo != "" && v.haveMesh && !v.pending && !v.baking {
+	if v.captureTo != "" && v.haveMesh && !v.pending && !v.baking && v.pendingPreset < 0 {
 		if err := v.saveCapture(dc.Format(), fbH); err != nil {
 			log.Fatal(err)
 		}
@@ -384,8 +425,34 @@ func (v *viewer) infoLines() []string {
 		"L-drag orbit  R-drag up/down  wheel zoom",
 		"R reset  F/M preset  1/3/7 views",
 		"Space spin  E eyes  K skin",
+		"B bones  P pose  O rest pose",
 		v.skinLine(),
+		v.poseLine(),
 	}
+}
+
+func (v *viewer) poseLine() string {
+	s := "pose: " + poses[v.poseIdx].name
+	if v.selected >= 0 {
+		s += ", bone " + v.model.Skeleton.Bones[v.selected].Name
+	}
+	return s
+}
+
+// applyPreset switches to preset pose i, or waits for the joints.
+func (v *viewer) applyPreset(i int) {
+	if v.joints == nil {
+		v.pendingPreset = i
+		return
+	}
+	v.pendingPreset = -1
+	p, err := buildPose(v.model.Skeleton, v.joints, poses[i])
+	if err != nil {
+		log.Print(err)
+		return
+	}
+	v.poseIdx = i
+	v.setPose(p)
 }
 
 func (v *viewer) skinLine() string {
@@ -421,7 +488,12 @@ func (v *viewer) handleInput(in *input.State, scale float32, fbW int, dt float64
 			}
 		}
 	}
-	if !inPanel && v.panel.drag == nil {
+	vp := viewport{0, 0, float32(fbW - pw), float32(v.panel.h)}
+	posing := false
+	if (v.showBones && !inPanel && v.panel.drag == nil && v.dragView == 0) || v.grab != nil {
+		posing = v.handlePoseInput(ms, kb, float64(mx), float64(my), vp)
+	}
+	if !inPanel && v.panel.drag == nil && !posing {
 		if ms.JustPressed(input.MouseButtonLeft) {
 			v.dragView = 1
 		} else if ms.JustPressed(input.MouseButtonRight) || ms.JustPressed(input.MouseButtonMiddle) {
@@ -469,6 +541,13 @@ func (v *viewer) handleInput(in *input.State, scale float32, fbW int, dt float64
 		v.spin = !v.spin
 	case kb.JustPressed(input.KeyK):
 		v.setSkin((v.skin + 1) % len(v.skins))
+	case kb.JustPressed(input.KeyB):
+		v.showBones = !v.showBones
+		v.selected, v.grab = -1, nil
+	case kb.JustPressed(input.KeyP):
+		v.applyPreset((v.poseIdx + 1) % len(poses))
+	case kb.JustPressed(input.KeyO):
+		v.applyPreset(0)
 	case kb.JustPressed(input.KeyE):
 		if v.eyeMesh != nil {
 			v.eyeMesh.visible = !v.eyeMesh.visible
@@ -496,6 +575,9 @@ var (
 	// Eyes are wet: a tight, bright highlight. The texture's transparent
 	// corner is mapped onto the cornea faces, which are cut away.
 	eyeMaterial = material{tint: [4]float32{1, 1, 1, 1}, alphaCutoff: 0.5, wrap: 0.1, spec: 0.6, shininess: 150}
+	// Bones are drawn through the body.
+	boneMaterial         = material{tint: [4]float32{0.45, 0.62, 0.85, 1}, wrap: 0.6, spec: 0.2, shininess: 20}
+	selectedBoneMaterial = material{tint: [4]float32{1.0, 0.55, 0.15, 1}, wrap: 0.6, spec: 0.2, shininess: 20}
 )
 
 func (v *viewer) initGPU(device *wgpu.Device, queue *wgpu.Queue, dc *gogpu.Context) error {
@@ -525,7 +607,22 @@ func (v *viewer) initGPU(device *wgpu.Device, queue *wgpu.Queue, dc *gogpu.Conte
 			return err
 		}
 	}
+	n := len(v.shown) * octahedronVerts
+	idx := make([]uint32, n)
+	for i := range idx {
+		idx[i] = uint32(i)
+	}
+	if v.boneMesh, err = r.addMesh("bones", n, idx, boneMaterial); err != nil {
+		return err
+	}
+	if v.selMesh, err = r.addMesh("selected bone", octahedronVerts, idx[:octahedronVerts], selectedBoneMaterial); err != nil {
+		return err
+	}
+	v.boneMesh.overlay, v.selMesh.overlay = true, true
 	v.gpu = r
+	if err := v.updateBones(); err != nil {
+		return err
+	}
 	v.setSkin(v.skin)
 	return nil
 }

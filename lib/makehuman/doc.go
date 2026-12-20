@@ -15,4 +15,9 @@
 // Modifiers.Targets turns slider values into target weights for Model.Morph.
 // LoadProxy reads separate meshes fitted to the body, such as the eyes
 // (EyesPath), and Proxy.Fit places them on a morphed body.
+//
+// Posing: a Pose holds per-bone rotations; Skeleton.Solve turns it into bone
+// transforms, Skeleton.Skin applies them to the body and Proxy.FitPosed to
+// a proxy. Skeleton.Rotate turns one bone, and Skeleton.SolveLimb poses an
+// arm or leg (Skeleton.Limbs) by two-bone IK.
 package makehuman
