@@ -140,3 +140,60 @@ func TestModifiers(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// TestEyes checks the proxy fitting rule. MakeHuman draws the fitted
+// mesh, not the OBJ coordinates, and the OBJ sits in a slightly different
+// frame (shifted about 0.85 m up); up to that translation, the eyes fitted
+// to the unmorphed base must match the authored mesh. Morphed, they must
+// stay inside their eye-socket helper geometry.
+func TestEyes(t *testing.T) {
+	m := loadTestModel(t)
+	ws := Macro{Gender: 1, Age: 0.9, Muscle: 0.5, Weight: 0.9, Height: 1, Proportions: 0.5, Caucasian: 1, BreastSize: 0.5, BreastFirmness: 0.5}.Targets()
+	morphed, err := m.Morph(ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, variant := range []string{"high-poly", "low-poly"} {
+		p, err := LoadProxy(EyesPath(m.DataDir, variant))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p.Material.DiffuseTexture == "" {
+			t.Errorf("%s: no texture", variant)
+		} else if _, err := os.Stat(p.Material.DiffuseTexture); err != nil {
+			t.Error(err)
+		}
+
+		fit := p.Fit(m.Base.Verts)
+		var shift V3
+		for i, v := range fit {
+			shift = shift.Add(p.Verts[i].Sub(v))
+		}
+		shift = shift.Scale(1 / float64(len(fit)))
+		var worst float64
+		for i, v := range fit {
+			worst = max(worst, v.Add(shift).Sub(p.Verts[i]).Len())
+		}
+		t.Logf("%s: %d verts, %d faces; OBJ frame shift %.1f mm, worst residual %.2f mm",
+			variant, len(fit), len(p.Faces), shift.Len()*1000, worst*1000)
+		if worst > 8e-3 {
+			t.Errorf("%s: fit misses the authored mesh by %.1f mm", variant, worst*1000)
+		}
+
+		// Helper vertices for both eyes are 14598..14741.
+		lo, hi := V3{1e9, 1e9, 1e9}, V3{-1e9, -1e9, -1e9}
+		for _, v := range morphed[14598:14742] {
+			for k := range 3 {
+				lo[k], hi[k] = min(lo[k], v[k]), max(hi[k], v[k])
+			}
+		}
+		const slack = 5e-3
+		for i, v := range p.Fit(morphed) {
+			for k := range 3 {
+				if v[k] < lo[k]-slack || v[k] > hi[k]+slack {
+					t.Fatalf("%s: vertex %d at %v leaves the socket helper box %v..%v", variant, i, v, lo, hi)
+				}
+			}
+		}
+	}
+}

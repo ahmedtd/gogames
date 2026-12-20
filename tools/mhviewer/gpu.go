@@ -4,6 +4,8 @@ import (
 	_ "embed"
 	"encoding/binary"
 	"fmt"
+	"image"
+	"image/draw"
 	"math"
 
 	"github.com/gogpu/gputypes"
@@ -15,49 +17,95 @@ var shaderWGSL string
 
 const depthFormat = gputypes.TextureFormatDepth32Float
 
-// renderer draws the body mesh.
+// renderer draws textured meshes with one pipeline. Bind group 0 holds
+// the camera, bind group 1 a mesh's material.
 type renderer struct {
 	device *wgpu.Device
 	queue  *wgpu.Queue
 	srgb   bool
 
-	shader    *wgpu.ShaderModule
-	bgl       *wgpu.BindGroupLayout
-	layout    *wgpu.PipelineLayout
-	pipeline  *wgpu.RenderPipeline
-	uniforms  *wgpu.Buffer
-	bindGroup *wgpu.BindGroup
-	vbuf      *wgpu.Buffer
-	ibuf      *wgpu.Buffer
-	nindex    uint32
+	shader      *wgpu.ShaderModule
+	cameraBGL   *wgpu.BindGroupLayout
+	materialBGL *wgpu.BindGroupLayout
+	layout      *wgpu.PipelineLayout
+	pipeline    *wgpu.RenderPipeline
+	uniforms    *wgpu.Buffer
+	cameraBG    *wgpu.BindGroup
+	sampler     *wgpu.Sampler
+
+	meshes []*gpuMesh
 
 	depth          *wgpu.Texture
 	depthView      *wgpu.TextureView
 	depthW, depthH uint32
 }
 
-func newRenderer(device *wgpu.Device, queue *wgpu.Queue, format gputypes.TextureFormat, nverts int, indices []uint32) (*renderer, error) {
-	r := &renderer{device: device, queue: queue, srgb: format.IsSrgb(), nindex: uint32(len(indices))}
+// material is the shading of one mesh: an sRGB texture times tint.
+type material struct {
+	tint        [4]float32
+	alphaCutoff float32 // discard below this texture alpha
+	wrap        float32 // diffuse wrap, a stand-in for subsurface scattering
+	spec        float32 // specular strength
+	shininess   float32
+	texture     *image.RGBA // nil: white
+}
+
+// gpuMesh is one mesh's buffers and material.
+type gpuMesh struct {
+	vbuf, ibuf *wgpu.Buffer
+	nindex     uint32
+	bindGroup  *wgpu.BindGroup
+	visible    bool
+}
+
+func newRenderer(device *wgpu.Device, queue *wgpu.Queue, format gputypes.TextureFormat) (*renderer, error) {
+	r := &renderer{device: device, queue: queue, srgb: format.IsSrgb()}
 	var err error
 	if r.shader, err = device.CreateShaderModule(&wgpu.ShaderModuleDescriptor{Label: "mhviewer", WGSL: shaderWGSL}); err != nil {
 		return nil, fmt.Errorf("shader: %w", err)
 	}
-	if r.bgl, err = device.CreateBindGroupLayout(&wgpu.BindGroupLayoutDescriptor{
+	if r.cameraBGL, err = device.CreateBindGroupLayout(&wgpu.BindGroupLayoutDescriptor{
+		Label: "camera",
 		Entries: []gputypes.BindGroupLayoutEntry{{
 			Binding:    0,
 			Visibility: gputypes.ShaderStageVertex | gputypes.ShaderStageFragment,
 			Buffer:     &gputypes.BufferBindingLayout{Type: gputypes.BufferBindingTypeUniform},
 		}},
 	}); err != nil {
-		return nil, fmt.Errorf("bind group layout: %w", err)
+		return nil, fmt.Errorf("camera bind group layout: %w", err)
+	}
+	if r.materialBGL, err = device.CreateBindGroupLayout(&wgpu.BindGroupLayoutDescriptor{
+		Label: "material",
+		Entries: []gputypes.BindGroupLayoutEntry{
+			{
+				Binding:    0,
+				Visibility: gputypes.ShaderStageFragment,
+				Buffer:     &gputypes.BufferBindingLayout{Type: gputypes.BufferBindingTypeUniform},
+			},
+			{
+				Binding:    1,
+				Visibility: gputypes.ShaderStageFragment,
+				Texture: &gputypes.TextureBindingLayout{
+					SampleType:    gputypes.TextureSampleTypeFloat,
+					ViewDimension: gputypes.TextureViewDimension2D,
+				},
+			},
+			{
+				Binding:    2,
+				Visibility: gputypes.ShaderStageFragment,
+				Sampler:    &gputypes.SamplerBindingLayout{Type: gputypes.SamplerBindingTypeFiltering},
+			},
+		},
+	}); err != nil {
+		return nil, fmt.Errorf("material bind group layout: %w", err)
 	}
 	if r.layout, err = device.CreatePipelineLayout(&wgpu.PipelineLayoutDescriptor{
-		BindGroupLayouts: []*wgpu.BindGroupLayout{r.bgl},
+		BindGroupLayouts: []*wgpu.BindGroupLayout{r.cameraBGL, r.materialBGL},
 	}); err != nil {
 		return nil, fmt.Errorf("pipeline layout: %w", err)
 	}
 	if r.pipeline, err = device.CreateRenderPipeline(&wgpu.RenderPipelineDescriptor{
-		Label:  "body",
+		Label:  "mesh",
 		Layout: r.layout,
 		Vertex: wgpu.VertexState{
 			Module:     r.shader,
@@ -68,6 +116,7 @@ func newRenderer(device *wgpu.Device, queue *wgpu.Queue, format gputypes.Texture
 				Attributes: []gputypes.VertexAttribute{
 					{Format: gputypes.VertexFormatFloat32x3, Offset: 0, ShaderLocation: 0},
 					{Format: gputypes.VertexFormatFloat32x3, Offset: 12, ShaderLocation: 1},
+					{Format: gputypes.VertexFormatFloat32x2, Offset: 24, ShaderLocation: 2},
 				},
 			}},
 		},
@@ -93,18 +142,36 @@ func newRenderer(device *wgpu.Device, queue *wgpu.Queue, format gputypes.Texture
 		return nil, fmt.Errorf("pipeline: %w", err)
 	}
 	if r.uniforms, err = device.CreateBuffer(&wgpu.BufferDescriptor{
-		Label: "uniforms", Size: uniformSize, Usage: wgpu.BufferUsageUniform | wgpu.BufferUsageCopyDst,
+		Label: "camera", Size: uniformSize, Usage: wgpu.BufferUsageUniform | wgpu.BufferUsageCopyDst,
 	}); err != nil {
 		return nil, err
 	}
-	if r.bindGroup, err = device.CreateBindGroup(&wgpu.BindGroupDescriptor{
-		Layout:  r.bgl,
+	if r.cameraBG, err = device.CreateBindGroup(&wgpu.BindGroupDescriptor{
+		Layout:  r.cameraBGL,
 		Entries: []wgpu.BindGroupEntry{{Binding: 0, Buffer: r.uniforms}},
 	}); err != nil {
 		return nil, err
 	}
-	if r.vbuf, err = device.CreateBuffer(&wgpu.BufferDescriptor{
-		Label: "vertices", Size: uint64(nverts * vertexStride), Usage: wgpu.BufferUsageVertex | wgpu.BufferUsageCopyDst,
+	if r.sampler, err = device.CreateSampler(&wgpu.SamplerDescriptor{
+		Label:        "linear",
+		AddressModeU: gputypes.AddressModeClampToEdge,
+		AddressModeV: gputypes.AddressModeClampToEdge,
+		AddressModeW: gputypes.AddressModeClampToEdge,
+		MagFilter:    gputypes.FilterModeLinear,
+		MinFilter:    gputypes.FilterModeLinear,
+		MipmapFilter: gputypes.FilterModeLinear,
+	}); err != nil {
+		return nil, err
+	}
+	return r, nil
+}
+
+// addMesh creates buffers for a mesh of nverts GPU vertices.
+func (r *renderer) addMesh(label string, nverts int, indices []uint32, mat material) (*gpuMesh, error) {
+	m := &gpuMesh{nindex: uint32(len(indices)), visible: true}
+	var err error
+	if m.vbuf, err = r.device.CreateBuffer(&wgpu.BufferDescriptor{
+		Label: label + " vertices", Size: uint64(nverts * vertexStride), Usage: wgpu.BufferUsageVertex | wgpu.BufferUsageCopyDst,
 	}); err != nil {
 		return nil, err
 	}
@@ -112,19 +179,137 @@ func newRenderer(device *wgpu.Device, queue *wgpu.Queue, format gputypes.Texture
 	for _, i := range indices {
 		ib = binary.LittleEndian.AppendUint32(ib, i)
 	}
-	if r.ibuf, err = device.CreateBuffer(&wgpu.BufferDescriptor{
-		Label: "indices", Size: uint64(len(ib)), Usage: wgpu.BufferUsageIndex | wgpu.BufferUsageCopyDst,
+	if m.ibuf, err = r.device.CreateBuffer(&wgpu.BufferDescriptor{
+		Label: label + " indices", Size: uint64(len(ib)), Usage: wgpu.BufferUsageIndex | wgpu.BufferUsageCopyDst,
 	}); err != nil {
 		return nil, err
 	}
-	if err := queue.WriteBuffer(r.ibuf, 0, ib); err != nil {
+	if err := r.queue.WriteBuffer(m.ibuf, 0, ib); err != nil {
 		return nil, err
 	}
-	return r, nil
+
+	ubuf, err := r.device.CreateBuffer(&wgpu.BufferDescriptor{
+		Label: label + " material", Size: 32, Usage: wgpu.BufferUsageUniform | wgpu.BufferUsageCopyDst,
+	})
+	if err != nil {
+		return nil, err
+	}
+	var ub []byte
+	for _, x := range []float32{mat.tint[0], mat.tint[1], mat.tint[2], mat.tint[3], mat.alphaCutoff, mat.wrap, mat.spec, mat.shininess} {
+		ub = binary.LittleEndian.AppendUint32(ub, math.Float32bits(x))
+	}
+	if err := r.queue.WriteBuffer(ubuf, 0, ub); err != nil {
+		return nil, err
+	}
+	img := mat.texture
+	if img == nil {
+		img = image.NewRGBA(image.Rect(0, 0, 1, 1))
+		copy(img.Pix, []byte{255, 255, 255, 255})
+	}
+	view, err := r.uploadTexture(label, img)
+	if err != nil {
+		return nil, fmt.Errorf("%s texture: %w", label, err)
+	}
+	if m.bindGroup, err = r.device.CreateBindGroup(&wgpu.BindGroupDescriptor{
+		Layout: r.materialBGL,
+		Entries: []wgpu.BindGroupEntry{
+			{Binding: 0, Buffer: ubuf},
+			{Binding: 1, TextureView: view},
+			{Binding: 2, Sampler: r.sampler},
+		},
+	}); err != nil {
+		return nil, err
+	}
+	r.meshes = append(r.meshes, m)
+	return m, nil
 }
 
-func (r *renderer) uploadVertices(b []byte) error {
-	return r.queue.WriteBuffer(r.vbuf, 0, b)
+// uploadTexture uploads an sRGB image with a full mip chain.
+func (r *renderer) uploadTexture(label string, img *image.RGBA) (*wgpu.TextureView, error) {
+	levels := mipChain(img)
+	b := img.Bounds()
+	tex, err := r.device.CreateTexture(&wgpu.TextureDescriptor{
+		Label:         label,
+		Size:          wgpu.Extent3D{Width: uint32(b.Dx()), Height: uint32(b.Dy()), DepthOrArrayLayers: 1},
+		MipLevelCount: uint32(len(levels)),
+		SampleCount:   1,
+		Dimension:     gputypes.TextureDimension2D,
+		Format:        gputypes.TextureFormatRGBA8UnormSrgb,
+		Usage:         gputypes.TextureUsageTextureBinding | gputypes.TextureUsageCopyDst,
+	})
+	if err != nil {
+		return nil, err
+	}
+	for l, m := range levels {
+		w, h := m.Bounds().Dx(), m.Bounds().Dy()
+		if err := r.queue.WriteTexture(
+			&wgpu.ImageCopyTexture{Texture: tex, MipLevel: uint32(l), Aspect: gputypes.TextureAspectAll},
+			m.Pix,
+			&wgpu.ImageDataLayout{BytesPerRow: uint32(4 * w), RowsPerImage: uint32(h)},
+			&wgpu.Extent3D{Width: uint32(w), Height: uint32(h), DepthOrArrayLayers: 1},
+		); err != nil {
+			return nil, fmt.Errorf("mip %d: %w", l, err)
+		}
+	}
+	return r.device.CreateTextureView(tex, nil)
+}
+
+// mipChain returns img and its successive 2x box-filtered reductions down
+// to 1x1. Filtering happens in linear light, as the GPU will sample it.
+func mipChain(img *image.RGBA) []*image.RGBA {
+	b := img.Bounds()
+	base := image.NewRGBA(image.Rect(0, 0, b.Dx(), b.Dy()))
+	draw.Draw(base, base.Bounds(), img, b.Min, draw.Src)
+	var toLin [256]float64
+	for i := range toLin {
+		toLin[i] = srgbToLinear(float64(i) / 255)
+	}
+	levels := []*image.RGBA{base}
+	for cur := base; cur.Bounds().Dx() > 1 || cur.Bounds().Dy() > 1; {
+		w, h := max(1, cur.Bounds().Dx()/2), max(1, cur.Bounds().Dy()/2)
+		next := image.NewRGBA(image.Rect(0, 0, w, h))
+		for y := range h {
+			for x := range w {
+				var acc [4]float64
+				for dy := range 2 {
+					for dx := range 2 {
+						sx, sy := min(2*x+dx, cur.Bounds().Dx()-1), min(2*y+dy, cur.Bounds().Dy()-1)
+						p := cur.Pix[sy*cur.Stride+4*sx:]
+						for c := range 3 {
+							acc[c] += toLin[p[c]]
+						}
+						acc[3] += float64(p[3]) / 255
+					}
+				}
+				q := next.Pix[y*next.Stride+4*x:]
+				for c := range 3 {
+					q[c] = uint8(math.Round(255 * linearToSRGB(acc[c]/4)))
+				}
+				q[3] = uint8(math.Round(255 * acc[3] / 4))
+			}
+		}
+		levels = append(levels, next)
+		cur = next
+	}
+	return levels
+}
+
+func srgbToLinear(c float64) float64 {
+	if c <= 0.04045 {
+		return c / 12.92
+	}
+	return math.Pow((c+0.055)/1.055, 2.4)
+}
+
+func linearToSRGB(c float64) float64 {
+	if c <= 0.0031308 {
+		return 12.92 * c
+	}
+	return 1.055*math.Pow(c, 1/2.4) - 0.055
+}
+
+func (r *renderer) uploadVertices(m *gpuMesh, b []byte) error {
+	return r.queue.WriteBuffer(m.vbuf, 0, b)
 }
 
 func (r *renderer) ensureDepth(w, h uint32) error {
@@ -157,7 +342,7 @@ func (r *renderer) ensureDepth(w, h uint32) error {
 // viewport is a pixel rectangle of the framebuffer.
 type viewport struct{ x, y, w, h float32 }
 
-// draw clears the whole framebuffer and draws the body into vp.
+// draw clears the whole framebuffer and draws the meshes into vp.
 func (r *renderer) draw(enc *wgpu.CommandEncoder, target *wgpu.TextureView, fbW, fbH int, vp viewport, cam *orbitCamera) error {
 	if err := r.ensureDepth(uint32(fbW), uint32(fbH)); err != nil {
 		return err
@@ -166,7 +351,7 @@ func (r *renderer) draw(enc *wgpu.CommandEncoder, target *wgpu.TextureView, fbW,
 		return err
 	}
 	pass, err := enc.BeginRenderPass(&wgpu.RenderPassDescriptor{
-		Label: "body",
+		Label: "meshes",
 		ColorAttachments: []wgpu.RenderPassColorAttachment{{
 			View:       target,
 			LoadOp:     gputypes.LoadOpClear,
@@ -185,10 +370,16 @@ func (r *renderer) draw(enc *wgpu.CommandEncoder, target *wgpu.TextureView, fbW,
 	}
 	pass.SetViewport(gputypes.Viewport{X: vp.x, Y: vp.y, Width: vp.w, Height: vp.h, MinDepth: 0, MaxDepth: 1})
 	pass.SetPipeline(r.pipeline)
-	pass.SetBindGroup(0, r.bindGroup, nil)
-	pass.SetVertexBuffer(0, r.vbuf, 0)
-	pass.SetIndexBuffer(r.ibuf, gputypes.IndexFormatUint32, 0)
-	pass.DrawIndexed(gputypes.DrawIndexedArgs{IndexCount: r.nindex, InstanceCount: 1})
+	pass.SetBindGroup(0, r.cameraBG, nil)
+	for _, m := range r.meshes {
+		if !m.visible {
+			continue
+		}
+		pass.SetBindGroup(1, m.bindGroup, nil)
+		pass.SetVertexBuffer(0, m.vbuf, 0)
+		pass.SetIndexBuffer(m.ibuf, gputypes.IndexFormatUint32, 0)
+		pass.DrawIndexed(gputypes.DrawIndexedArgs{IndexCount: m.nindex, InstanceCount: 1})
+	}
 	return pass.End()
 }
 
@@ -197,6 +388,7 @@ type orbitCamera struct {
 	yaw, pitch float64 // radians; yaw 0 looks at the body's front
 	dist       float64 // meters
 	targetY    float64
+	targetZ    float64 // follows the body; see viewer.updatePivot
 	fovY       float64
 }
 
@@ -221,7 +413,7 @@ func (a v3) norm() v3 { return a.scale(1 / math.Sqrt(a.dot(a))) }
 func (c *orbitCamera) frame() (eye, right, up, back v3) {
 	cp, sp := math.Cos(c.pitch), math.Sin(c.pitch)
 	back = v3{math.Sin(c.yaw) * cp, sp, math.Cos(c.yaw) * cp}
-	target := v3{0, c.targetY, 0}
+	target := v3{0, c.targetY, c.targetZ}
 	eye = target.add(back.scale(c.dist))
 	right = v3{0, 1, 0}.cross(back).norm()
 	up = back.cross(right)

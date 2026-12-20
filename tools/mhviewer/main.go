@@ -7,12 +7,16 @@
 // and down, the wheel zooms. In the panel, drag a slider to set it,
 // right-click to reset it, and use the wheel to scroll. Keys: R resets
 // every slider, F and M load the female and male presets, 1 / 3 / 7 show
-// the front, side and back, Space toggles turntable rotation.
+// the front, side and back, Space toggles turntable rotation, E toggles
+// the eyes.
 package main
 
 import (
 	"flag"
 	"fmt"
+	"image"
+	"image/draw"
+	_ "image/png"
 	"log"
 	"math"
 	"os"
@@ -36,6 +40,9 @@ func main() {
 	flag.Float64Var(&o.yaw, "yaw", 0, "initial camera yaw in degrees (90 shows the body's left side)")
 	flag.BoolVar(&o.male, "male", false, "start from the male preset")
 	flag.StringVar(&o.capture, "capture", "", "render one frame to this PNG and exit")
+	flag.Float64Var(&o.dist, "dist", 0, "initial camera distance in meters (0: whole body)")
+	flag.Float64Var(&o.lookAt, "lookat", 0, "initial camera target height as a fraction of body height (0: middle)")
+	flag.StringVar(&o.eyes, "eyes", "high-poly", "eye mesh: high-poly, low-poly or none")
 	flag.Float64Var(&o.uiScale, "uiscale", 0, "panel scale (default: the window's device scale)")
 	flag.Parse()
 	if err := run(*dataDir, *width, *height, o); err != nil {
@@ -55,12 +62,17 @@ type viewer struct {
 	vals     mh.Values
 	baseline mh.Values
 
+	eyes     *mh.Proxy
+	eyeTex   *image.RGBA
 	gpu      *renderer
+	bodyMesh *gpuMesh
+	eyeMesh  *gpuMesh // or nil
 	panelTex *gogpu.Texture
 	cam      orbitCamera
 	spin     bool
 
 	bodyHeight float64
+	centerZ    []float64
 	targets    int
 	morphErr   error
 	haveMesh   bool
@@ -73,6 +85,8 @@ type viewer struct {
 	lastFrame    time.Time
 
 	yaw0      float64
+	dist0     float64
+	lookAt0   float64
 	captureTo string
 	uiScale   float64 // 0: follow the window
 
@@ -80,9 +94,9 @@ type viewer struct {
 }
 
 type options struct {
-	set, tab, capture string
-	yaw, uiScale      float64
-	male              bool
+	set, tab, capture, eyes    string
+	yaw, uiScale, dist, lookAt float64
+	male                       bool
 }
 
 func run(dataDir string, width, height int, o options) error {
@@ -101,10 +115,22 @@ func run(dataDir string, width, height int, o options) error {
 	if err != nil {
 		return err
 	}
+	var eyes *mh.Proxy
+	var eyeTex *image.RGBA
+	if o.eyes != "none" {
+		if eyes, err = mh.LoadProxy(mh.EyesPath(dataDir, o.eyes)); err != nil {
+			return fmt.Errorf("eyes: %w", err)
+		}
+		if eyeTex, err = loadImage(eyes.Material.DiffuseTexture); err != nil {
+			return fmt.Errorf("eye texture: %w", err)
+		}
+	}
 	v := &viewer{
 		model:    model,
 		mods:     mods,
-		morph:    newMorpher(model, mods),
+		eyes:     eyes,
+		eyeTex:   eyeTex,
+		morph:    newMorpher(model, mods, eyes),
 		panel:    newPanel(mods),
 		baseline: femalePreset(),
 		cam:      defaultCamera(1.65),
@@ -124,6 +150,7 @@ func run(dataDir string, width, height int, o options) error {
 		v.panel.tab = i
 	}
 	v.yaw0 = o.yaw * math.Pi / 180
+	v.dist0, v.lookAt0 = o.dist, o.lookAt
 	v.captureTo = o.capture
 	v.uiScale = o.uiScale
 	v.requestMorph()
@@ -159,11 +186,9 @@ func (v *viewer) frame(app *gogpu.App, dc *gogpu.Context) error {
 	if v.gpu == nil {
 		device := wgpu.DeviceFromHandle(app.GPUContextProvider().Device())
 		queue := wgpu.QueueFromHandle(app.GPUContextProvider().Queue())
-		r, err := newRenderer(device, queue, dc.Format(), v.model.BodyVerts, newTopology(v.model).indices)
-		if err != nil {
+		if err := v.initGPU(device, queue, dc); err != nil {
 			return err
 		}
-		v.gpu = r
 	}
 
 	fbW, fbH := dc.FramebufferSize()
@@ -189,19 +214,32 @@ func (v *viewer) frame(app *gogpu.App, dc *gogpu.Context) error {
 	if r := v.morph.take(); r != nil {
 		v.morphErr = r.err
 		if r.err == nil {
-			if err := v.gpu.uploadVertices(r.vertices); err != nil {
+			if err := v.gpu.uploadVertices(v.bodyMesh, r.body); err != nil {
 				return err
+			}
+			if v.eyeMesh != nil {
+				if err := v.gpu.uploadVertices(v.eyeMesh, r.eyes); err != nil {
+					return err
+				}
 			}
 			if !v.haveMesh {
 				v.cam = defaultCamera(r.height)
 				v.cam.yaw = v.yaw0
+				if v.dist0 > 0 {
+					v.cam.dist = v.dist0
+				}
+				if v.lookAt0 > 0 {
+					v.cam.targetY = v.lookAt0 * r.height
+				}
 			}
 			v.haveMesh = true
 			v.bodyHeight, v.targets = r.height, r.targets
+			v.centerZ = r.centerZ
 		}
 		v.pending = false
 		v.morphDur = time.Since(v.morphTime)
 	}
+	v.updatePivot()
 	v.panel.setInfo(v.infoLines())
 	if v.captureTo != "" && v.haveMesh && !v.pending {
 		if err := v.saveCapture(dc.Format(), fbH); err != nil {
@@ -263,7 +301,8 @@ func (v *viewer) infoLines() []string {
 		fmt.Sprintf("Height %.1f cm  %s preset  UI x%.2g", 100*v.bodyHeight, preset, v.panel.m.scale),
 		status,
 		"L-drag orbit  R-drag up/down  wheel zoom",
-		"R reset  F/M preset  1/3/7 views  Space spin",
+		"R reset  F/M preset  1/3/7 views",
+		"Space spin  E eyes",
 	}
 }
 
@@ -338,7 +377,69 @@ func (v *viewer) handleInput(in *input.State, scale float32, fbW int, dt float64
 		v.cam.yaw, v.cam.pitch = math.Pi, 0.08
 	case kb.JustPressed(input.KeySpace):
 		v.spin = !v.spin
+	case kb.JustPressed(input.KeyE):
+		if v.eyeMesh != nil {
+			v.eyeMesh.visible = !v.eyeMesh.visible
+		}
 	}
+}
+
+// updatePivot moves the orbit pivot to the middle of the body's depth at
+// the camera's target height, so close-ups of the face orbit the head
+// rather than the spine.
+func (v *viewer) updatePivot() {
+	if len(v.centerZ) == 0 || v.bodyHeight <= 0 {
+		return
+	}
+	t := v.cam.targetY/v.bodyHeight*centerBins - 0.5
+	i := int(math.Floor(t))
+	f := t - float64(i)
+	at := func(i int) float64 { return v.centerZ[min(max(i, 0), centerBins-1)] }
+	v.cam.targetZ = at(i)*(1-f) + at(i+1)*f
+}
+
+// Materials. Tints are linear; the eye texture is sRGB.
+var (
+	skinMaterial = material{tint: [4]float32{0.72, 0.47, 0.36, 1}, wrap: 0.35, spec: 0.10, shininess: 40}
+	// Eyes are wet: a tight, bright highlight. The texture's transparent
+	// corner is mapped onto the cornea faces, which are cut away.
+	eyeMaterial = material{tint: [4]float32{1, 1, 1, 1}, alphaCutoff: 0.5, wrap: 0.1, spec: 0.6, shininess: 150}
+)
+
+func (v *viewer) initGPU(device *wgpu.Device, queue *wgpu.Queue, dc *gogpu.Context) error {
+	r, err := newRenderer(device, queue, dc.Format())
+	if err != nil {
+		return err
+	}
+	body := bodyTopology(v.model)
+	if v.bodyMesh, err = r.addMesh("body", len(body.src), body.indices, skinMaterial); err != nil {
+		return err
+	}
+	if v.eyes != nil {
+		t := proxyTopology(v.eyes)
+		mat := eyeMaterial
+		mat.texture = v.eyeTex
+		if v.eyeMesh, err = r.addMesh("eyes", len(t.src), t.indices, mat); err != nil {
+			return err
+		}
+	}
+	v.gpu = r
+	return nil
+}
+
+func loadImage(path string) (*image.RGBA, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	img, _, err := image.Decode(f)
+	if err != nil {
+		return nil, err
+	}
+	rgba := image.NewRGBA(image.Rect(0, 0, img.Bounds().Dx(), img.Bounds().Dy()))
+	draw.Draw(rgba, rgba.Bounds(), img, img.Bounds().Min, draw.Src)
+	return rgba, nil
 }
 
 func copyValues(v mh.Values) mh.Values {

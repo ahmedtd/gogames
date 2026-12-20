@@ -14,6 +14,9 @@ Included, with MakeHuman's layout so paths match:
 - `data/targets/**/*.target`: every morph target (thumbnail images omitted).
 - `data/modifiers/*.json`: modifier definitions and slider layout.
 - `data/rigs/default.mhskel`, `default_weights.mhw`: default skeleton and skin weights.
+- `data/eyes/{high-poly,low-poly}/`: eye meshes (`.obj`) and their fitting
+  to the base mesh's eye helper geometry (`.mhclo`); `data/eyes/materials/`:
+  the brown eye material and texture (thumbnails omitted).
 
-The `.target`, `.obj` and `.mhw` files are stored with Git LFS (see the
+The `.target`, `.obj`, `.mhw` and `.png` files are stored with Git LFS (see the
 repository's `.gitattributes`).
