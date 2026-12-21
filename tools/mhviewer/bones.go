@@ -282,7 +282,11 @@ func (v *viewer) updateBones() error {
 		return nil
 	}
 	s := v.model.Skeleton
-	heads, tails := s.BoneEnds(v.joints, s.Solve(v.joints, v.pose))
+	g := v.jig.xf // the swinging tissue's bones
+	if g == nil {
+		g = s.Solve(v.joints, v.pose)
+	}
+	heads, tails := s.BoneEnds(v.joints, g)
 	var all, sel []byte
 	for _, b := range v.shown {
 		h, t := v.renderPos(heads[b]), v.renderPos(tails[b])

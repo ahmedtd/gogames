@@ -33,6 +33,9 @@ func Load(dataDir string) (*Model, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := s.addGlutes(b.Verts, b.BodyVertexCount()); err != nil {
+		return nil, err
+	}
 	quads, quadUVs := b.GroupQuads(BodyGroup)
 	return &Model{
 		DataDir:     dataDir,

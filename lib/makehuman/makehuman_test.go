@@ -425,3 +425,57 @@ func TestNearestOnEllipse(t *testing.T) {
 		}
 	}
 }
+
+func TestGlutes(t *testing.T) {
+	m := loadTestModel(t)
+	s := m.Skeleton
+	plain, err := LoadSkeleton(testDataDir(t), len(m.Base.Verts))
+	if err != nil {
+		t.Fatal(err)
+	}
+	verts := m.Base.Verts
+	joints := s.JointPositions(verts)
+	for _, side := range []string{"L", "R"} {
+		b := s.Bone("glute." + side)
+		if b < 0 {
+			t.Fatalf("no glute.%s", side)
+		}
+		head, tail := joints[s.Bones[b].HeadJoint], joints[s.Bones[b].TailJoint]
+		var n int
+		var most float64
+		for _, ws := range s.Weights[:m.BodyVerts] {
+			for _, w := range ws {
+				if int(w.Bone) == b {
+					n++
+					most = max(most, w.Weight)
+				}
+			}
+		}
+		t.Logf("glute.%s: head %.3f tail %.3f, %d vertices, weight up to %.2f", side, head, tail, n, most)
+		// The tail is behind the hip, at about its height, on its side.
+		if d := head[2] - tail[2]; d < 0.05 || d > 0.2 || math.Abs(tail[1]-head[1]) > 0.08 || tail[0]*head[0] <= 0 {
+			t.Errorf("glute.%s runs from %.3f to %.3f", side, head, tail)
+		}
+		if n < 30 || most < 0.2 {
+			t.Errorf("glute.%s weighs %d vertices, at most %.2f", side, n, most)
+		}
+	}
+	// Following their parents, the glute bones leave the skin as it was:
+	// flex both hips and bend the spine, and compare with the plain rig.
+	pose := Pose{}
+	for _, name := range []string{"upperleg01.L", "upperleg01.R", "spine05", "pelvis.L"} {
+		pose[s.Bone(name)] = AxisAngle(V3{1, 0.2, 0.1}.Normalize(), -1.2)
+	}
+	plainPose := Pose{}
+	for b, r := range pose {
+		plainPose[plain.Bone(s.Bones[b].Name)] = r
+	}
+	got, want := make([]V3, m.BodyVerts), make([]V3, m.BodyVerts)
+	s.Skin(verts, m.BodyVerts, s.Solve(joints, pose), got, nil)
+	plain.Skin(verts, m.BodyVerts, plain.Solve(plain.JointPositions(verts), plainPose), want, nil)
+	for i := range got {
+		if d := got[i].Sub(want[i]).Len(); d > 1e-12 {
+			t.Fatalf("vertex %d moved %g m", i, d)
+		}
+	}
+}

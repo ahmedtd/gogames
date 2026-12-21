@@ -49,6 +49,7 @@ func (v *viewer) startRagdoll() error {
 	rd.Spawn(w, s.Solve(v.joints, v.pose))
 	rd.Part("chest").Body.Vel = vec3.T{0, 0, -1.2}
 	v.rag = &ragdollState{rd: rd, world: w, xf: rd.Transforms()}
+	v.jig.hop = -1
 	v.grab, v.selected = nil, -1
 	v.floorMesh.visible = true
 	v.requestMorph()
@@ -57,6 +58,9 @@ func (v *viewer) startRagdoll() error {
 
 func (v *viewer) stopRagdoll() {
 	v.rag = nil
+	if v.jig.sim != nil {
+		v.jig.sim.Reset() // standing up is a jump, not a motion
+	}
 	v.floorMesh.visible = false
 	v.requestMorph()
 }
@@ -86,14 +90,19 @@ func (v *viewer) simulateRagdoll(secs float64) {
 	r := v.rag
 	for range int(math.Round(secs / ragdollStep)) {
 		r.world.Step(ragdollStep)
+		r.xf = r.rd.Transforms()
+		v.stepJiggle(ragdollStep)
 	}
 	r.paused = true
-	r.xf = r.rd.Transforms()
 	v.requestMorph()
 }
 
-// boneTransforms are the ragdoll's bone transforms, or nil without one.
+// boneTransforms are the bone transforms to skin with: the latest with
+// the soft tissue's swing, else the ragdoll's, or nil for the pose alone.
 func (v *viewer) boneTransforms() []mh.Affine {
+	if v.jig.xf != nil {
+		return v.jig.xf
+	}
 	if v.rag == nil {
 		return nil
 	}

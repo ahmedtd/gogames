@@ -12,7 +12,9 @@
 // third_party/makehuman/data/proxymeshes), B shows the bones, P cycles
 // the preset poses and O returns to the rest pose. With the bones shown,
 // drag a bone to pose it (see bones.go). G drops the body as a ragdoll
-// from its pose; drag a part to pull it (see ragdoll.go).
+// from its pose; drag a part to pull it (see ragdoll.go). The breasts and
+// buttocks swing after the body's motion; J turns that off and on, and H
+// hops in place to set them going (see jiggle.go).
 //
 // The skin is coloured by lib/skin's spectral model from the layer maps in
 // third_party/makehuman/data/skinlayers: gender, age and ethnicity come
@@ -60,6 +62,8 @@ func main() {
 	flag.StringVar(&o.pose, "pose", "rest", "initial preset pose")
 	flag.BoolVar(&o.bones, "bones", false, "show the bones")
 	flag.Float64Var(&o.ragdoll, "ragdoll", 0, "drop the body as a ragdoll and simulate this many seconds (for -capture)")
+	flag.Float64Var(&o.hop, "hop", 0, "hop in place this many seconds, then hold still (for -capture)")
+	flag.BoolVar(&o.noJiggle, "nojiggle", false, "start with the soft tissue's swing off")
 	flag.Parse()
 	if err := run(*dataDir, *width, *height, o); err != nil {
 		log.Fatal(err)
@@ -132,19 +136,24 @@ type viewer struct {
 	selMesh       *gpuMesh
 
 	// The ragdoll (see ragdoll.go); rest is the rest body it is fitted to.
-	rest        []mh.V3
-	rag         *ragdollState
+	rest []mh.V3
+	rag  *ragdollState
+	// jig swings the soft tissue (see jiggle.go).
+	jig         jiggleState
 	floorMesh   *gpuMesh
 	capsuleMesh *gpuMesh
 	// ragdollAt, if set, drops the ragdoll and simulates it this many
 	// seconds once the body is ready (for -ragdoll captures).
 	ragdollAt float64
+	// hopAt, if set, hops this many seconds once the body is ready, then
+	// holds the frame (for -hop captures).
+	hopAt float64
 }
 
 type options struct {
-	set, tab, capture, eyes, skin, texture, pose string
-	yaw, pitch, uiScale, dist, lookAt, ragdoll   float64
-	male, bones                                  bool
+	set, tab, capture, eyes, skin, texture, pose    string
+	yaw, pitch, uiScale, dist, lookAt, ragdoll, hop float64
+	male, bones, noJiggle                           bool
 }
 
 func run(dataDir string, width, height int, o options) error {
@@ -218,6 +227,7 @@ func run(dataDir string, width, height int, o options) error {
 		cam:      defaultCamera(1.65),
 
 		pose:          mh.Pose{},
+		jig:           jiggleState{hop: -1},
 		pendingPreset: -1,
 		showBones:     o.bones,
 		shown:         shownBones(model.Skeleton),
@@ -253,6 +263,8 @@ func run(dataDir string, width, height int, o options) error {
 	v.dist0, v.lookAt0 = o.dist, o.lookAt
 	v.captureTo = o.capture
 	v.ragdollAt = o.ragdoll
+	v.hopAt = o.hop
+	v.jig.off = o.noJiggle
 	if o.texture != "" {
 		if v.skinTex, err = loadImage(o.texture); err != nil {
 			return fmt.Errorf("texture: %w", err)
@@ -387,13 +399,18 @@ func (v *viewer) frame(app *gogpu.App, dc *gogpu.Context) error {
 		v.simulateRagdoll(v.ragdollAt)
 		v.ragdollAt = 0
 	}
+	if v.hopAt > 0 && v.joints != nil && v.pendingPreset < 0 && !v.pending {
+		v.simulateHop(v.hopAt)
+		v.hopAt = 0
+	}
 	v.stepRagdoll(dt)
+	v.stepJiggle(dt)
 	v.updatePivot()
 	if err := v.updateBones(); err != nil {
 		return err
 	}
 	v.panel.setInfo(v.infoLines())
-	if v.captureTo != "" && v.haveMesh && !v.pending && !v.baking && v.pendingPreset < 0 && v.ragdollAt == 0 {
+	if v.captureTo != "" && v.haveMesh && !v.pending && !v.baking && v.pendingPreset < 0 && v.ragdollAt == 0 && v.hopAt == 0 {
 		if err := v.saveCapture(dc.Format(), fbH); err != nil {
 			log.Fatal(err)
 		}
@@ -454,7 +471,7 @@ func (v *viewer) infoLines() []string {
 		status,
 		"L-drag orbit  R-drag up/down  wheel zoom",
 		"R reset  F/M preset  1/3/7 views",
-		"Space spin  E eyes  K skin",
+		"Space spin  E eyes  K skin  J jiggle " + onOff(!v.jig.off) + "  H hop",
 		"B bones  P pose  O rest pose  L limits  G ragdoll",
 		v.skinLine(),
 		v.poseLine(),
@@ -500,6 +517,9 @@ func (v *viewer) applyPreset(i int) {
 		return
 	}
 	v.poseIdx = i
+	if v.jig.sim != nil {
+		v.jig.sim.Reset() // a jump, not a motion
+	}
 	v.setPose(p)
 }
 
@@ -596,6 +616,15 @@ func (v *viewer) handleInput(in *input.State, scale float32, fbW int, dt float64
 	case kb.JustPressed(input.KeyB):
 		v.showBones = !v.showBones
 		v.selected, v.grab = -1, nil
+		if v.showBones && v.jig.hop >= 0 {
+			v.toggleHop() // bones are posed standing
+		}
+	case kb.JustPressed(input.KeyJ):
+		v.toggleJiggle()
+	case kb.JustPressed(input.KeyH):
+		if v.rag == nil {
+			v.toggleHop()
+		}
 	case kb.JustPressed(input.KeyP):
 		if v.rag != nil {
 			v.stopRagdoll()
@@ -760,4 +789,11 @@ func copyValues(v mh.Values) mh.Values {
 		out[k] = x
 	}
 	return out
+}
+
+func onOff(on bool) string {
+	if on {
+		return "on"
+	}
+	return "off"
 }
