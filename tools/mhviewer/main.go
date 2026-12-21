@@ -11,7 +11,8 @@
 // the eyes, K cycles the skin (the base skin, or a replacement skin from
 // third_party/makehuman/data/proxymeshes), B shows the bones, P cycles
 // the preset poses and O returns to the rest pose. With the bones shown,
-// drag a bone to pose it (see bones.go).
+// drag a bone to pose it (see bones.go). G drops the body as a ragdoll
+// from its pose; drag a part to pull it (see ragdoll.go).
 //
 // The skin is coloured by lib/skin's spectral model from the layer maps in
 // third_party/makehuman/data/skinlayers: gender, age and ethnicity come
@@ -47,6 +48,7 @@ func main() {
 	flag.StringVar(&o.set, "set", "", "initial modifier values, as id=value,id=value (ids as in the slider JSON, e.g. macrodetails/Age)")
 	flag.StringVar(&o.tab, "tab", "", "initial panel tab")
 	flag.Float64Var(&o.yaw, "yaw", 0, "initial camera yaw in degrees (90 shows the body's left side)")
+	flag.Float64Var(&o.pitch, "pitch", 0, "initial camera pitch in degrees, looking down (0: nearly level)")
 	flag.BoolVar(&o.male, "male", false, "start from the male preset")
 	flag.StringVar(&o.capture, "capture", "", "render one frame to this PNG and exit")
 	flag.Float64Var(&o.dist, "dist", 0, "initial camera distance in meters (0: whole body)")
@@ -57,6 +59,7 @@ func main() {
 	flag.Float64Var(&o.uiScale, "uiscale", 0, "panel scale (default: the window's device scale)")
 	flag.StringVar(&o.pose, "pose", "rest", "initial preset pose")
 	flag.BoolVar(&o.bones, "bones", false, "show the bones")
+	flag.Float64Var(&o.ragdoll, "ragdoll", 0, "drop the body as a ragdoll and simulate this many seconds (for -capture)")
 	flag.Parse()
 	if err := run(*dataDir, *width, *height, o); err != nil {
 		log.Fatal(err)
@@ -104,6 +107,7 @@ type viewer struct {
 	lastFrame    time.Time
 
 	yaw0      float64
+	pitch0    float64
 	dist0     float64
 	lookAt0   float64
 	captureTo string
@@ -126,11 +130,20 @@ type viewer struct {
 	selected      int // bone, or -1
 	boneMesh      *gpuMesh
 	selMesh       *gpuMesh
+
+	// The ragdoll (see ragdoll.go); rest is the rest body it is fitted to.
+	rest        []mh.V3
+	rag         *ragdollState
+	floorMesh   *gpuMesh
+	capsuleMesh *gpuMesh
+	// ragdollAt, if set, drops the ragdoll and simulates it this many
+	// seconds once the body is ready (for -ragdoll captures).
+	ragdollAt float64
 }
 
 type options struct {
 	set, tab, capture, eyes, skin, texture, pose string
-	yaw, uiScale, dist, lookAt                   float64
+	yaw, pitch, uiScale, dist, lookAt, ragdoll   float64
 	male, bones                                  bool
 }
 
@@ -236,8 +249,10 @@ func run(dataDir string, width, height int, o options) error {
 		v.panel.tab = i
 	}
 	v.yaw0 = o.yaw * math.Pi / 180
+	v.pitch0 = o.pitch * math.Pi / 180
 	v.dist0, v.lookAt0 = o.dist, o.lookAt
 	v.captureTo = o.capture
+	v.ragdollAt = o.ragdoll
 	if o.texture != "" {
 		if v.skinTex, err = loadImage(o.texture); err != nil {
 			return fmt.Errorf("texture: %w", err)
@@ -268,7 +283,7 @@ func run(dataDir string, width, height int, o options) error {
 }
 
 func (v *viewer) requestMorph() {
-	v.morph.request(v.vals, v.pose)
+	v.morph.request(v.vals, v.pose, v.boneTransforms())
 	v.morphTime = time.Now()
 	v.pending = true
 	if v.baker != nil {
@@ -332,6 +347,9 @@ func (v *viewer) frame(app *gogpu.App, dc *gogpu.Context) error {
 			if !v.haveMesh {
 				v.cam = defaultCamera(r.height)
 				v.cam.yaw = v.yaw0
+				if v.pitch0 != 0 {
+					v.cam.pitch = v.pitch0
+				}
 				if v.dist0 > 0 {
 					v.cam.dist = v.dist0
 				}
@@ -342,7 +360,7 @@ func (v *viewer) frame(app *gogpu.App, dc *gogpu.Context) error {
 			v.haveMesh = true
 			v.bodyHeight, v.targets = r.height, r.targets
 			v.centerZ = r.centerZ
-			v.joints, v.ground = r.joints, r.ground
+			v.joints, v.ground, v.rest = r.joints, r.ground, r.rest
 			v.limits = v.model.Skeleton.Limits(r.joints)
 		}
 		v.pending = false
@@ -362,12 +380,20 @@ func (v *viewer) frame(app *gogpu.App, dc *gogpu.Context) error {
 			v.baking = t != v.tone
 		}
 	}
+	if v.ragdollAt > 0 && v.joints != nil && v.pendingPreset < 0 && !v.pending {
+		if err := v.startRagdoll(); err != nil {
+			return err
+		}
+		v.simulateRagdoll(v.ragdollAt)
+		v.ragdollAt = 0
+	}
+	v.stepRagdoll(dt)
 	v.updatePivot()
 	if err := v.updateBones(); err != nil {
 		return err
 	}
 	v.panel.setInfo(v.infoLines())
-	if v.captureTo != "" && v.haveMesh && !v.pending && !v.baking && v.pendingPreset < 0 {
+	if v.captureTo != "" && v.haveMesh && !v.pending && !v.baking && v.pendingPreset < 0 && v.ragdollAt == 0 {
 		if err := v.saveCapture(dc.Format(), fbH); err != nil {
 			log.Fatal(err)
 		}
@@ -429,13 +455,16 @@ func (v *viewer) infoLines() []string {
 		"L-drag orbit  R-drag up/down  wheel zoom",
 		"R reset  F/M preset  1/3/7 views",
 		"Space spin  E eyes  K skin",
-		"B bones  P pose  O rest pose  L limits",
+		"B bones  P pose  O rest pose  L limits  G ragdoll",
 		v.skinLine(),
 		v.poseLine(),
 	}
 }
 
 func (v *viewer) poseLine() string {
+	if v.rag != nil {
+		return "ragdoll: drag a part to pull it, G to stand up"
+	}
 	s := "pose: " + poses[v.poseIdx].name
 	if !v.useLimits {
 		s += " (no limits)"
@@ -509,7 +538,11 @@ func (v *viewer) handleInput(in *input.State, scale float32, fbW int, dt float64
 	}
 	vp := viewport{0, 0, float32(fbW - pw), float32(v.panel.h)}
 	posing := false
-	if (v.showBones && !inPanel && v.panel.drag == nil && v.dragView == 0) || v.grab != nil {
+	if v.rag != nil {
+		if (!inPanel && v.panel.drag == nil && v.dragView == 0) || v.rag.grab != nil {
+			posing = v.handleRagdollInput(ms, float64(mx), float64(my), vp)
+		}
+	} else if (v.showBones && !inPanel && v.panel.drag == nil && v.dragView == 0) || v.grab != nil {
 		posing = v.handlePoseInput(ms, kb, float64(mx), float64(my), vp)
 	}
 	if !inPanel && v.panel.drag == nil && !posing {
@@ -564,9 +597,21 @@ func (v *viewer) handleInput(in *input.State, scale float32, fbW int, dt float64
 		v.showBones = !v.showBones
 		v.selected, v.grab = -1, nil
 	case kb.JustPressed(input.KeyP):
+		if v.rag != nil {
+			v.stopRagdoll()
+		}
 		v.applyPreset((v.poseIdx + 1) % len(poses))
 	case kb.JustPressed(input.KeyO):
+		if v.rag != nil {
+			v.stopRagdoll()
+		}
 		v.applyPreset(0)
+	case kb.JustPressed(input.KeyG):
+		if v.rag != nil {
+			v.stopRagdoll()
+		} else if err := v.startRagdoll(); err != nil {
+			log.Printf("ragdoll: %v", err)
+		}
 	case kb.JustPressed(input.KeyL):
 		v.useLimits = !v.useLimits
 		if v.useLimits && v.limits != nil {
@@ -585,6 +630,13 @@ func (v *viewer) handleInput(in *input.State, scale float32, fbW int, dt float64
 // the camera's target height, so close-ups of the face orbit the head
 // rather than the spine.
 func (v *viewer) updatePivot() {
+	if v.rag != nil {
+		// Follow the fallen body.
+		p := v.rag.rd.Part("pelvis").Body.Pos
+		v.cam.targetX, v.cam.targetZ = p[0], p[2]
+		return
+	}
+	v.cam.targetX = 0
 	if len(v.centerZ) == 0 || v.bodyHeight <= 0 {
 		return
 	}
@@ -645,6 +697,22 @@ func (v *viewer) initGPU(device *wgpu.Device, queue *wgpu.Queue, dc *gogpu.Conte
 		return err
 	}
 	v.boneMesh.overlay, v.selMesh.overlay = true, true
+	cidx := make([]uint32, 16*capsuleVerts)
+	for i := range cidx {
+		cidx[i] = uint32(i)
+	}
+	if v.capsuleMesh, err = r.addMesh("ragdoll", len(cidx), cidx, boneMaterial); err != nil {
+		return err
+	}
+	v.capsuleMesh.overlay, v.capsuleMesh.visible = true, false
+	fv, fi := floorVertices()
+	if v.floorMesh, err = r.addMesh("floor", 4, fi, material{tint: [4]float32{1, 1, 1, 1}, wrap: 0.1, texture: floorTexture()}); err != nil {
+		return err
+	}
+	if err := r.uploadVertices(v.floorMesh, fv); err != nil {
+		return err
+	}
+	v.floorMesh.visible = false
 	v.gpu = r
 	if err := v.updateBones(); err != nil {
 		return err

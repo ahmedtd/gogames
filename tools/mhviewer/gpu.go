@@ -427,8 +427,9 @@ type orbitCamera struct {
 	yaw, pitch float64 // radians; yaw 0 looks at the body's front
 	dist       float64 // meters
 	targetY    float64
-	targetZ    float64 // follows the body; see viewer.updatePivot
-	fovY       float64
+	// targetX and targetZ follow the body; see viewer.updatePivot.
+	targetX, targetZ float64
+	fovY             float64
 }
 
 func defaultCamera(height float64) orbitCamera {
@@ -452,7 +453,7 @@ func (a v3) norm() v3 { return a.scale(1 / math.Sqrt(a.dot(a))) }
 func (c *orbitCamera) frame() (eye, right, up, back v3) {
 	cp, sp := math.Cos(c.pitch), math.Sin(c.pitch)
 	back = v3{math.Sin(c.yaw) * cp, sp, math.Cos(c.yaw) * cp}
-	target := v3{0, c.targetY, c.targetZ}
+	target := v3{c.targetX, c.targetY, c.targetZ}
 	eye = target.add(back.scale(c.dist))
 	right = v3{0, 1, 0}.cross(back).norm()
 	up = back.cross(right)

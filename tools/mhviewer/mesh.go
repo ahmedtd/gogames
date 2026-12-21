@@ -31,16 +31,21 @@ type morphResult struct {
 	centerZ []float64
 	// joints are the rest-pose joint positions, and ground the height
 	// subtracted from every vertex: the bones are drawn from these.
-	joints  []mh.V3
-	ground  float64
+	joints []mh.V3
+	ground float64
+	// rest is the rest-pose body (the base mesh's body vertices), for
+	// fitting the ragdoll.
+	rest    []mh.V3
 	targets int
 	err     error
 }
 
-// morphRequest is a body to make: modifier values and a pose.
+// morphRequest is a body to make: modifier values and a pose, or bone
+// transforms (from the ragdoll) that replace the pose.
 type morphRequest struct {
 	vals mh.Values
 	pose mh.Pose
+	g    []mh.Affine
 }
 
 // morpher morphs the body on a worker goroutine so slider drags never
@@ -66,8 +71,8 @@ func newMorpher(model *mh.Model, mods *mh.Modifiers, eyes *mh.Proxy, skins []*mh
 	return m
 }
 
-func (m *morpher) request(v mh.Values, pose mh.Pose) {
-	r := morphRequest{vals: make(mh.Values, len(v)), pose: make(mh.Pose, len(pose))}
+func (m *morpher) request(v mh.Values, pose mh.Pose, g []mh.Affine) {
+	r := morphRequest{vals: make(mh.Values, len(v)), pose: make(mh.Pose, len(pose)), g: slices.Clone(g)}
 	for k, x := range v {
 		r.vals[k] = x
 	}
@@ -143,10 +148,14 @@ func (m *morpher) run() {
 			}
 		}
 		r.targets, r.height, r.centerZ, r.joints, r.ground = targets, hi-lo, centerZ, joints, lo
+		r.rest = rest[:m.model.BodyVerts]
 		verts := rest
 		fit := func(p *mh.Proxy) []mh.V3 { return p.Fit(rest) }
-		if len(req.pose) > 0 {
-			g := skel.Solve(joints, req.pose)
+		if req.g != nil || len(req.pose) > 0 {
+			g := req.g
+			if g == nil {
+				g = skel.Solve(joints, req.pose)
+			}
 			posed = slices.Grow(posed[:0], m.model.BodyVerts)[:m.model.BodyVerts]
 			skel.Skin(rest, m.model.BodyVerts, g, posed, nil)
 			verts = posed

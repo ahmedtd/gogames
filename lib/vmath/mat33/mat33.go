@@ -165,3 +165,38 @@ func Inverse(m T) T {
 	SolveInplace(&m, &a)
 	return a
 }
+
+// Diagonal is the matrix with d on its diagonal.
+func Diagonal(d vec3.T) T {
+	return T{d[0], 0, 0, 0, d[1], 0, 0, 0, d[2]}
+}
+
+func AddMM(a, b T) T {
+	var out T
+	for i := range out {
+		out[i] = a[i] + b[i]
+	}
+	return out
+}
+
+func MulMS(a T, s float64) T {
+	for i := range a {
+		a[i] *= s
+	}
+	return a
+}
+
+// Conjugate is r m r^T: a tensor such as an inertia, given in one frame,
+// expressed in the frame rotated by r.
+func Conjugate(r, m T) T {
+	return MulMM(MulMM(r, m), Transpose(r))
+}
+
+// Skew is the cross-product matrix of v: Skew(v) u = v x u.
+func Skew(v vec3.T) T {
+	return T{
+		0, -v[2], v[1],
+		v[2], 0, -v[0],
+		-v[1], v[0], 0,
+	}
+}

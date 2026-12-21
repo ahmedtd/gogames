@@ -268,7 +268,15 @@ func (v *viewer) updateBones() error {
 	if v.boneMesh == nil {
 		return nil
 	}
-	v.boneMesh.visible = v.showBones && v.joints != nil
+	v.capsuleMesh.visible = v.showBones && v.rag != nil
+	if v.capsuleMesh.visible {
+		c := v.ragdollCapsules()
+		v.capsuleMesh.nindex = uint32(len(c) / vertexStride)
+		if err := v.gpu.uploadVertices(v.capsuleMesh, c); err != nil {
+			return err
+		}
+	}
+	v.boneMesh.visible = v.showBones && v.joints != nil && v.rag == nil
 	v.selMesh.visible = v.boneMesh.visible && v.selected >= 0
 	if !v.boneMesh.visible {
 		return nil

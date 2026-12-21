@@ -159,3 +159,21 @@ func GaussianUnitVec3Distribution(normal T, mid float64, rng *rand.Rand) T {
 	// Dead code.
 	return T{0, 0, 0}
 }
+
+// NormSquared is the squared length of v.
+func (v T) NormSquared() float64 {
+	return v[0]*v[0] + v[1]*v[1] + v[2]*v[2]
+}
+
+// MulAdd is a + s b.
+func MulAdd(a T, s float64, b T) T {
+	return T{a[0] + s*b[0], a[1] + s*b[1], a[2] + s*b[2]}
+}
+
+// Lerp is a + t (b - a).
+func Lerp(a, b T, t float64) T {
+	return MulAdd(a, t, SubVV(b, a))
+}
+
+// Neg is -v.
+func Neg(v T) T { return T{-v[0], -v[1], -v[2]} }
