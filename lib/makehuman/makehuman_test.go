@@ -280,7 +280,7 @@ func TestLimbIK(t *testing.T) {
 		// Reachable: pull the end in towards the shoulder and sideways.
 		target := shoulder.Add(end.Sub(shoulder).Scale(0.6)).Add(V3{0, 0, 0.1})
 		for range 3 { // re-solving from the solved pose must stay put
-			s.SolveLimb(joints, pose, l, target, true)
+			s.SolveLimb(joints, pose, nil, l, target, true)
 		}
 		if d := head(pose, l.End).Sub(target).Len(); d > 1e-3 {
 			t.Errorf("%s: end %.4f m from a reachable target", name, d)
@@ -294,10 +294,112 @@ func TestLimbIK(t *testing.T) {
 		}
 		// Out of reach: the limb points straight at it.
 		far := shoulder.Add(V3{0, 0, 5})
-		s.SolveLimb(joints, pose, l, far, false)
+		s.SolveLimb(joints, pose, nil, l, far, false)
 		dir := head(pose, l.End).Sub(shoulder).Normalize()
 		if dir.Dot(V3{0, 0, 1}) < 0.999 {
 			t.Errorf("%s: unreachable target: limb points %v", name, dir)
+		}
+	}
+}
+
+func TestJointLimits(t *testing.T) {
+	m := loadTestModel(t)
+	verts, err := m.Morph(DefaultFemale().Targets())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := m.Skeleton
+	joints := s.JointPositions(verts)
+	lim := s.Limits(joints)
+	deg := math.Pi / 180
+	n := 0
+	for b, l := range lim {
+		if l.Kind == NoLimit {
+			continue
+		}
+		n++
+		// Angles inverts Rotation inside the range.
+		a, bb, tw := 0.6*l.RangeA[1], 0.6*l.RangeB[0], 0.5*l.Twist[1]
+		if l.Kind == Hinge {
+			bb, tw = 0, 0
+		}
+		ga, gb, gt := l.Angles(l.Rotation(a, bb, tw))
+		if math.Abs(ga-a)+math.Abs(gb-bb)+math.Abs(gt-tw) > 1e-9 {
+			t.Errorf("%s: angles (%.3f %.3f %.3f) came back (%.3f %.3f %.3f)", s.Bones[b].Name, a, bb, tw, ga, gb, gt)
+		}
+		// Clamping a wild rotation lands inside the limit.
+		ca, cb, ct := l.Angles(l.Clamp(AxisAngle(V3{1, 2, 3}, 2.5)))
+		if ca < l.RangeA[0]-1e-9 || ca > l.RangeA[1]+1e-9 || ct < l.Twist[0]-1e-9 || ct > l.Twist[1]+1e-9 ||
+			(l.Kind == Ball && (cb < l.RangeB[0]-1e-9 || cb > l.RangeB[1]+1e-9)) {
+			t.Errorf("%s: clamped to (%.3f %.3f %.3f), outside the limit", s.Bones[b].Name, ca, cb, ct)
+		}
+	}
+	if n < 60 {
+		t.Errorf("only %d bones limited", n)
+	}
+
+	// Positive angles do what the table says, on both sides.
+	moved := func(bone string, a, b float64, probe string) V3 {
+		bi, pi := s.Bone(bone), s.Bone(probe)
+		pose := Pose{}
+		before := s.Solve(joints, pose)[pi].Apply(joints[s.Bones[pi].HeadJoint])
+		lim.SetAngles(pose, bi, a, b, 0)
+		return s.Solve(joints, pose)[pi].Apply(joints[s.Bones[pi].HeadJoint]).Sub(before)
+	}
+	for _, side := range []string{".L", ".R"} {
+		out := 1.0 // the side's outward x direction
+		if side == ".R" {
+			out = -1
+		}
+		checks := []struct {
+			what  string
+			bone  string
+			a, b  float64
+			probe string
+			dir   V3
+		}{
+			{"hip flexion brings the knee forward", "upperleg01", 40, 0, "lowerleg01", V3{0, 0, 1}},
+			{"hip adduction swings the knee inward", "upperleg01", 0, 20, "lowerleg01", V3{-out, 0, 0}},
+			{"knee flexion takes the ankle back", "lowerleg01", 60, 0, "foot", V3{0, 0, -1}},
+			{"shoulder abduction raises the elbow", "upperarm01", 40, 0, "lowerarm01", V3{0, 1, 0}},
+			{"shoulder flexion brings the elbow forward", "upperarm01", 0, 40, "lowerarm01", V3{0, 0, 1}},
+		}
+		for _, c := range checks {
+			d := moved(c.bone+side, c.a, c.b, c.probe+side)
+			if d.Len() < 1e-3 || d.Normalize().Dot(c.dir) < 0.5 {
+				t.Errorf("%s%s: %s: moved %v", c.bone, side, c.what, d)
+			}
+		}
+	}
+	// Elbow flexion (the rest elbow is already bent about 40 degrees)
+	// shortens the shoulder-wrist distance.
+	for _, side := range []string{".L", ".R"} {
+		sh, wr, el := s.Bone("upperarm01"+side), s.Bone("wrist"+side), s.Bone("lowerarm01"+side)
+		reach := func(pose Pose) float64 {
+			g := s.Solve(joints, pose)
+			return g[wr].Apply(joints[s.Bones[wr].HeadJoint]).Sub(g[sh].Apply(joints[s.Bones[sh].HeadJoint])).Len()
+		}
+		pose := Pose{}
+		r0 := reach(pose)
+		lim.SetAngles(pose, el, 60, 0, 0)
+		if r := reach(pose); r > r0-0.05 {
+			t.Errorf("elbow%s flexion: reach %.3f -> %.3f m", side, r0, r)
+		}
+	}
+
+	// Hinged IK still reaches a reachable target, without bending the
+	// elbow backwards.
+	for name, l := range s.Limbs() {
+		pose := Pose{}
+		head := func(b int) V3 { return s.Solve(joints, pose)[b].Apply(joints[s.Bones[b].HeadJoint]) }
+		a, e := head(l.Upper), head(l.End)
+		target := a.Add(e.Sub(a).Scale(0.7)).Add(V3{0, 0, 0.12})
+		s.SolveLimb(joints, pose, lim, l, target, true)
+		if d := head(l.End).Sub(target).Len(); d > 2e-3 {
+			t.Errorf("%s: hinged IK ends %.4f m from the target", name, d)
+		}
+		if bend, _, _ := lim[l.Lower].Angles(pose[l.Lower]); bend < lim[l.Lower].RangeA[0]-1e-9 {
+			t.Errorf("%s: hinge bent backwards: %.1f deg", name, bend/deg)
 		}
 	}
 }

@@ -15,6 +15,7 @@ import (
 // feet are moved by IK (the arm or leg follows, and the hand or foot keeps
 // its angle); any other bone turns about its head in the view plane, or
 // about its own axis with Shift held. Right-click a bone to reset it.
+// Joint limits (L toggles them) keep every joint in its anatomical range.
 
 // hiddenBones are prefixes of bones not drawn or pickable: the face rig,
 // toes and other helpers that would only clutter the view.
@@ -30,65 +31,65 @@ func shownBones(s *mh.Skeleton) []int {
 	return out
 }
 
-// poseSpec is a named pose: per-bone world-axis rotations, applied in
-// order (later ones on top, so a parent's entry should come first).
+// poseSpec is a named pose: joint angles in degrees, in the joint frames
+// of the limit table (lib/makehuman/limits.go says what each means).
 type poseSpec struct {
-	name  string
-	bones []boneTurn
+	name   string
+	joints []jointAngles
 }
 
-type boneTurn struct {
-	bone string
-	axis mh.V3
-	deg  float64
+type jointAngles struct {
+	bone        string
+	a, b, twist float64
 }
 
-var (
-	xAxis = mh.V3{1, 0, 0}
-	yAxis = mh.V3{0, 1, 0}
-	zAxis = mh.V3{0, 0, 1}
-)
+// both is the same angles on the left and right bone.
+func both(bone string, a, b, twist float64) []jointAngles {
+	return []jointAngles{{bone + ".L", a, b, twist}, {bone + ".R", a, b, twist}}
+}
 
-// The body faces +Z with its left side at +X. Raising the left arm is a
-// positive turn about +Z; swinging a leg forward a negative turn about +X.
+func joinAngles(groups ...[]jointAngles) []jointAngles { return slices.Concat(groups...) }
+
 var poses = []poseSpec{
 	{name: "rest"},
-	{name: "T-pose", bones: []boneTurn{
-		{"upperarm01.L", zAxis, 40}, {"upperarm01.R", zAxis, -40},
+	{name: "T-pose", joints: both("upperarm01", 40, 0, 0)},
+	{name: "relaxed", joints: joinAngles(both("upperarm01", -45, 0, 0), both("lowerarm01", -25, 0, 0))},
+	{name: "walk", joints: joinAngles(
+		[]jointAngles{
+			{"upperleg01.L", 24, 0, 0}, {"lowerleg01.L", 8, 0, 0}, {"foot.L", -8, 0, 0},
+			{"upperleg01.R", -14, 0, 0}, {"lowerleg01.R", 30, 0, 0}, {"foot.R", 10, 0, 0},
+			{"upperarm01.L", -45, -18, 0}, {"upperarm01.R", -45, 20, 0},
+			{"lowerarm01.L", -20, 0, 0}, {"lowerarm01.R", 0, 0, 0},
+		},
+	)},
+	{name: "sit", joints: joinAngles(
+		both("upperleg01", 88, 0, 0), both("lowerleg01", 90, 0, 0),
+		both("upperarm01", -45, 15, 0), both("lowerarm01", 40, 0, 0),
+	)},
+	{name: "wave", joints: []jointAngles{
+		{"upperarm01.L", -45, 0, 0}, {"lowerarm01.L", -25, 0, 0},
+		{"upperarm01.R", 100, 10, 0}, {"lowerarm01.R", 60, 0, 0}, {"wrist.R", 0, -15, 0},
+		{"head", 0, -8, -10},
 	}},
-	{name: "relaxed", bones: []boneTurn{
-		{"upperarm01.L", zAxis, -40}, {"upperarm01.R", zAxis, 40},
-		{"lowerarm01.L", xAxis, -12}, {"lowerarm01.R", xAxis, -12},
-	}},
-	{name: "walk", bones: []boneTurn{
-		{"upperleg01.L", xAxis, -24}, {"lowerleg01.L", xAxis, 6},
-		{"upperleg01.R", xAxis, 14}, {"lowerleg01.R", xAxis, 28},
-		{"upperarm01.L", zAxis, -42}, {"upperarm01.R", zAxis, 42},
-		{"upperarm01.L", xAxis, 18}, {"upperarm01.R", xAxis, -20},
-		{"lowerarm01.L", xAxis, -10}, {"lowerarm01.R", xAxis, -30},
-	}},
-	{name: "sit", bones: []boneTurn{
-		{"upperleg01.L", xAxis, -88}, {"upperleg01.R", xAxis, -88},
-		{"lowerleg01.L", xAxis, 88}, {"lowerleg01.R", xAxis, 88},
-		{"upperarm01.L", zAxis, -40}, {"upperarm01.R", zAxis, 40},
-		{"lowerarm01.L", xAxis, -45}, {"lowerarm01.R", xAxis, -45},
-	}},
-	{name: "wave", bones: []boneTurn{
-		{"upperarm01.L", zAxis, -40},
-		{"upperarm01.R", zAxis, -60}, {"lowerarm01.R", zAxis, -70},
-		{"head", zAxis, -8}, {"head", yAxis, -10},
-	}},
+	{name: "guard", joints: joinAngles(
+		both("upperleg01", 20, -8, 0), both("lowerleg01", 35, 0, 0), both("foot", -12, 0, 0),
+		both("upperarm01", -20, 55, 0), both("lowerarm01", 95, 0, 0), both("wrist", 0, 15, 0),
+		[]jointAngles{{"spine03", 8, 0, 0}, {"neck01", -6, 0, 0}, {"spine04", 0, 0, 12}},
+	)},
 }
 
 // buildPose turns a pose spec into a Pose.
-func buildPose(s *mh.Skeleton, joints []mh.V3, p poseSpec) (mh.Pose, error) {
+func buildPose(s *mh.Skeleton, lim mh.Limits, p poseSpec) (mh.Pose, error) {
 	pose := mh.Pose{}
-	for _, t := range p.bones {
-		b := s.Bone(t.bone)
+	for _, j := range p.joints {
+		b := s.Bone(j.bone)
 		if b < 0 {
-			return nil, fmt.Errorf("pose %s: no bone %q", p.name, t.bone)
+			return nil, fmt.Errorf("pose %s: no bone %q", p.name, j.bone)
 		}
-		s.Rotate(joints, pose, b, t.axis, t.deg*math.Pi/180)
+		if lim[b].Kind == mh.NoLimit {
+			return nil, fmt.Errorf("pose %s: bone %q has no joint frame", p.name, j.bone)
+		}
+		lim.SetAngles(pose, b, j.a, j.b, j.twist)
 	}
 	return pose, nil
 }
@@ -195,17 +196,19 @@ func (v *viewer) moveGrab(x, y float64, vp viewport, twist bool) {
 		if !ok {
 			return
 		}
-		s.SolveLimb(v.joints, pose, *g.limb, v.restPos(hit.add(g.offset)), true)
+		s.SolveLimb(v.joints, pose, v.activeLimits(), *g.limb, v.restPos(hit.add(g.offset)), true)
 	case twist:
 		heads, tails := s.BoneEnds(v.joints, s.Solve(v.joints, pose))
 		axis := tails[g.bone].Sub(heads[g.bone])
 		s.Rotate(v.joints, pose, g.bone, axis, (x-g.lastX)*0.01/v.devScale)
+		v.activeLimits().Clamp(pose, g.bone)
 	default:
 		a := math.Atan2(-(y - g.pivotY), x-g.pivotX)
 		d := math.Remainder(a-g.angle, 2*math.Pi)
 		g.angle = a
 		_, _, _, back := v.cam.frame()
 		s.Rotate(v.joints, pose, g.bone, mh.V3(back), d)
+		v.activeLimits().Clamp(pose, g.bone)
 	}
 	g.lastX = x
 	v.setPose(pose)
@@ -336,4 +339,12 @@ func octahedron(out []byte, h, t v3) []byte {
 		tri(t, a, b)
 	}
 	return out
+}
+
+// activeLimits returns the joint limits, or nil with limits off.
+func (v *viewer) activeLimits() mh.Limits {
+	if !v.useLimits {
+		return nil
+	}
+	return v.limits
 }

@@ -19,5 +19,7 @@
 // Posing: a Pose holds per-bone rotations; Skeleton.Solve turns it into bone
 // transforms, Skeleton.Skin applies them to the body and Proxy.FitPosed to
 // a proxy. Skeleton.Rotate turns one bone, and Skeleton.SolveLimb poses an
-// arm or leg (Skeleton.Limbs) by two-bone IK.
+// arm or leg (Skeleton.Limbs) by two-bone IK. Skeleton.Limits resolves our
+// anatomical joint limit table for a body: Limits clamps poses, and
+// SetAngles poses a joint by its anatomical angles.
 package makehuman

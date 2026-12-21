@@ -61,7 +61,15 @@ func (s *Skeleton) Limbs() map[string]Limb {
 // as the limb's length allows), keeping the current bend plane. With
 // keepEnd, the end bone keeps its world orientation: a planted foot stays
 // flat, a hand keeps its angle.
-func (s *Skeleton) SolveLimb(joints []V3, pose Pose, l Limb, target V3, keepEnd bool) {
+//
+// With limits (lim not nil), the middle joint bends only about its hinge
+// and within range, and the upper and end bones are clamped to theirs, so
+// the end may stop short of the target.
+func (s *Skeleton) SolveLimb(joints []V3, pose Pose, lim Limits, l Limb, target V3, keepEnd bool) {
+	if lim != nil && lim[l.Lower].Kind == Hinge {
+		s.solveHingedLimb(joints, pose, lim, l, target, keepEnd)
+		return
+	}
 	head := func(g []Affine, b int) V3 { return g[b].Apply(joints[s.Bones[b].HeadJoint]) }
 	g := s.Solve(joints, pose)
 	endR := g[l.End].R
@@ -97,5 +105,75 @@ func (s *Skeleton) SolveLimb(joints []V3, pose Pose, l Limb, target V3, keepEnd 
 	if keepEnd {
 		g = s.Solve(joints, pose)
 		s.setWorldRotation(pose, g, l.End, endR)
+	}
+}
+
+// solveHingedLimb is SolveLimb for a limb whose middle joint is a hinge.
+func (s *Skeleton) solveHingedLimb(joints []V3, pose Pose, lim Limits, l Limb, target V3, keepEnd bool) {
+	head := func(g []Affine, b int) V3 { return g[b].Apply(joints[s.Bones[b].HeadJoint]) }
+	g := s.Solve(joints, pose)
+	endR := g[l.End].R
+	a0 := head(g, l.Upper)
+	// The hinge axis in world space: the middle bone turns about it in
+	// its parent's frame.
+	hingeAxis := func(g []Affine) V3 {
+		h := lim[l.Lower].A
+		if lim[l.Lower].Mirror {
+			h = mirrorV(h).Scale(-1) // a mirrored axis is an axial vector
+		}
+		return g[s.Bones[l.Lower].Parent].R.MulV(h)
+	}
+	axis0 := hingeAxis(g)
+	want := target.Sub(a0).Len()
+
+	// Bend: the shoulder-to-end distance grows as the hinge straightens,
+	// so bisect the hinge angle for the wanted reach.
+	h := lim[l.Lower]
+	reachAt := func(angle float64) float64 {
+		pose[l.Lower] = h.Rotation(angle, 0, 0)
+		g := s.Solve(joints, pose)
+		return head(g, l.End).Sub(head(g, l.Upper)).Len()
+	}
+	lo, hi := h.RangeA[0], h.RangeA[1] // most open, most bent
+	if reachAt(lo) < reachAt(hi) {
+		lo, hi = hi, lo
+	}
+	switch {
+	case want >= reachAt(lo):
+		hi = lo
+	case want <= reachAt(hi):
+		lo = hi
+	default:
+		for range 40 {
+			mid := (lo + hi) / 2
+			if reachAt(mid) > want {
+				lo = mid
+			} else {
+				hi = mid
+			}
+		}
+	}
+	pose[l.Lower] = h.Rotation((lo+hi)/2, 0, 0)
+
+	// Aim the limb at the target.
+	g = s.Solve(joints, pose)
+	c := head(g, l.End)
+	s.setWorldRotation(pose, g, l.Upper, RotationBetween(c.Sub(a0), target.Sub(a0)).Mul(g[l.Upper].R))
+
+	// Swivel about the shoulder-target line so the hinge axis keeps its
+	// direction: the elbow or knee stays on the side it was bending to.
+	g = s.Solve(joints, pose)
+	u := target.Sub(a0).Normalize()
+	perp := func(v V3) V3 { return v.Sub(u.Scale(v.Dot(u))) }
+	want2, have := perp(axis0), perp(hingeAxis(g))
+	if want2.Len() > 1e-6 && have.Len() > 1e-6 {
+		ang := math.Atan2(have.Cross(want2).Dot(u), have.Dot(want2))
+		s.setWorldRotation(pose, g, l.Upper, AxisAngle(u, ang).Mul(g[l.Upper].R))
+	}
+	lim.Clamp(pose, l.Upper)
+	if keepEnd {
+		g = s.Solve(joints, pose)
+		s.setWorldRotation(pose, g, l.End, endR)
+		lim.Clamp(pose, l.End)
 	}
 }

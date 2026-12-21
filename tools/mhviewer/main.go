@@ -116,6 +116,8 @@ type viewer struct {
 	poseIdx       int // last preset applied
 	pendingPreset int // preset to apply once the joints are known, or -1
 	joints        []mh.V3
+	limits        mh.Limits // for joints
+	useLimits     bool
 	ground        float64
 	showBones     bool
 	shown         []int
@@ -208,6 +210,7 @@ func run(dataDir string, width, height int, o options) error {
 		shown:         shownBones(model.Skeleton),
 		limbs:         model.Skeleton.Limbs(),
 		selected:      -1,
+		useLimits:     true,
 	}
 	if i := slices.IndexFunc(poses, func(p poseSpec) bool { return p.name == o.pose }); i < 0 {
 		var all []string
@@ -340,6 +343,7 @@ func (v *viewer) frame(app *gogpu.App, dc *gogpu.Context) error {
 			v.bodyHeight, v.targets = r.height, r.targets
 			v.centerZ = r.centerZ
 			v.joints, v.ground = r.joints, r.ground
+			v.limits = v.model.Skeleton.Limits(r.joints)
 		}
 		v.pending = false
 		v.morphDur = time.Since(v.morphTime)
@@ -425,7 +429,7 @@ func (v *viewer) infoLines() []string {
 		"L-drag orbit  R-drag up/down  wheel zoom",
 		"R reset  F/M preset  1/3/7 views",
 		"Space spin  E eyes  K skin",
-		"B bones  P pose  O rest pose",
+		"B bones  P pose  O rest pose  L limits",
 		v.skinLine(),
 		v.poseLine(),
 	}
@@ -433,8 +437,23 @@ func (v *viewer) infoLines() []string {
 
 func (v *viewer) poseLine() string {
 	s := "pose: " + poses[v.poseIdx].name
+	if !v.useLimits {
+		s += " (no limits)"
+	}
 	if v.selected >= 0 {
 		s += ", bone " + v.model.Skeleton.Bones[v.selected].Name
+		if l := v.limits; l != nil && l[v.selected].Kind != mh.NoLimit {
+			r, ok := v.pose[v.selected]
+			if !ok {
+				r = mh.Identity3()
+			}
+			a, b, t := l[v.selected].Angles(r)
+			if l[v.selected].Kind == mh.Hinge {
+				s += fmt.Sprintf(" %.0f", a*180/math.Pi)
+			} else {
+				s += fmt.Sprintf(" %.0f %.0f %.0f", a*180/math.Pi, b*180/math.Pi, t*180/math.Pi)
+			}
+		}
 	}
 	return s
 }
@@ -446,7 +465,7 @@ func (v *viewer) applyPreset(i int) {
 		return
 	}
 	v.pendingPreset = -1
-	p, err := buildPose(v.model.Skeleton, v.joints, poses[i])
+	p, err := buildPose(v.model.Skeleton, v.limits, poses[i])
 	if err != nil {
 		log.Print(err)
 		return
@@ -548,6 +567,13 @@ func (v *viewer) handleInput(in *input.State, scale float32, fbW int, dt float64
 		v.applyPreset((v.poseIdx + 1) % len(poses))
 	case kb.JustPressed(input.KeyO):
 		v.applyPreset(0)
+	case kb.JustPressed(input.KeyL):
+		v.useLimits = !v.useLimits
+		if v.useLimits && v.limits != nil {
+			pose := maps2(v.pose)
+			v.limits.ClampAll(pose)
+			v.setPose(pose)
+		}
 	case kb.JustPressed(input.KeyE):
 		if v.eyeMesh != nil {
 			v.eyeMesh.visible = !v.eyeMesh.visible
