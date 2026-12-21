@@ -23,6 +23,11 @@ type Body struct {
 
 	// Damping removes this fraction of velocity per second.
 	LinearDamping, AngularDamping float64
+	// RollingResistance resists the body rolling and spinning on what it
+	// touches: the largest resisting torque is this times the normal
+	// force times the capsule's radius. A rigid ball rolls (0); soft
+	// limbs barely do (0.3 or so).
+	RollingResistance float64
 
 	prevPos vec3.T
 	prevRot quat.T

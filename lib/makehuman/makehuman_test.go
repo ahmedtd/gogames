@@ -403,3 +403,25 @@ func TestJointLimits(t *testing.T) {
 		}
 	}
 }
+
+func TestNearestOnEllipse(t *testing.T) {
+	// Brute force: the closest of many points around the ellipse.
+	for _, c := range [][4]float64{{3, 1, 2, 0.5}, {-0.2, 4, 1, 3}, {0.5, -0.1, 0.3, 1.2}, {2, 0, 1, 0.5}, {0.1, 0.1, 1, 1}} {
+		x, y, ea, eb := c[0], c[1], c[2], c[3]
+		gx, gy := nearestOnEllipse(x, y, ea, eb)
+		if (x/ea)*(x/ea)+(y/eb)*(y/eb) <= 1 {
+			if gx != x || gy != y {
+				t.Errorf("inside point (%v, %v) moved to (%v, %v)", x, y, gx, gy)
+			}
+			continue
+		}
+		best := math.Inf(1)
+		for i := range 100000 {
+			a := 2 * math.Pi * float64(i) / 100000
+			best = min(best, math.Hypot(ea*math.Cos(a)-x, eb*math.Sin(a)-y))
+		}
+		if d := math.Hypot(gx-x, gy-y); d > best+1e-6 {
+			t.Errorf("nearest to (%v, %v) on (%v, %v): got distance %v, brute force %v", x, y, ea, eb, d, best)
+		}
+	}
+}

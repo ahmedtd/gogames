@@ -133,6 +133,9 @@ func (w *World) substep(h float64) {
 	}
 
 	w.findContacts()
+	for _, j := range w.joints {
+		j.limitAxis = vec3.T{}
+	}
 	for range max(w.Iterations, 1) {
 		// Joints last: where a contact and a joint limit disagree, a
 		// shallow penetration looks better than a broken joint.
@@ -160,6 +163,7 @@ func (w *World) substep(h float64) {
 		w.contactVelocity(&w.contacts[i], h)
 	}
 	for _, j := range w.joints {
+		w.limitVelocity(j)
 		w.jointDamping(j, h)
 	}
 }
@@ -215,6 +219,27 @@ func applyAngular(a, b *Body, phi vec3.T, compliance, h float64) {
 		return
 	}
 	p := mat33.MulMV(mat33.Inverse(k), phi)
+	a.turn(p)
+	b.turn(vec3.Neg(p))
+}
+
+// applyAngularNormal turns a by up to the rotation vector phi relative
+// to b as one scalar constraint along phi: the projection onto a joint
+// limit, whose boundary phi is normal to. Unlike applyAngular it leaves
+// the bodies free to move along the boundary as their inertias have
+// them; forcing that motion as well does work on them, and a ragdoll
+// lying on the floor, its limits pressed, gains energy every substep.
+func applyAngularNormal(a, b *Body, phi vec3.T, compliance, h float64) {
+	theta := phi.Norm()
+	if theta < 1e-12 {
+		return
+	}
+	n := vec3.DivVS(phi, theta)
+	wsum := vec3.IProd(n, vec3.AddVV(a.invInertiaMul(n), b.invInertiaMul(n))) + compliance/(h*h)
+	if wsum <= 0 {
+		return
+	}
+	p := vec3.MulVS(n, theta/wsum)
 	a.turn(p)
 	b.turn(vec3.Neg(p))
 }

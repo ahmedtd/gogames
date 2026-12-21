@@ -17,6 +17,9 @@ type contact struct {
 	// lambda is the normal multiplier from the position pass; vnPre the
 	// normal velocity before it.
 	lambda, vnPre float64
+	// rolling is the largest rolling-resistance torque per unit normal
+	// force (see Body.RollingResistance).
+	rolling float64
 }
 
 // findContacts collides every body pair and every body with the planes.
@@ -80,10 +83,18 @@ func (w *World) addContacts(a, b *Body, m manifold) {
 		w.contacts = append(w.contacts, contact{
 			a: a, b: b,
 			la: a.LocalPoint(sa), lb: b.LocalPoint(sb),
-			normal: n,
-			vnPre:  vec3.IProd(n, vec3.SubVV(va, vb)),
+			normal:  n,
+			vnPre:   vec3.IProd(n, vec3.SubVV(va, vb)),
+			rolling: max(rollingOf(a), rollingOf(b)),
 		})
 	}
+}
+
+func rollingOf(b *Body) float64 {
+	if b.Capsule == nil {
+		return 0
+	}
+	return b.RollingResistance * b.Capsule.Radius
 }
 
 func (w *World) solveContact(c *contact, h float64) {
@@ -151,4 +162,16 @@ func (w *World) contactVelocity(c *contact, h float64) {
 		e = 0
 	}
 	impulse(c.normal, -vn+max(-e*c.vnPre, 0))
+
+	// Rolling resistance: an angular impulse against the bodies' relative
+	// turning, at most the normal impulse times c.rolling.
+	if c.rolling > 0 {
+		dw := vec3.SubVV(a.AngVel, b.AngVel)
+		if l := dw.Norm(); l > 1e-12 {
+			n := vec3.DivVS(dw, l)
+			if wsum := vec3.IProd(n, vec3.AddVV(a.invInertiaMul(n), b.invInertiaMul(n))); wsum > 0 {
+				removeRelativeSpin(a, b, n, min(l, c.rolling*c.lambda/h*wsum))
+			}
+		}
+	}
 }

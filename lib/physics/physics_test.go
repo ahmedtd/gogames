@@ -213,3 +213,24 @@ func TestRayCast(t *testing.T) {
 		t.Errorf("ray above the capsule hit it")
 	}
 }
+
+func TestRollingResistance(t *testing.T) {
+	for _, rr := range []float64{0, 0.3} {
+		w := NewWorld()
+		w.Planes = []Plane{floor}
+		b := NewCapsuleBody(Capsule{P0: vec3.T{0, 0.1, -0.3}, P1: vec3.T{0, 0.1, 0.3}, Radius: 0.1}, 1000)
+		b.RollingResistance = rr
+		// Rolling along x without slipping: v = w r.
+		b.Vel, b.AngVel = vec3.T{1, 0, 0}, vec3.T{0, 0, -10}
+		w.AddBody(b)
+		for range 120 {
+			w.Step(1.0 / 60)
+		}
+		if rr == 0 && b.Pos[0] < 1.5 {
+			t.Errorf("free capsule rolled only %v m in 2 s", b.Pos[0])
+		}
+		if rr > 0 && (b.Pos[0] > 0.5 || b.AngVel.Norm() > 0.1) {
+			t.Errorf("resisted capsule rolled %v m, still turning at %v rad/s", b.Pos[0], b.AngVel.Norm())
+		}
+	}
+}

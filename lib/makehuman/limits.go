@@ -316,8 +316,9 @@ func (l Limit) Clamp(r M3) M3 {
 		return l.Rotation(clampRange(a, l.RangeA), 0, 0)
 	}
 	t = clampRange(t, l.Twist)
-	// The swing region is a quarter-ellipse per quadrant: scale the swing
-	// back onto its edge.
+	// The swing region is a quarter-ellipse per quadrant; the quarters
+	// meet smoothly on the axes, so the region is convex and the nearest
+	// allowed swing to one outside lies in the same quadrant.
 	ra, rb := l.RangeA[1], l.RangeB[1]
 	if a < 0 {
 		ra = -l.RangeA[0]
@@ -325,18 +326,45 @@ func (l Limit) Clamp(r M3) M3 {
 	if b < 0 {
 		rb = -l.RangeB[0]
 	}
-	e := 0.0
-	if a != 0 {
-		e += (a / max(ra, 1e-9)) * (a / max(ra, 1e-9))
-	}
-	if b != 0 {
-		e += (b / max(rb, 1e-9)) * (b / max(rb, 1e-9))
-	}
-	if e > 1 {
-		k := 1 / math.Sqrt(e)
-		a, b = a*k, b*k
-	}
+	a, b = nearestOnEllipse(a, b, max(ra, 0), max(rb, 0))
 	return l.Rotation(a, b, t)
+}
+
+// nearestOnEllipse returns (x, y) if it is inside the ellipse with
+// semi-axes ea and eb, else the nearest point of the ellipse. The nearest
+// point, not a radial scaling: a physics solver projecting onto a limit
+// along anything but the shortest way gains energy.
+func nearestOnEllipse(x, y, ea, eb float64) (float64, float64) {
+	const tiny = 1e-9
+	switch {
+	case ea < tiny && eb < tiny:
+		return 0, 0
+	case ea < tiny:
+		return 0, clampRange(y, [2]float64{-eb, eb})
+	case eb < tiny:
+		return clampRange(x, [2]float64{-ea, ea}), 0
+	}
+	if (x/ea)*(x/ea)+(y/eb)*(y/eb) <= 1 {
+		return x, y
+	}
+	// The nearest point is (ea^2 x/(s+ea^2), eb^2 y/(s+eb^2)) for the
+	// s > 0 that puts it on the ellipse (Eberly, "Distance from a point to
+	// an ellipse"); f falls from positive at 0 to below -1/2 at hi.
+	f := func(s float64) float64 {
+		u, v := ea*x/(s+ea*ea), eb*y/(s+eb*eb)
+		return u*u + v*v - 1
+	}
+	lo, hi := 0.0, 2*max(ea*math.Abs(x), eb*math.Abs(y))
+	for range 64 {
+		mid := (lo + hi) / 2
+		if f(mid) > 0 {
+			lo = mid
+		} else {
+			hi = mid
+		}
+	}
+	s := (lo + hi) / 2
+	return ea * ea * x / (s + ea*ea), eb * eb * y / (s + eb*eb)
 }
 
 // Clamp limits bone b's entry in pose.

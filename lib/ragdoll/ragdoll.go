@@ -182,6 +182,9 @@ func New(s *mh.Skeleton, verts []mh.V3, joints []mh.V3, lim mh.Limits, o Options
 		mass := o.Mass * fraction[i]
 		body.SetMass(mass, mat33.MulMS(m.Inertia, mass/m.Mass))
 		body.AngularDamping = 0.5
+		// Flesh doesn't roll like a capsule: without this a hand lying on
+		// the floor rocks about its axis.
+		body.RollingResistance = 0.3
 		r.Parts[i].Body = body
 		r.Parts[i].center = body.Pos
 	}

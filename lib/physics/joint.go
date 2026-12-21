@@ -1,7 +1,6 @@
 package physics
 
 import (
-	"github.com/ahmedtd/gogames/lib/vmath/mat33"
 	"github.com/ahmedtd/gogames/lib/vmath/quat"
 	"github.com/ahmedtd/gogames/lib/vmath/vec3"
 )
@@ -26,6 +25,9 @@ type Joint struct {
 	Compliance float64
 
 	Limit RotationLimit // nil: free
+	// LimitCompliance softens the limit (rad/(N m)), like a ligament: 0
+	// is a hard stop.
+	LimitCompliance float64
 
 	// Drive, when set, pulls the relative rotation toward DriveTarget,
 	// with inverse stiffness DriveCompliance (rad/(N m)): a motor for a
@@ -40,6 +42,10 @@ type Joint struct {
 
 	// Collide lets the two bodies collide with each other.
 	Collide bool
+
+	// limitAxis is the direction of this substep's limit correction (zero
+	// when the limit was not reached).
+	limitAxis vec3.T
 }
 
 // RelativeRotation is the child's rotation in the parent's frame.
@@ -60,23 +66,25 @@ func (w *World) AnchorError(j *Joint) float64 {
 	return vec3.SubVV(p.WorldPoint(j.ParentAnchor), j.Child.WorldPoint(j.ChildAnchor)).Norm()
 }
 
-// turnToward turns the child toward the relative rotation target.
-func (w *World) turnToward(j *Joint, target quat.T, compliance, h float64) {
-	p, c := w.parent(j), j.Child
-	want := quat.Mul(p.Rot, target)
-	phi := quat.RotationVector(quat.Mul(want, quat.Conjugate(c.Rot)))
-	applyAngular(c, p, phi, compliance, h)
+// turnNeeded is the world-frame turn of the child that would bring the
+// relative rotation to target.
+func (w *World) turnNeeded(j *Joint, target quat.T) vec3.T {
+	want := quat.Mul(w.parent(j).Rot, target)
+	return quat.RotationVector(quat.Mul(want, quat.Conjugate(j.Child.Rot)))
 }
 
 func (w *World) solveJoint(j *Joint, h float64) {
 	p, c := w.parent(j), j.Child
 	if j.Drive {
-		w.turnToward(j, j.DriveTarget, j.DriveCompliance, h)
+		applyAngular(c, p, w.turnNeeded(j, j.DriveTarget), j.DriveCompliance, h)
 	}
 	if j.Limit != nil {
 		rel := w.RelativeRotation(j)
 		if lim := j.Limit.Clamp(rel); 1-abs(quat.Dot(lim, rel)) > 1e-12 {
-			w.turnToward(j, lim, 0, h)
+			if phi := w.turnNeeded(j, lim); phi.NormSquared() > 1e-24 {
+				applyAngularNormal(c, p, phi, j.LimitCompliance, h)
+				j.limitAxis = vec3.Normalize(phi)
+			}
 		}
 	}
 	pp := p.WorldPoint(j.ParentAnchor)
@@ -91,17 +99,40 @@ func abs(x float64) float64 {
 	return x
 }
 
+// limitVelocity makes a joint stop inelastic. Projecting a limit that
+// starts a substep slightly violated (other constraints leave it so)
+// gives the bodies a velocity out of it, as if it had bounced: remove
+// the relative turning along the correction, as contacts remove their
+// normal velocity.
+func (w *World) limitVelocity(j *Joint) {
+	n := j.limitAxis
+	if n == (vec3.T{}) {
+		return
+	}
+	p, c := w.parent(j), j.Child
+	removeRelativeSpin(c, p, n, vec3.IProd(vec3.SubVV(c.AngVel, p.AngVel), n))
+}
+
+// removeRelativeSpin changes a's spin relative to b by -s about unit n,
+// with an impulse along n: an impulse along the velocity it removes only
+// ever takes energy out.
+func removeRelativeSpin(a, b *Body, n vec3.T, s float64) {
+	wsum := vec3.IProd(n, vec3.AddVV(a.invInertiaMul(n), b.invInertiaMul(n)))
+	if wsum <= 0 {
+		return
+	}
+	imp := vec3.MulVS(n, s/wsum)
+	a.AngVel = vec3.SubVV(a.AngVel, a.invInertiaMul(imp))
+	b.AngVel = vec3.AddVV(b.AngVel, b.invInertiaMul(imp))
+}
+
 func (w *World) jointDamping(j *Joint, h float64) {
 	if j.Damping <= 0 {
 		return
 	}
 	p, c := w.parent(j), j.Child
 	dw := vec3.MulVS(vec3.SubVV(c.AngVel, p.AngVel), min(j.Damping*h, 1))
-	k := mat33.AddMM(c.worldInvInertia(), p.worldInvInertia())
-	if dw.NormSquared() < 1e-24 || k == (mat33.T{}) {
-		return
+	if l := dw.Norm(); l > 1e-12 {
+		removeRelativeSpin(c, p, vec3.DivVS(dw, l), l)
 	}
-	imp := mat33.MulMV(mat33.Inverse(k), dw)
-	c.AngVel = vec3.SubVV(c.AngVel, c.invInertiaMul(imp))
-	p.AngVel = vec3.AddVV(p.AngVel, p.invInertiaMul(imp))
 }

@@ -167,3 +167,47 @@ func TestFall(t *testing.T) {
 		t.Errorf("still moving: kinetic energy %v J", e)
 	}
 }
+
+// TestNoEnergyGain checks that a fallen ragdoll only ever loses energy:
+// joint limits pressed against the floor once pumped it in, so that the
+// body twitched and bounced.
+func TestNoEnergyGain(t *testing.T) {
+	f := load(t)
+	s := f.model.Skeleton
+	g := 9.81
+	for k := range 8 {
+		a := 2 * math.Pi * float64(k) / 8
+		push := vec3.T{2 * math.Sin(a), 0, 2 * math.Cos(a)}
+		r, err := New(s, f.rest, f.joints, f.lim, Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		w := physics.NewWorld()
+		w.Planes = []physics.Plane{{Normal: vec3.T{0, 1, 0}, Offset: f.ground}}
+		r.Spawn(w, s.Solve(f.joints, mh.Pose{}))
+		r.Part("chest").Body.Vel = push
+		energy := func() float64 {
+			e := w.KineticEnergy()
+			for _, p := range r.Parts {
+				e += p.Body.Mass() * g * (p.Body.Pos[1] - f.ground)
+			}
+			return e
+		}
+		gain, last := 0.0, energy()
+		for i := range 300 {
+			w.Step(1.0 / 60)
+			e := energy()
+			if i >= 60 { // after the fall's first impacts
+				gain += max(e-last, 0)
+			}
+			last = e
+		}
+		t.Logf("push %.1f m/s at %3.0f deg: gained %.2f J after 1 s, %.3f J left", push.Norm(), a*180/math.Pi, gain, w.KineticEnergy())
+		if gain > 10 {
+			t.Errorf("push at %.0f deg: the fallen body gained %.1f J", a*180/math.Pi, gain)
+		}
+		if e := w.KineticEnergy(); e > 0.5 {
+			t.Errorf("push at %.0f deg: still moving after 5 s, %.2f J", a*180/math.Pi, e)
+		}
+	}
+}
