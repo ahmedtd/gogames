@@ -119,6 +119,7 @@ type editor struct {
 	edge   float64
 	brush  float64
 	mirror bool // mirror mode: new pieces get a mirrored twin
+	single bool // the brushes paint one triangle, not a disc
 
 	draft [][2]float64 // the piece being drawn
 
@@ -454,9 +455,13 @@ func (e *editor) cycleMaterial() {
 	e.redraw = true
 }
 
-func (e *editor) scaleEdge(f float64) {
-	e.edge = min(max(e.edge*f, minEdge), maxEdge)
-	e.msg = fmt.Sprintf("triangle edge %.4f", e.edge)
+func (e *editor) scaleEdge(f float64) { e.setEdge(e.edge * f) }
+
+// setEdge sets the triangle size of new pieces and, in the edit tool, of
+// the selected piece.
+func (e *editor) setEdge(x float64) {
+	e.edge = min(max(x, minEdge), maxEdge)
+	e.msg = fmt.Sprintf("triangle size %.1f cm", e.edge/uvPerMeter*100)
 	if p := e.piece(e.sel); p != nil && e.tool == toolEdit {
 		before := e.snapshot()
 		p.out.Edge = e.edge
@@ -473,7 +478,17 @@ func (e *editor) scaleEdge(f float64) {
 
 func (e *editor) scaleBrush(f float64) {
 	e.brush = min(max(e.brush*f, minBrush), maxBrush)
-	e.msg = fmt.Sprintf("brush radius %.4f", e.brush)
+	e.msg = fmt.Sprintf("brush radius %.1f cm", e.brush/uvPerMeter*100)
+	e.redraw = true
+}
+
+func (e *editor) toggleSingle() {
+	e.single = !e.single
+	if e.single {
+		e.msg = "brushes paint single triangles"
+	} else {
+		e.msg = "brushes paint a disc"
+	}
 	e.redraw = true
 }
 
@@ -795,7 +810,7 @@ func (e *editor) splitEdgeAt(uv [2]float64) {
 	r := snapPx / e.scale
 	_, _, at, d := e.nearestEdge(uv)
 	if d > r {
-		e.msg = "ctrl+click on a piece's edge to add a point"
+		e.msg = "Ctrl+click on a piece's edge to add a point"
 		return
 	}
 	before := e.snapshot()
@@ -911,7 +926,15 @@ func (e *editor) brushTool(p edPointer) {
 // clears relax (or, for the material brush, picks the material there).
 func (e *editor) dab(uv [2]float64, on bool) {
 	for _, p := range e.pieces {
-		setTrisNear(p.pc, uv, e.brush, func(ti int) {
+		near := func(fn func(ti int)) { setTrisNear(p.pc, uv, e.brush, fn) }
+		if e.single {
+			near = func(fn func(ti int)) {
+				if ti := triAt(p.pc, uv); ti >= 0 {
+					fn(ti)
+				}
+			}
+		}
+		near(func(ti int) {
 			switch {
 			case e.tool == toolRelax:
 				if p.pc.Relax[ti] != on {
@@ -1250,6 +1273,34 @@ func triCentroid(pc *clothing.Piece, ti int) [2]float64 {
 	return [2]float64{(a[0] + b[0] + c[0]) / 3, (a[1] + b[1] + c[1]) / 3}
 }
 
+// triAt is the triangle of pc holding uv, or -1.
+func triAt(pc *clothing.Piece, uv [2]float64) int {
+	for ti, t := range pc.Tris {
+		a, b, c := pc.UV[t[0]], pc.UV[t[1]], pc.UV[t[2]]
+		d1 := (b[0]-a[0])*(uv[1]-a[1]) - (b[1]-a[1])*(uv[0]-a[0])
+		d2 := (c[0]-b[0])*(uv[1]-b[1]) - (c[1]-b[1])*(uv[0]-b[0])
+		d3 := (a[0]-c[0])*(uv[1]-c[1]) - (a[1]-c[1])*(uv[0]-c[0])
+		if (d1 >= 0 && d2 >= 0 && d3 >= 0) || (d1 <= 0 && d2 <= 0 && d3 <= 0) {
+			return ti
+		}
+	}
+	return -1
+}
+
+// hoverTri is the piece and triangle under the pointer, for the
+// single-triangle brush's highlight.
+func (e *editor) hoverTri() (*edPiece, int) {
+	if !e.hoverOK {
+		return nil, -1
+	}
+	for i := len(e.pieces) - 1; i >= 0; i-- {
+		if ti := triAt(e.pieces[i].pc, e.hover); ti >= 0 {
+			return e.pieces[i], ti
+		}
+	}
+	return nil, -1
+}
+
 // setTrisNear calls fn for each triangle of pc whose centre is within r of
 // uv.
 func setTrisNear(pc *clothing.Piece, uv [2]float64, r float64, fn func(ti int)) {
@@ -1300,7 +1351,8 @@ func polyBoundaryDist(poly [][2]float64, p [2]float64) float64 {
 	return d
 }
 
-// statusLines are the panel's info lines in construction mode.
+// statusLines are the panel's info lines in construction mode: one key
+// per line (the panel wraps them).
 func (e *editor) statusLines(compile string) []string {
 	mod := ""
 	if e.modified {
@@ -1312,38 +1364,85 @@ func (e *editor) statusLines(compile string) []string {
 	}
 	sel := "none"
 	if p := e.piece(e.sel); p != nil {
-		sel = fmt.Sprintf("%d, %s, %d tris", p.id, e.materials[p.mat], len(p.pc.Tris))
+		sel = fmt.Sprintf("piece %d, %s, %d triangles", p.id, e.materials[p.mat], len(p.pc.Tris))
 		if p.twin != 0 {
-			sel += fmt.Sprintf(", mirror %d", p.twin)
+			sel += fmt.Sprintf(", mirrored by piece %d", p.twin)
 		}
 	}
-	var hint string
+	cm := func(uv float64) string { return fmt.Sprintf("%.1f cm", uv/uvPerMeter*100) }
+	brush := "disc of radius " + cm(e.brush)
+	if e.single {
+		brush = "single triangles"
+	}
+	lines := []string{
+		fmt.Sprintf("CONSTRUCTION: %s%s", filepath.Base(e.path), mod),
+		"  C  leave construction mode",
+		"Tool: " + toolNames[e.tool] + ":",
+	}
 	switch e.tool {
 	case toolPiece:
-		hint = "click points; click the first or Enter closes"
+		lines = append(lines,
+			"  Click to place points",
+			"  Click the first point, or press Enter, to close the piece",
+			"  Backspace removes the last point, Esc abandons the piece")
 		if len(e.draft) > 0 {
-			hint = fmt.Sprintf("%d points; Bksp undo point, Esc cancel", len(e.draft))
+			lines = append(lines, fmt.Sprintf("  %d points placed", len(e.draft)))
 		}
 	case toolEdit:
-		hint = "drag points; ^click adds, Del removes"
+		lines = append(lines,
+			"  Click a piece to select it",
+			"  Drag a point to move it (shared points move together)",
+			"  Ctrl+click an edge to add a point",
+			"  Delete removes the point under the pointer, or the piece",
+			"  M gives the selected piece the next material")
 	case toolRelax:
-		hint = "L-drag sets relax, R-drag clears"
+		lines = append(lines,
+			"  Left-drag marks triangles that may lift off the skin",
+			"  Right-drag clears the mark",
+			"  Note: the lifting itself (relaxation) is not built yet; the marks are saved for it")
 	case toolMaterial:
-		hint = "L-drag paints " + e.materials[e.mat] + ", R-click picks"
+		lines = append(lines,
+			"  Left-drag paints "+e.materials[e.mat],
+			"  Right-click picks the material under the pointer")
 	case toolStitch:
-		hint = "click an edge to stitch or unstitch it"
+		lines = append(lines,
+			"  Click an edge to stitch or unstitch it",
+			"  Note: stitches are saved and shown here; drawing them on the body comes later")
 	case toolDecor:
-		hint = "click places a rivet, right-click removes"
+		lines = append(lines,
+			"  Click on a piece to place a rivet, right-click to remove one",
+			"  Note: rivets are saved and shown here; drawing them on the body comes later")
 	}
-	return []string{
-		fmt.Sprintf("CONSTRUCTION %s%s  C exits", filepath.Base(e.path), mod),
-		"N piece E edit R relax A material S stitch D decor",
-		fmt.Sprintf("tool %s: %s", toolNames[e.tool], hint),
-		fmt.Sprintf("M %s  ,/. edge %.4f  [/] brush %.3f", e.materials[e.mat], e.edge, e.brush),
-		fmt.Sprintf("X mirror mode %s  Y mirror piece  ^Z ^Y ^S", onOff(e.mirror)),
-		fmt.Sprintf("%d pieces, %d tris; selected %s", len(e.pieces), tris, sel),
-		compile,
-		e.msg,
-		"wheel zoom, mid-drag pan; shift+click the body",
+	lines = append(lines,
+		"Tools:",
+		"  N  draw a piece",
+		"  E  edit pieces",
+		"  R  relax brush",
+		"  A  material brush",
+		"  S  stitch edges",
+		"  D  rivets",
+		"  Tab  next tool",
+		"Settings (also on the Clothing tab):",
+		"  M  material: "+e.materials[e.mat],
+		"  , and .  triangle size: "+cm(e.edge),
+		"  [ and ]  brush size: "+brush,
+		"  T  brush paints single triangles: "+onOff(e.single),
+		"  X  mirror mode: "+onOff(e.mirror),
+		"  Y  mirror the selected piece",
+		"Keys:",
+		"  Ctrl+Z  undo",
+		"  Ctrl+Y  redo",
+		"  Ctrl+S  save",
+		"  Hold Alt to stop snapping",
+		"  Shift+click on the body to work there",
+		"  Wheel zooms, middle-drag pans, F fits the map",
+		"Garment:",
+		fmt.Sprintf("  %d pieces, %d triangles", len(e.pieces), tris),
+		"  Selected: "+sel,
+		"  "+compile,
+	)
+	if e.msg != "" {
+		lines = append(lines, "  "+e.msg)
 	}
+	return lines
 }

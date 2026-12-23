@@ -493,8 +493,15 @@ As built:
   Delete removes a point or the piece; M sets the selected piece's
   material), R relax brush, A material brush (right-click picks), S stitch
   (toggles an edge on every piece sharing it), D decor (rivets). `,`/`.`
-  change the triangle size, `[`/`]` the brush. Ctrl+Z / Ctrl+Y undo and
-  redo (whole-state snapshots), Ctrl+S saves.
+  change the triangle size, `[`/`]` the brush radius, and both are also
+  sliders on the panel's Clothing tab (they never morph the body). T makes
+  the brushes paint single triangles, highlighting the one under the
+  pointer. Ctrl+Z / Ctrl+Y undo and redo (whole-state snapshots), Ctrl+S
+  saves.
+- **Help:** the panel lists every key on its own line and wraps long lines;
+  the status area grows and the slider list moves down to fit. The relax,
+  stitch and decor tools say that their effect on the body (relaxation,
+  stitch and rivet geometry) comes in later phases.
 - **Snapping,** within 9 px, in order: outline points, their seam partners,
   island border vertices, outline edges, island borders. Alt turns it off.
   Hovering a border shows the matching point on the partner island.

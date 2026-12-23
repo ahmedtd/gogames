@@ -145,6 +145,15 @@ func (v *uvView) draw(e *editor) {
 	}
 	if e.hoverOK {
 		switch {
+		case (e.tool == toolRelax || e.tool == toolMaterial) && e.single:
+			if p, ti := e.hoverTri(); p != nil {
+				t := p.pc.Tris[ti]
+				for k := range 3 {
+					v.line(p.pc.UV[t[k]], p.pc.UV[t[(k+1)%3]], 2, uvBrushRing, 0)
+				}
+			} else {
+				v.dot(e.hover, 2, uvSnap)
+			}
 		case e.tool == toolRelax || e.tool == toolMaterial:
 			v.ring(e.hover, e.brush*v.scale, uvBrushRing)
 		case e.hoverKind != "":

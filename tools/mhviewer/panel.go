@@ -20,9 +20,6 @@ import (
 // 11 px grid, so it stays crisp at whole multiples of this.
 const uiFontPx = 11
 
-// infoLines is the number of status lines above the slider list.
-const infoLines = 9
-
 // labelChars and valueChars are the column widths, in characters.
 const (
 	labelChars = 26
@@ -195,7 +192,7 @@ func (p *panel) layout() {
 		p.tabRects = append(p.tabRects, rect{x, y, x + w, y + m.tabH})
 		x += w + m.gap
 	}
-	p.listY = y + m.tabH + 2*m.pad + infoLines*m.infoLineH
+	p.listY = y + m.tabH + 2*m.pad + len(p.info)*m.infoLineH
 }
 
 // width returns the panel width in framebuffer pixels.
@@ -254,11 +251,41 @@ func (p *panel) rowAt(y int) (row, int, bool) {
 	return row{}, 0, false
 }
 
+// setInfo sets the status lines above the slider list, wrapped to the
+// panel's width; the list moves down to make room.
 func (p *panel) setInfo(lines []string) {
+	if p.m != nil {
+		lines = wrapLines(lines, (p.m.w-2*p.m.pad)/p.m.glyphW)
+	}
 	if strings.Join(lines, "\n") != strings.Join(p.info, "\n") {
+		n := len(p.info)
 		p.info = lines
 		p.dirty = true
+		if n != len(lines) && p.m != nil {
+			p.layout()
+			p.clampScroll()
+		}
 	}
+}
+
+// wrapLines wraps each line at spaces to at most n characters.
+// Continuation lines keep the line's indent, plus two spaces.
+func wrapLines(lines []string, n int) []string {
+	var out []string
+	for _, l := range lines {
+		indent := strings.Repeat(" ", len(l)-len(strings.TrimLeft(l, " ")))
+		for len(l) > n && n > len(indent)+8 {
+			lead := len(l) - len(strings.TrimLeft(l, " "))
+			cut := strings.LastIndex(l[:n+1], " ")
+			if cut <= lead {
+				cut = n // one long word
+			}
+			out = append(out, strings.TrimRight(l[:cut], " "))
+			l = indent + "  " + strings.TrimLeft(l[cut:], " ")
+		}
+		out = append(out, l)
+	}
+	return out
 }
 
 // valueAt maps a track x to a modifier value.
@@ -410,10 +437,10 @@ func (p *panel) render(vals mh.Values, baseline mh.Values) bool {
 	y := p.tabRects[len(p.tabRects)-1].y1 + m.pad
 	for i, l := range p.info {
 		c := colDim
-		if i == 0 {
-			c = colText
+		if i == 0 || strings.HasSuffix(l, ":") {
+			c = colText // the first line, and headings
 		}
-		p.text(m.pad, m.baseline(y+i*m.infoLineH, m.infoLineH), truncate(l, (m.w-2*m.pad)/m.glyphW), c)
+		p.text(m.pad, m.baseline(y+i*m.infoLineH, m.infoLineH), l, c)
 	}
 
 	// The list is clipped to its own area by drawing only rows inside it.

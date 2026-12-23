@@ -267,7 +267,7 @@ func run(dataDir string, width, height int, o options) error {
 		morph:    newMorpher(model, mods, eyes, proxies, wear),
 		wear:     wear,
 		editPath: o.edit,
-		panel:    newPanel(mods, extra),
+		panel:    newPanel(mods, append(extra, clothingSliders...)),
 		baseline: femalePreset(),
 		cam:      defaultCamera(1.65),
 
@@ -457,6 +457,7 @@ func (v *viewer) update(fbW, fbH int, dt float64, in *input.State) (bool, error)
 	if in != nil {
 		v.handleInput(in, float32(v.devScale), fbW, dt)
 	}
+	v.syncSliders()
 
 	if r := v.morph.take(); r != nil {
 		v.morphErr = r.err
@@ -667,9 +668,10 @@ func (v *viewer) handleInput(in *input.State, scale float32, fbW int, dt float64
 			if !inPanel {
 				w = 0
 			}
+			before := copyValues(v.vals)
 			if v.panel.mouse(px, py, ms.Pressed(input.MouseButtonLeft),
 				inPanel && ms.JustPressed(input.MouseButtonLeft),
-				inPanel && ms.JustPressed(input.MouseButtonRight), w, v.vals, v.baseline) {
+				inPanel && ms.JustPressed(input.MouseButtonRight), w, v.vals, v.baseline) && bodyChanged(before, v.vals) {
 				v.requestMorph()
 			}
 		}
@@ -923,6 +925,22 @@ func loadImage(path string) (*image.RGBA, error) {
 	rgba := image.NewRGBA(image.Rect(0, 0, img.Bounds().Dx(), img.Bounds().Dy()))
 	draw.Draw(rgba, rgba.Bounds(), img, img.Bounds().Min, draw.Src)
 	return rgba, nil
+}
+
+// bodyChanged reports whether a value other than a clothing setting
+// differs between a and b.
+func bodyChanged(a, b mh.Values) bool {
+	for k, x := range b {
+		if y, ok := a[k]; (!ok || x != y) && !isClothingSlider(k) {
+			return true
+		}
+	}
+	for k := range a {
+		if _, ok := b[k]; !ok && !isClothingSlider(k) {
+			return true
+		}
+	}
+	return false
 }
 
 func copyValues(v mh.Values) mh.Values {

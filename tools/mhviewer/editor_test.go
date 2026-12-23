@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 
@@ -348,5 +349,78 @@ func TestUVViewDraws(t *testing.T) {
 	x, y := v.toPx(uv)
 	if got := v.toUV(x, y); dist2(got, uv) > 1e-12 {
 		t.Errorf("toUV(toPx(%v)) = %v", uv, got)
+	}
+}
+
+func TestSingleTriangleBrush(t *testing.T) {
+	e := testEditor(t)
+	p := drawPiece(t, e, uvRect(0.36, 0.62, 0.40, 0.66)...)
+	e.setTool(toolRelax)
+	e.toggleSingle()
+	at := triCentroid(p.pc, 7)
+	e.pointer(edPointer{uv: at, ok: true, left: true, leftPressed: true})
+	e.pointer(edPointer{uv: at, ok: true, leftReleased: true})
+	n := 0
+	for ti, r := range e.piece(p.id).pc.Relax {
+		if r {
+			n++
+			if ti != 7 {
+				t.Errorf("triangle %d relaxed", ti)
+			}
+		}
+	}
+	if n != 1 {
+		t.Fatalf("%d triangles relaxed, want 1", n)
+	}
+	if len(e.undo) == 0 {
+		t.Error("no undo step")
+	}
+}
+
+func TestStatusLinesFit(t *testing.T) {
+	e := testEditor(t)
+	for tool := range numTools {
+		e.setTool(tool)
+		for _, l := range wrapLines(e.statusLines("conformed"), 40) {
+			if len(l) > 40 {
+				t.Errorf("%s: %q is longer than 40", toolNames[tool], l)
+			}
+			if strings.Contains(l, "^") {
+				t.Errorf("%q abbreviates Ctrl", l)
+			}
+		}
+	}
+}
+
+func TestWrapLines(t *testing.T) {
+	got := wrapLines([]string{"  Left-drag marks triangles that may lift off the skin", "short"}, 24)
+	want := []string{"  Left-drag marks", "    triangles that may", "    lift off the skin", "short"}
+	if !slices.Equal(got, want) {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestClothingSlidersDontMorph(t *testing.T) {
+	a := mh.Values{"macrodetails/Gender": 0}
+	b := copyValues(a)
+	b["clothing/brush"] = 0.03
+	if bodyChanged(a, b) {
+		t.Error("a clothing setting counts as a body change")
+	}
+	b["macrodetails/Age"] = 0.7
+	if !bodyChanged(a, b) {
+		t.Error("an age change is missed")
+	}
+}
+
+func TestWrapLongWords(t *testing.T) {
+	got := wrapLines([]string{"  aa " + strings.Repeat("x", 50)}, 20)
+	for _, l := range got {
+		if len(l) > 20 {
+			t.Errorf("%q is longer than 20", l)
+		}
+	}
+	if len(got) > 6 {
+		t.Errorf("%d lines: %q", len(got), got)
 	}
 }

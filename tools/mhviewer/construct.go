@@ -7,9 +7,11 @@ import (
 	"fmt"
 	"log"
 	"math"
+	"strings"
 	"time"
 
 	"github.com/ahmedtd/gogames/lib/clothing"
+	mh "github.com/ahmedtd/gogames/lib/makehuman"
 	"github.com/gogpu/gogpu"
 	"github.com/gogpu/gogpu/input"
 )
@@ -27,6 +29,10 @@ type construction struct {
 	compiling bool
 	results   chan compileResult
 	status    string
+
+	// The Clothing tab's values as last synced (syncSliders).
+	syncBrush, syncEdge float64
+	edgePending         bool
 
 	pan          bool // a middle- or right-drag pan of the UV view
 	lastX, lastY float32
@@ -244,6 +250,8 @@ func (v *viewer) editorKeys(kb *input.KeyboardState) {
 		e.cycleMaterial()
 	case kb.JustPressed(input.KeyX):
 		e.toggleMirror()
+	case kb.JustPressed(input.KeyT):
+		e.toggleSingle()
 	case kb.JustPressed(input.KeyY):
 		e.mirrorSelected()
 	case kb.JustPressed(input.KeyComma):
@@ -263,6 +271,63 @@ func (v *viewer) editorKeys(kb *input.KeyboardState) {
 	case kb.JustPressed(input.KeyF):
 		v.con.view.fit()
 		e.redraw = true
+	}
+}
+
+// clothingSliders are the construction mode's settings on the panel's
+// Clothing tab. Their values live in viewer.vals beside the body's, but
+// they never morph the body; syncSliders keeps them and the editor in
+// step.
+var clothingSliders = []mh.Modifier{
+	{ID: "clothing/brush", Label: "Brush radius", Section: "brushes", Kind: mh.KindUnipolar, Min: minBrush, Max: maxBrush, Default: defBrush, Tab: "Clothing"},
+	{ID: "clothing/edge", Label: "Triangle size", Section: "pieces", Kind: mh.KindUnipolar, Min: minEdge, Max: maxEdge, Default: clothing.DefaultEdge, Tab: "Clothing"},
+}
+
+func init() {
+	cm := func(v float64) string { return fmt.Sprintf("%.1f cm", v/uvPerMeter*100) }
+	extraFormat["clothing/brush"] = cm
+	extraFormat["clothing/edge"] = cm
+}
+
+// isClothingSlider reports whether a value ID is a clothing setting.
+func isClothingSlider(id string) bool { return strings.HasPrefix(id, "clothing/") }
+
+// syncSliders keeps the Clothing tab and the editor in step: a slider
+// moved since the last frame sets the editor, and otherwise the editor
+// (changed by its keys) sets the slider. A new triangle size reaches the
+// selected piece once the slider is let go, so one drag is one undo step.
+func (v *viewer) syncSliders() {
+	e := v.con.ed
+	if e == nil {
+		return
+	}
+	c := &v.con
+	for _, m := range clothingSliders {
+		val, ok := v.vals[m.ID]
+		cur := &e.brush
+		last := &c.syncBrush
+		if m.ID == "clothing/edge" {
+			cur, last = &e.edge, &c.syncEdge
+		}
+		switch {
+		case ok && val != *last:
+			// The slider moved.
+			if m.ID == "clothing/edge" {
+				e.edge = val
+				c.edgePending = true
+			} else {
+				e.brush = val
+			}
+			e.redraw = true
+		case *cur != val:
+			v.vals[m.ID] = *cur
+			v.panel.dirty = true
+		}
+		*last = v.vals[m.ID]
+	}
+	if c.edgePending && v.panel.drag == nil {
+		c.edgePending = false
+		e.setEdge(e.edge)
 	}
 }
 
