@@ -1,0 +1,192 @@
+package clothing
+
+import (
+	"math"
+	"os"
+	"slices"
+	"sync"
+	"testing"
+
+	mh "github.com/ahmedtd/gogames/lib/makehuman"
+)
+
+var (
+	femaleOnce sync.Once
+	femaleBody []mh.V3
+	femaleErr  error
+)
+
+// femalePreset returns the base mesh morphed to the viewer's female
+// preset, so the breasts have a cleft between them.
+func femalePreset(t *testing.T) []mh.V3 {
+	t.Helper()
+	m, _ := testSurfaces(t)
+	femaleOnce.Do(func() {
+		dir := os.Getenv("MAKEHUMAN_DATA")
+		if dir == "" {
+			if dir, femaleErr = mh.FindDataDir(); femaleErr != nil {
+				return
+			}
+		}
+		mods, err := mh.LoadModifiers(dir)
+		if err != nil {
+			femaleErr = err
+			return
+		}
+		femaleBody, femaleErr = m.Morph(mods.Targets(mh.Values{"macrodetails/Gender": 0}))
+	})
+	if femaleErr != nil {
+		t.Fatal(femaleErr)
+	}
+	return femaleBody
+}
+
+// cleavageTop is the tube top, in a material, with a strip down the front
+// centre relaxed.
+func cleavageTop(s *Surface, halfWidth float64, mat string) *Pattern {
+	p := tubeTop(s)
+	p.Materials = []string{mat}
+	pc := &p.Pieces[0]
+	for ti, tr := range pc.Tris {
+		u := (pc.UV[tr[0]][0] + pc.UV[tr[1]][0] + pc.UV[tr[2]][0]) / 3
+		pc.Relax[ti] = math.Abs(u-chestUV[0]) < halfWidth
+	}
+	return p
+}
+
+func TestRelaxCleavage(t *testing.T) {
+	for _, mat := range []string{Nylon, Leather} {
+		t.Run(mat, func(t *testing.T) { testRelaxCleavage(t, mat) })
+	}
+}
+
+func testRelaxCleavage(t *testing.T, mat string) {
+	_, ss := testSurfaces(t)
+	s := ss["female"]
+	skin := s.Fit(femalePreset(t))
+	g, err := Conform(cleavageTop(s, 0.03, mat), s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := g.Relax(skin)
+	if r == nil || r.Free == 0 {
+		t.Fatal("nothing relaxed")
+	}
+	x0 := g.Fit(skin)
+	x := g.FitRelaxed(skin, r)
+
+	// Pinned vertices stay put; free ones, and the faces between them,
+	// never end up inside the body.
+	obs := newObstacle(s, skin, x0, slices.Repeat([]bool{true}, len(x0)), 0.08)
+	vertUV := make([][2]float64, len(x))
+	for ti, tr := range g.Tris {
+		for k, v := range tr {
+			vertUV[v] = g.UVs[g.TriUVs[ti][k]]
+		}
+	}
+	free := 0
+	var cleft float64 // the largest lift near the front centre
+	for v := range x {
+		if r.Offsets[v] == (mh.V3{}) {
+			continue
+		}
+		free++
+		q, n, ok := obs.closest(x[v])
+		if ok && x[v].Sub(q).Dot(n) < -1e-4 {
+			t.Errorf("vertex %d is %.1f mm inside the skin", v, -1000*x[v].Sub(q).Dot(n))
+		}
+		uv := vertUV[v]
+		if math.Abs(uv[0]-chestUV[0]) < 0.006 {
+			cleft = max(cleft, r.Offsets[v].Len())
+		}
+	}
+	if free > r.Free {
+		t.Errorf("%d vertices moved, %d free", free, r.Free)
+	}
+	for ti, tr := range g.Tris {
+		if !g.TriRelax[ti] {
+			continue
+		}
+		c := x[tr[0]].Add(x[tr[1]]).Add(x[tr[2]]).Scale(1.0 / 3)
+		if q, n, ok := obs.closest(c); ok && c.Sub(q).Dot(n) < -5e-4 {
+			t.Errorf("face %d dips %.1f mm into the skin", ti, -1000*c.Sub(q).Dot(n))
+		}
+	}
+	t.Logf("%d free vertices, max lift %.1f mm, at the cleft %.1f mm", r.Free, 1000*r.MaxLift, 1000*cleft)
+	if cleft < 0.004 {
+		t.Errorf("the nylon lifts only %.1f mm at the cleft, want a bridge", 1000*cleft)
+	}
+	// Deterministic.
+	r2 := g.Relax(skin)
+	if !slices.Equal(r.Offsets, r2.Offsets) {
+		t.Error("two solves differ")
+	}
+}
+
+// Skin under relaxed faces is still drawn, since the cloth leaves it.
+func TestRelaxedFacesDontCover(t *testing.T) {
+	_, ss := testSurfaces(t)
+	s := ss["female"]
+	p := tubeTop(s)
+	for i := range p.Pieces[0].Relax {
+		p.Pieces[0].Relax[i] = true
+	}
+	g, err := Conform(p, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(g.Covered, true) {
+		t.Error("relaxed faces hide skin")
+	}
+}
+
+// The obstacle's normals face out of the body.
+func TestObstacleNormalsOutward(t *testing.T) {
+	_, ss := testSurfaces(t)
+	s := ss["female"]
+	skin := s.Fit(femalePreset(t))
+	ti, b, ok := s.Locate([2]float64{chestUV[0], 0.58}) // the belly
+	if !ok {
+		t.Fatal("no belly")
+	}
+	p := s.PointAt(skin, ti, b)
+	obs := newObstacle(s, skin, []mh.V3{p}, []bool{true}, 0.05)
+	_, n, ok := obs.closest(p)
+	if !ok || n[2] < 0.7 {
+		t.Errorf("belly normal %v, want facing +z (forwards)", n)
+	}
+}
+
+func TestClosestOnTriangle(t *testing.T) {
+	a, b, c := mh.V3{0, 0, 0}, mh.V3{1, 0, 0}, mh.V3{0, 1, 0}
+	for _, tc := range []struct{ p, want mh.V3 }{
+		{mh.V3{0.2, 0.2, 1}, mh.V3{0.2, 0.2, 0}},
+		{mh.V3{-1, -1, 0}, a},
+		{mh.V3{2, -0.5, 0}, b},
+		{mh.V3{1, 1, 0}, mh.V3{0.5, 0.5, 0}},
+		{mh.V3{0.5, -1, 3}, mh.V3{0.5, 0, 0}},
+	} {
+		got, bary := closestOnTriangle(tc.p, a, b, c)
+		if got.Sub(tc.want).Len() > 1e-12 {
+			t.Errorf("%v: got %v, want %v", tc.p, got, tc.want)
+		}
+		back := a.Scale(bary[0]).Add(b.Scale(bary[1])).Add(c.Scale(bary[2]))
+		if back.Sub(got).Len() > 1e-12 {
+			t.Errorf("%v: barycentrics %v give %v", tc.p, bary, back)
+		}
+	}
+}
+
+func BenchmarkRelaxCleavage(b *testing.B) {
+	t := &testing.T{}
+	_, ss := testSurfaces(t)
+	s := ss["female"]
+	skin := s.Fit(femalePreset(t))
+	g, err := Conform(cleavageTop(s, 0.03, Nylon), s)
+	if err != nil {
+		b.Fatal(err)
+	}
+	for b.Loop() {
+		g.Relax(skin)
+	}
+}

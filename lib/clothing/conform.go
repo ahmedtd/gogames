@@ -37,7 +37,8 @@ type Garment struct {
 	TriRelax []bool
 	TriSurf  []int32
 
-	// Covered marks surface triangles wholly under opaque garment faces:
+	// Covered marks surface triangles wholly under opaque garment faces
+	// that are not relaxed:
 	// they need not be drawn.
 	Covered []bool
 
@@ -582,7 +583,9 @@ func (c *conformer) build(g *Garment) error {
 		g.TriMat = append(g.TriMat, c.f.mat[pt])
 		g.TriRelax = append(g.TriRelax, c.f.relax[pt])
 		g.TriSurf = append(g.TriSurf, ti)
-		return opaque[c.f.mat[pt]]
+		// Relaxed faces may lift off the skin, which then shows
+		// beneath them.
+		return opaque[c.f.mat[pt]] && !c.f.relax[pt]
 	}
 	for ti := range s.Tris {
 		ti32 := int32(ti)

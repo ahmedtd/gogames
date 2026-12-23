@@ -1399,7 +1399,7 @@ func (e *editor) statusLines(compile string) []string {
 		lines = append(lines,
 			"  Left-drag marks triangles that may lift off the skin",
 			"  Right-drag clears the mark",
-			"  Note: the lifting itself (relaxation) is not built yet; the marks are saved for it")
+			"  The cloth lifts across hollows once the garment is conformed again; nylon spans flat, leather curves")
 	case toolMaterial:
 		lines = append(lines,
 			"  Left-drag paints "+e.materials[e.mat],

@@ -367,7 +367,51 @@ In the viewer (phase 2):
   intersecting where both are relaxed or thick. That is the accepted
   limitation.
 
-### Relaxation (`relax.go`)
+### Relaxation (`relax.go`) — done (phase 5)
+
+As built, `Garment.Relax(skin)` returns rest-pose offsets per vertex
+(`Relaxation`), and `FitRelaxed` / `FitPosedRelaxed` add them before
+skinning. It differs from the design below where that did not work:
+
+- **Every move is along the vertex's normal.** The first version shortened
+  every edge (pretension) and let vertices move freely. That pulled the
+  whole free region towards its pins: on the bodice the hem slid 13 mm down
+  the body into a V at the cleft. Later, pushing vertices out of the skin
+  along the skin's normal while the membrane moved them along their own
+  made them creep across the skin without converging. Now each free vertex
+  has one degree of freedom, its height along a normal; the normals are
+  smoothed over the free region (20 passes) so they turn gradually and
+  point out of a cleft instead of at its walls.
+- **Membrane:** Gauss-Seidel with over-relaxation (1.8) towards the
+  neighbours' mean. Plain Jacobi steps had not converged after 2,000
+  iterations; this converges in 300 (the same result as 1,500). A free
+  vertex on the garment's border averages only its border neighbours, so a
+  hem pulls straight across a hollow like an elastic edge.
+- **Bending:** a Jacobi bilaplacian step, for leather.
+- **Stretch cap:** edges may not exceed their skin length × `MaxStretch`.
+- **Obstacle:** skin triangles near the free region in a 6 mm grid, each
+  listed in every cell within 6 mm of it, so a query reads one cell; a
+  vertex is checked again only once it has moved further than its last
+  clearance. The offset is 1.5 mm for nylon and 2 mm for leather: at
+  0.5 mm, faces between vertices on the curved skin dipped 1 mm into it.
+- **Cost:** about 23 ms for a 92-vertex cleavage region on the female skin.
+- **Offsets are in rest space,** not a local frame: the viewer re-solves
+  whenever the body shape changes (the morpher numbers each rest body, and
+  the wardrobe caches one solve per garment and shape), and poses reuse
+  it, skinned with the garment's own bone weights.
+- **Skin under relaxed faces is drawn** (conform no longer counts them as
+  covering it), since the cloth may leave it.
+- **Not yet:** stitched edges get no special stretch limit (the conformed
+  garment does not record which of its edges are stitched; phase 6 needs
+  that too), and there is no mesh-resolution cap.
+- **Authoring note:** the relax region's border is pinned to the skin, so
+  paint it a little wider than the hollow; where it ends inside the
+  hollow, the hem steps where free vertices meet pinned ones. The example
+  bodice relaxes a strip 0.04 UV (about 6 cm) either side of the front
+  centre of its nylon band, which then spans the cleavage, lifting up to
+  15 mm.
+
+#### Design
 
 This is a static solve, not a cloth simulation: no time stepping, no
 velocities, no gravity in v1. It is deterministic, and it converges to the
@@ -614,7 +658,7 @@ Each phase ends with tests passing and a `-capture` screenshot.
 4. **Body paint.**
    - Work: paint layer rasterization and compositing, stroke tool, 3D
      painting.
-5. **Relaxation.**
+5. **Relaxation.** (done)
    - Work: `relax.go` with nylon parameters.
    - Tests:
      - no vertex inside the body;

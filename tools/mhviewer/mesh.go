@@ -128,6 +128,7 @@ func (m *morpher) run() {
 		targets      int
 		skel         = m.model.Skeleton
 		posed        = make([]mh.V3, 0)
+		restGen      int // counts body shapes, for the garments' relaxation
 	)
 	for req := range m.req {
 		r := &morphResult{}
@@ -142,6 +143,7 @@ func (m *morpher) run() {
 				continue
 			}
 			rest, lastW = verts, w
+			restGen++
 			lo, hi = math.Inf(1), math.Inf(-1)
 			for _, p := range rest[:m.model.BodyVerts] {
 				lo, hi = min(lo, p[1]), max(hi, p[1])
@@ -191,10 +193,10 @@ func (m *morpher) run() {
 			r.eyes = eyes.pack(fit(m.eyes), lo)
 		}
 		if m.wear != nil {
-			ver, packed := m.wear.pack(0, rest[:m.model.BodyVerts], xf, lo)
+			ver, packed := m.wear.pack(0, rest[:m.model.BodyVerts], restGen, xf, lo)
 			r.garments, r.garmentsVersion = append(r.garments, packed), ver
 			for i, p := range m.skins {
-				v, packed := m.wear.pack(i+1, p.Fit(rest), xf, lo)
+				v, packed := m.wear.pack(i+1, p.Fit(rest), restGen, xf, lo)
 				if v != ver {
 					ver = -1 // changed while packing: stale
 				}

@@ -17,7 +17,12 @@ func (g *Garment) Fit(skin []mh.V3) []mh.V3 {
 // then poses it by the bone transforms xf, each vertex with its blended
 // bone weights.
 func (g *Garment) FitPosed(skin []mh.V3, xf []mh.Affine) []mh.V3 {
-	out := g.Fit(skin)
+	return g.pose(g.Fit(skin), xf)
+}
+
+// pose skins rest-pose garment vertices by the bone transforms xf, in
+// place.
+func (g *Garment) pose(out []mh.V3, xf []mh.Affine) []mh.V3 {
 	for i, p := range out {
 		var q mh.V3
 		for _, in := range g.Influences[i] {

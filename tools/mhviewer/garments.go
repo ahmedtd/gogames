@@ -8,6 +8,7 @@ package main
 import (
 	"fmt"
 	"log"
+	"slices"
 	"sync"
 
 	"github.com/ahmedtd/gogames/lib/clothing"
@@ -39,6 +40,12 @@ type wardrobe struct {
 
 	// stale are replaced parts whose meshes are still to be removed.
 	stale []*garmentPart
+
+	// relaxed caches each garment's relaxation for the current body
+	// shape (restGen); only the morpher uses it.
+	relaxMu  sync.Mutex
+	relaxGen int
+	relaxed  map[*clothing.Garment]*clothing.Relaxation
 }
 
 // garmentPart is one material of one garment on one skin.
@@ -178,19 +185,21 @@ func garmentMaterial(m clothing.MaterialSpec) material {
 	return mat
 }
 
-// pack fits, poses and lifts every garment on skin s and packs each part,
-// for the morpher; version is the wardrobe's, for upload. skin holds the
-// rest-pose skin vertices; xf are the bone transforms, or nil for the
+// pack fits, relaxes, poses and lifts every garment on skin s and packs
+// each part, for the morpher; version is the wardrobe's, for upload. skin
+// holds the rest-pose skin vertices, of body shape restGen (which changes
+// whenever the shape does); xf are the bone transforms, or nil for the
 // rest pose.
-func (w *wardrobe) pack(s int, skin []mh.V3, xf []mh.Affine, ground float64) (version int, out [][]byte) {
+func (w *wardrobe) pack(s int, skin []mh.V3, restGen int, xf []mh.Affine, ground float64) (version int, out [][]byte) {
 	w.mu.RLock()
 	defer w.mu.RUnlock()
 	for i, g := range w.bySkin[s] {
+		r := w.relaxation(g, skin, restGen)
 		var verts []mh.V3
 		if xf != nil {
-			verts = g.FitPosed(skin, xf)
+			verts = g.FitPosedRelaxed(skin, r, xf)
 		} else {
-			verts = g.Fit(skin)
+			verts = g.FitRelaxed(skin, r)
 		}
 		g.Lift(verts, garmentLift*float64(i+1))
 		for _, p := range w.parts[s][i] {
@@ -198,6 +207,24 @@ func (w *wardrobe) pack(s int, skin []mh.V3, xf []mh.Affine, ground float64) (ve
 		}
 	}
 	return w.version, out
+}
+
+// relaxation returns g relaxed on skin, solving it once per body shape.
+func (w *wardrobe) relaxation(g *clothing.Garment, skin []mh.V3, restGen int) *clothing.Relaxation {
+	if !slices.Contains(g.TriRelax, true) {
+		return nil
+	}
+	w.relaxMu.Lock()
+	defer w.relaxMu.Unlock()
+	if w.relaxGen != restGen || w.relaxed == nil || len(w.relaxed) > 64 {
+		w.relaxGen, w.relaxed = restGen, map[*clothing.Garment]*clothing.Relaxation{}
+	}
+	r, ok := w.relaxed[g]
+	if !ok {
+		r = g.Relax(skin)
+		w.relaxed[g] = r
+	}
+	return r
 }
 
 // syncMeshes removes the meshes of replaced parts and makes meshes for

@@ -93,10 +93,12 @@ func bodice(t *testing.T, s *clothing.Surface, path string) *editor {
 	}
 	// Let the nylon lift across the cleavage (phase 5 uses this).
 	e.setTool(toolRelax)
-	e.brush = 0.02
-	at := [2]float64{frontCentre[0], 0.675}
-	e.pointer(edPointer{uv: at, ok: true, left: true, leftPressed: true})
-	e.pointer(edPointer{uv: at, ok: true, leftReleased: true})
+	e.brush = 0.04
+	e.pointer(edPointer{uv: [2]float64{frontCentre[0], underBust}, ok: true, left: true, leftPressed: true})
+	for v := underBust; v <= top; v += 0.004 {
+		e.pointer(edPointer{uv: [2]float64{frontCentre[0], v}, ok: true, left: true})
+	}
+	e.pointer(edPointer{uv: [2]float64{frontCentre[0], top}, ok: true, leftReleased: true})
 	return e
 }
 
