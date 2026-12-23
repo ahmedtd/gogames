@@ -725,6 +725,46 @@ is built from it. When you switch skins, the garment is recompiled against
 the new surface. The shared UV layout makes the pattern carry over, with
 small differences where the two meshes' seams differ.
 
+### Guides: 3D placement aids (phase 8)
+
+Some garments are easiest to place in 3D: a collar sits where a plane
+through the neck meets the skin, a bracelet where one cuts the wrist, a
+belt between two planes across the hips. On the UV map those lines are
+hard to guess, because the islands are split and stretched. Guides are
+shapes placed in the 3D view whose intersection with the skin is drawn on
+the UV view, for drawing pieces against.
+
+Design:
+- **Kinds:** a plane to start with (a centre and a normal). Other shapes
+  could come later if wanted, such as a cylinder for a sleeve hem, or a
+  sphere around a point. A pair of parallel planes makes a band, for belts
+  and cuffs.
+- **Placement:** a guide tool in construction mode. Shift+click on the
+  body puts a plane through the point hit, facing the camera or across the
+  nearest bone. Handles or keys then move it along its normal and tilt it.
+  The 3D view draws it as a translucent quad clipped to the body's
+  neighbourhood.
+- **Attached to the body:** a guide is stored relative to a bone, as an
+  offset in its rest frame, so it follows changes of body shape and stays
+  meaningful when the pattern is fitted to another body. It is cut against
+  the rest-pose skin, like conform.
+- **Intersection:** each skin triangle the plane crosses gives a segment,
+  from the two edges it cuts. The ends are barycentric points of the
+  triangle, so they map to UV through the triangle's own UVs. That splits
+  the curve at island borders by itself, and the seam partners match.
+  Segments are chained into polylines per island.
+- **UV view:** guides are drawn as lines in their own colour, and the
+  snapping order gains guide curves (points where they cross island
+  borders, then the curves) after outline points. A piece drawn by clicking
+  along a guide therefore follows the cut.
+- **Help beyond drawing:** the status line shows the curve's 3D length,
+  for example the neck's circumference at the collar. "Band from guides"
+  makes a piece between two guides directly, closing it across island
+  borders where needed (or one piece per island).
+- **Saving:** guides go in the garment's JSON header as optional entries
+  (kind, bone, offset, normal). They are an authoring aid only: conform
+  and dressing ignore them.
+
 ## Phases
 
 Each phase ends with tests passing and a `-capture` screenshot.
@@ -779,8 +819,22 @@ Each phase ends with tests passing and a `-capture` screenshot.
      - deterministic.
 7. **Sheer nylon.**
    - Work: translucent pass and grazing-angle opacity.
+8. **Guides.**
+   - Work: guide planes placed in the 3D view, held to bones, cut against
+     the rest skin, drawn and snapped to in the UV view; curve length;
+     band from two guides; saved in the garment header.
+   - Tests:
+     - the cut of a plane through the neck makes closed loops on the body,
+       with segment ends matching across seam partners;
+     - every UV point of the curve maps back to 3D within tolerance of the
+       plane;
+     - a guide held to a bone follows a change of body shape;
+     - guides round-trip through the garment file, and conform ignores
+       them.
+   - Viewer: a capture of a collar drawn against a neck guide, in both
+     views.
 
-Phases 1–2 are the risky geometry. Phase 3 is the most code. Phases 4–7 are
+Phases 1–2 are the risky geometry. Phase 3 is the most code. Phases 4–8 are
 fairly independent once 1–3 exist.
 
 ## Risks and open points
