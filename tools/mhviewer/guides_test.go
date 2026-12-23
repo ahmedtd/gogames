@@ -2,6 +2,7 @@ package main
 
 import (
 	"math"
+	"strings"
 	"testing"
 
 	"github.com/ahmedtd/gogames/lib/clothing"
@@ -178,5 +179,78 @@ func TestGuideBand(t *testing.T) {
 	}
 	if _, err := clothing.Conform(e.pattern(), e.surf); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestGuideParallel: L locks selected guides parallel, each about its
+// centre; tilting one then tilts the others; L again unlocks them. In
+// mirror mode the mirror images are locked too.
+func TestGuideParallel(t *testing.T) {
+	e := guideEditor(t)
+	click(e, frontUV(t, e, "spine03", 0.2), false)
+	click(e, frontUV(t, e, "spine02", 0.6), false)
+	// Tilt the second first, so the two differ.
+	e.gsel = []int{1}
+	e.tiltGuides(mh.V3{1, 0, 0}, 3*guideTilt)
+	ca, _ := planeOf(t, e, 0)
+	cb, _ := planeOf(t, e, 1)
+	e.gsel = []int{0, 1}
+	e.toggleParallel()
+	_, na := planeOf(t, e, 0)
+	cb1, nb := planeOf(t, e, 1)
+	if na.Sub(nb).Len() > 1e-12 || cb1.Sub(cb).Len() > 1e-12 || e.guides[0].Parallel == 0 || e.guides[0].Parallel != e.guides[1].Parallel {
+		t.Fatalf("locked: normals %v %v, centre %v (was %v), groups %d %d (%s)", na, nb, cb1, cb, e.guides[0].Parallel, e.guides[1].Parallel, e.msg)
+	}
+	// Tilting one tilts both, about their own centres.
+	e.gsel = []int{0}
+	e.tiltGuides(mh.V3{0, 0, 1}, guideTilt)
+	ca2, na2 := planeOf(t, e, 0)
+	cb2, nb2 := planeOf(t, e, 1)
+	if na2.Sub(nb2).Len() > 1e-12 || na2.Sub(na).Len() < 0.05 || ca2.Sub(ca).Len() > 1e-12 || cb2.Sub(cb).Len() > 1e-12 {
+		t.Fatalf("tilted locked: %v %v (centres %v %v)", na2, nb2, ca2, cb2)
+	}
+	if !strings.Contains(e.guideInfo(0), "parallel to 2") {
+		t.Errorf("info: %s", e.guideInfo(0))
+	}
+	e.undoEdit()
+	if _, n := planeOf(t, e, 1); n.Sub(nb).Len() > 1e-12 {
+		t.Errorf("undo left the locked guide at %v", n)
+	}
+	// Unlocked, they tilt alone.
+	e.gsel = []int{0, 1}
+	e.toggleParallel()
+	if e.guides[0].Parallel != 0 || e.guides[1].Parallel != 0 {
+		t.Fatalf("unlock: groups %d %d", e.guides[0].Parallel, e.guides[1].Parallel)
+	}
+	e.gsel = []int{0}
+	e.tiltGuides(mh.V3{0, 0, 1}, guideTilt)
+	if _, n := planeOf(t, e, 1); n.Sub(nb).Len() > 1e-12 {
+		t.Errorf("unlocked guide followed: %v", n)
+	}
+
+	// Mirror mode: two guides on the left forearm and their images.
+	m := guideEditor(t)
+	m.toggleMirror()
+	click(m, frontUV(t, m, "lowerarm02.L", 0.8), false)
+	click(m, frontUV(t, m, "lowerarm02.L", 0.3), false)
+	if len(m.guides) != 4 {
+		t.Fatalf("%d guides", len(m.guides))
+	}
+	m.gsel = []int{2}
+	m.tiltGuides(mh.V3{1, 0, 0}, guideTilt)
+	m.gsel = []int{0, 2}
+	m.toggleParallel()
+	if m.guides[1].Parallel == 0 || m.guides[1].Parallel != m.guides[3].Parallel || m.guides[1].Parallel == m.guides[0].Parallel {
+		t.Fatalf("mirror groups %d %d %d %d", m.guides[0].Parallel, m.guides[1].Parallel, m.guides[2].Parallel, m.guides[3].Parallel)
+	}
+	m.gsel = []int{0}
+	m.tiltGuides(mh.V3{0, 0, 1}, guideTilt)
+	_, n0 := planeOf(t, m, 0)
+	_, n1 := planeOf(t, m, 1)
+	_, n2 := planeOf(t, m, 2)
+	_, n3 := planeOf(t, m, 3)
+	mirror := func(n mh.V3) mh.V3 { return mh.V3{-n[0], n[1], n[2]} }
+	if n2.Sub(n0).Len() > 1e-9 || n1.Sub(mirror(n0)).Len() > 1e-9 || n3.Sub(mirror(n0)).Len() > 1e-9 {
+		t.Errorf("mirrored lock: %v %v / %v %v", n0, n2, n1, n3)
 	}
 }

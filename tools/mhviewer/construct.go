@@ -248,6 +248,8 @@ func (v *viewer) editorKeys(kb *input.KeyboardState) {
 		e.setTool(toolDecor)
 	case kb.JustPressed(input.KeyG):
 		e.setTool(toolGuide)
+	case e.tool == toolGuide && kb.JustPressed(input.KeyL):
+		e.toggleParallel()
 	case e.tool == toolGuide && (kb.JustPressed(input.KeyUp) || kb.JustPressed(input.KeyDown)):
 		d := guideStep
 		if kb.JustPressed(input.KeyDown) {

@@ -132,6 +132,7 @@ func TestGuidesSaved(t *testing.T) {
 	b := testBones(t)
 	p := samplePattern()
 	p.Guides = []Guide{boneGuide(t, b, "neck01"), boneGuide(t, b, "spine03")}
+	p.Guides[1].Parallel = 3
 	got, err := ReadGarment(bytes.NewReader(encode(t, p)))
 	if err != nil {
 		t.Fatal(err)

@@ -28,6 +28,9 @@ type Guide struct {
 	T      float64    `json:"t"`
 	Offset [3]float64 `json:"offset"`
 	Normal [3]float64 `json:"normal"`
+	// Parallel locks guides together: those with the same nonzero
+	// number share a normal (the editor keeps them so).
+	Parallel int `json:"parallel,omitempty"`
 }
 
 func (g Guide) validate() error {
@@ -44,6 +47,9 @@ func (g Guide) validate() error {
 	}
 	if mh.V3(g.Normal).Len() < 1e-9 {
 		return errors.New("zero normal")
+	}
+	if g.Parallel < 0 {
+		return errors.New("negative lock group")
 	}
 	return nil
 }
@@ -146,7 +152,7 @@ func (g Guide) Moved(b *Bones, c, n mh.V3) Guide {
 }
 
 // Mirrored returns the guide reflected across x = 0, held to the mirror
-// bone (.L and .R swapped) if there is one.
+// bone (.L and .R swapped) if there is one, and in no lock group.
 func (g Guide) Mirrored(b *Bones) (Guide, bool) {
 	c, n, ok := g.Plane(b)
 	if !ok {
@@ -154,6 +160,7 @@ func (g Guide) Mirrored(b *Bones) (Guide, bool) {
 	}
 	c[0], n[0] = -c[0], -n[0]
 	m := g
+	m.Parallel = 0
 	switch {
 	case strings.HasSuffix(g.Bone, ".L"):
 		m.Bone = strings.TrimSuffix(g.Bone, ".L") + ".R"

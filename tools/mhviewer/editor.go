@@ -1889,6 +1889,7 @@ func (e *editor) statusLines(compile string) []string {
 			"  Click a guide's line to select it, Ctrl+click to select a second; drag a line to move its guide there",
 			"  Up and Down move the selected guides 5 mm along their normals",
 			"  Left and Right tilt them about the body's left-right axis, Page Up and Page Down about its front-back axis",
+			"  L locks the selected guides parallel (the others turn to the first's normal), so tilting one tilts them all; L again unlocks them",
 			"  Enter makes a band: a piece between two selected guides on each island they cross",
 			"  Delete or right-click removes guides, Esc deselects",
 			"  In mirror mode, new guides and their moves are mirrored")

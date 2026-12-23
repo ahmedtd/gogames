@@ -167,7 +167,7 @@ holds:
 - `"garment"`: a JSON document with everything that isn't an array: the
   name, the authoring skin, the material list, piece names, decorations
   (kind, UV point, size), paint stroke settings and guides (kind, bone, how
-  far along it, offset, normal).
+  far along it, offset, normal, lock group).
 
 Tensors, for piece *i* and paint stroke *j*:
 
@@ -792,7 +792,13 @@ As built:
   Down move the selected guides 5 mm along their normals, Left/Right tilt
   them 5° about the body's left-right axis and Page Up/Down about its
   front-back axis. In mirror mode a new guide gets its mirror image, and
-  moves of either go to both. Guides are cut against the current body
+  moves of either go to both.
+- **Parallel guides:** L locks the selected guides together (`Parallel`, a
+  lock group saved with each guide): the others turn to the first one's
+  normal, each about its own centre, and from then on tilting any of them
+  tilts them all, while each still moves along the normal on its own. L on
+  guides locked together (or on one locked guide) unlocks them. In mirror
+  mode their mirror images are locked as a group of their own, and follow. Guides are cut against the current body
   shape's rest-pose skin (the viewer's morpher hands it over, fitted to
   each skin), so their lines move on the map when the body changes shape;
   pieces don't. Every edit is an undo step. The status lines give each

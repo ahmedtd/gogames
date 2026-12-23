@@ -201,12 +201,18 @@ func samePlane(b *clothing.Bones, g, h clothing.Guide) bool {
 
 // mirrorGuide is the guide other than gi that is g's mirror image, or -1.
 func (e *editor) mirrorGuide(g clothing.Guide, gi int) int {
-	m, ok := g.Mirrored(e.gbody.bones)
+	return mirrorIn(e.gbody.bones, e.guides, g, gi)
+}
+
+// mirrorIn is the guide in guides, other than gi, that is g's mirror
+// image, or -1.
+func mirrorIn(b *clothing.Bones, guides []clothing.Guide, g clothing.Guide, gi int) int {
+	m, ok := g.Mirrored(b)
 	if !ok {
 		return -1
 	}
-	for i, h := range e.guides {
-		if i != gi && samePlane(e.gbody.bones, m, h) {
+	for i, h := range guides {
+		if i != gi && samePlane(b, m, h) {
 			return i
 		}
 	}
@@ -214,11 +220,12 @@ func (e *editor) mirrorGuide(g clothing.Guide, gi int) int {
 }
 
 // setGuide sets guide gi to g, and guide mi (if not -1) to its mirror
-// image.
+// image, which keeps its own lock group.
 func (e *editor) setGuide(gi int, g clothing.Guide, mi int) {
 	e.guides[gi] = g
 	if mi >= 0 {
 		if m, ok := g.Mirrored(e.gbody.bones); ok {
+			m.Parallel = e.guides[mi].Parallel
 			e.guides[mi] = m
 		}
 	}
@@ -236,7 +243,28 @@ func (e *editor) guideInfo(gi int) string {
 	for _, cv := range cs[gi] {
 		l += cv.Length
 	}
-	return fmt.Sprintf("on %s, %.1f cm round, in %d lines on the map", g.Bone, l*100, len(cs[gi]))
+	info := fmt.Sprintf("on %s, %.1f cm round, in %d lines on the map", g.Bone, l*100, len(cs[gi]))
+	if mates := e.lockMates(gi); len(mates) > 0 {
+		var names []string
+		for _, j := range mates {
+			names = append(names, fmt.Sprint(j+1))
+		}
+		info += ", parallel to " + strings.Join(names, ", ")
+	}
+	return info
+}
+
+// lockMates are the other guides locked parallel to guide gi.
+func (e *editor) lockMates(gi int) []int {
+	var out []int
+	if grp := e.guides[gi].Parallel; grp != 0 {
+		for j, h := range e.guides {
+			if j != gi && h.Parallel == grp {
+				out = append(out, j)
+			}
+		}
+	}
+	return out
 }
 
 // moveGuides moves the selected guides d meters along their normals.
@@ -251,30 +279,144 @@ func (e *editor) tiltGuides(axis mh.V3, a float64) {
 	e.editGuides(func(c, n mh.V3) (mh.V3, mh.V3) { return c, r.MulV(n) })
 }
 
-// editGuides changes the selected guides' planes (and their mirror
-// images, in mirror mode), as one undo step.
+// editGuides changes the selected guides' planes, each from where it
+// was, then brings their lock groups and (in mirror mode) mirror images
+// into step: one undo step.
 func (e *editor) editGuides(f func(c, n mh.V3) (mh.V3, mh.V3)) {
 	if len(e.gsel) == 0 || e.gbody == nil {
 		e.msg = "select a guide: click its line"
 		return
 	}
 	before := e.snapshot()
+	b := e.gbody.bones
+	old := slices.Clone(e.guides)
 	for _, gi := range e.gsel {
-		g := e.guides[gi]
-		mi := -1
-		if e.mirror {
-			mi = e.mirrorGuide(g, gi)
-		}
-		c, n, ok := g.Plane(e.gbody.bones)
+		c, n, ok := old[gi].Plane(b)
 		if !ok {
 			continue
 		}
 		c, n = f(c, n)
-		e.setGuide(gi, g.Moved(e.gbody.bones, c, n), mi)
+		e.guides[gi] = old[gi].Moved(b, c, n)
 	}
+	e.syncGuides(old, e.gsel)
 	e.pushUndo(before)
 	e.modified = true
 	e.msg = "guide: " + e.guideInfo(e.gsel[0])
+}
+
+// syncGuides follows a change to the guides in changed (from old): the
+// guides locked to each take its normal, keeping their centres, and in
+// mirror mode the mirror image (as it was in old) of every guide that
+// changed follows it.
+func (e *editor) syncGuides(old []clothing.Guide, changed []int) {
+	b := e.gbody.bones
+	done := map[int]bool{}
+	for _, gi := range changed {
+		done[gi] = true
+	}
+	for _, gi := range changed {
+		_, n, ok := e.guides[gi].Plane(b)
+		if !ok {
+			continue
+		}
+		for _, j := range e.lockMates(gi) {
+			if c, _, ok := e.guides[j].Plane(b); ok && !done[j] {
+				e.guides[j] = e.guides[j].Moved(b, c, n)
+				done[j] = true
+			}
+		}
+	}
+	if e.mirror {
+		var moved []int
+		for j := range done {
+			moved = append(moved, j)
+		}
+		slices.Sort(moved)
+		for _, j := range moved {
+			if mi := mirrorIn(b, old, old[j], j); mi >= 0 && !done[mi] {
+				if m, ok := e.guides[j].Mirrored(b); ok {
+					m.Parallel = e.guides[mi].Parallel
+					e.guides[mi] = m
+				}
+			}
+		}
+	}
+	e.guidesChanged()
+}
+
+// toggleParallel locks the selected guides parallel: the others turn to
+// the first's normal, each about its centre. If they are locked together
+// already, or one locked guide is selected, it unlocks them instead. In
+// mirror mode the mirror images are locked (or unlocked) likewise.
+func (e *editor) toggleParallel() {
+	if len(e.gsel) == 0 || e.gbody == nil {
+		e.msg = "select two guides to make them parallel: click one, Ctrl+click the other"
+		return
+	}
+	b := e.gbody.bones
+	before := e.snapshot()
+	old := slices.Clone(e.guides)
+	first := e.guides[e.gsel[0]].Parallel
+	together := first != 0
+	for _, gi := range e.gsel {
+		together = together && e.guides[gi].Parallel == first
+	}
+	mirrors := func() []int {
+		var out []int
+		if !e.mirror {
+			return nil
+		}
+		for _, gi := range e.gsel {
+			if mi := mirrorIn(b, old, old[gi], gi); mi >= 0 && !slices.Contains(e.gsel, mi) && !slices.Contains(out, mi) {
+				out = append(out, mi)
+			}
+		}
+		return out
+	}()
+	switch {
+	case together || len(e.gsel) == 1 && first != 0:
+		for _, gi := range append(slices.Clone(e.gsel), mirrors...) {
+			e.guides[gi].Parallel = 0
+		}
+		e.msg = "guides unlocked"
+	case len(e.gsel) == 1:
+		e.msg = "select two guides to make them parallel: click one, Ctrl+click the other"
+		return
+	default:
+		next := 1
+		for _, g := range e.guides {
+			next = max(next, g.Parallel+1)
+		}
+		grp := first
+		if grp == 0 {
+			grp, next = next, next+1
+		}
+		_, n, ok := e.guides[e.gsel[0]].Plane(b)
+		if !ok {
+			return
+		}
+		for _, gi := range e.gsel {
+			if c, _, ok := e.guides[gi].Plane(b); ok {
+				e.guides[gi] = e.guides[gi].Moved(b, c, n)
+			}
+			e.guides[gi].Parallel = grp
+		}
+		// The rest of the first's group, and the mirror images.
+		e.syncGuides(old, e.gsel)
+		if len(mirrors) > 1 {
+			for _, mi := range mirrors {
+				e.guides[mi].Parallel = next
+			}
+		}
+		var names []string
+		for _, gi := range e.gsel {
+			names = append(names, fmt.Sprint(gi+1))
+		}
+		e.msg = "guides " + strings.Join(names, ", ") + " locked parallel"
+	}
+	e.guidesChanged()
+	e.pushUndo(before)
+	e.modified = true
 }
 
 // deleteGuides removes guides.
