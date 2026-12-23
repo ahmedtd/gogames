@@ -187,7 +187,13 @@ func garmentMaterial(p *clothing.DressPart) material {
 	// The shader works in linear colour.
 	c := func(x float64) float32 { return float32(x) }
 	mat := material{tint: [4]float32{c(p.Color[0]), c(p.Color[1]), c(p.Color[2]), 1}, wrap: 0.15, spec: 0.3, shininess: 30}
+	if spec, ok := clothing.Material(p.Kind); ok {
+		mat.sheer = float32(spec.Sheer)
+	}
 	switch p.Kind {
+	case clothing.Nylon:
+		// A broad sheen across the knit.
+		mat.wrap, mat.spec, mat.shininess = 0.2, 0.14, 24
 	case clothing.Leather:
 		// Pebbled grain, about a millimeter across in body UV.
 		mat.wrap, mat.spec, mat.shininess = 0.1, 0.25, 40

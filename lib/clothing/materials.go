@@ -9,6 +9,10 @@ type MaterialSpec struct {
 	// Opaque materials hide the skin under them, so fully covered skin
 	// triangles are not drawn.
 	Opaque bool
+	// Sheer, for a see-through material, is its opacity seen straight on;
+	// it rises toward grazing angles, as the light's path through the
+	// thin layer grows. Zero is opaque.
+	Sheer float64
 	// Color is a display colour, linear RGB.
 	Color [3]float64
 	// Relax is how it lifts off the skin where the pattern allows.
@@ -42,10 +46,10 @@ type RidgeSpec struct {
 
 var materials = map[string]MaterialSpec{
 	BodyPaint: {Name: BodyPaint, Color: [3]float64{0.6, 0.1, 0.1}},
-	// Nylon is drawn opaque until sheer shading exists.
 	// Nylon is a taut membrane with no stiffness: a flat sheet across
-	// hollows.
-	Nylon: {Name: Nylon, Geometry: true, Opaque: true, Color: [3]float64{0.02, 0.02, 0.025},
+	// hollows. It is sheer, about 30 denier: skin shows through it, most
+	// where it faces the eye.
+	Nylon: {Name: Nylon, Geometry: true, Sheer: 0.5, Color: [3]float64{0.02, 0.02, 0.025},
 		Relax:  RelaxSpec{Tension: 1, MaxStretch: 1.05, MaxLift: 0.05, Offset: 0.0015},
 		Stitch: StitchSpec{Color: [3]float64{0.1, 0.1, 0.11}, Width: 0.0008, Length: 0.003, Gap: 0.0015, Inset: 0.003},
 		Ridge:  RidgeSpec{Height: 0.0005, Width: 0.002}},

@@ -442,3 +442,36 @@ func TestConformRandom(t *testing.T) {
 		}
 	})
 }
+
+// TestSheerCoversNothing: skin under sheer nylon stays drawn, while
+// leather in the same place hides it.
+func TestSheerCoversNothing(t *testing.T) {
+	forEachSurface(t, func(t *testing.T, s *Surface) {
+		u0, v0, w := chestUV[0]-0.03, chestUV[1]-0.03, 0.06
+		for _, c := range []struct {
+			mat     string
+			covered bool
+		}{{Nylon, false}, {Leather, true}} {
+			if m, _ := Material(c.mat); (m.Sheer > 0) == c.covered || m.Opaque != c.covered {
+				t.Fatalf("%s: sheer %v, opaque %v", c.mat, m.Sheer, m.Opaque)
+			}
+			p := &Pattern{Name: "patch", Materials: []string{c.mat}, Pieces: []Piece{{
+				UV:   [][2]float64{{u0, v0}, {u0 + w, v0}, {u0 + w, v0 + w}, {u0, v0 + w}},
+				Tris: [][3]int32{{0, 1, 2}, {0, 2, 3}}, TriMat: []uint16{0, 0}, Relax: []bool{false, false},
+			}}}
+			g, err := Conform(p, s)
+			if err != nil {
+				t.Fatal(err)
+			}
+			n := 0
+			for _, cv := range g.Covered {
+				if cv {
+					n++
+				}
+			}
+			if (n > 0) != c.covered {
+				t.Errorf("%s hides %d skin triangles", c.mat, n)
+			}
+		}
+	})
+}

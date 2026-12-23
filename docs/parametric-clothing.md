@@ -549,14 +549,35 @@ piece triangle simply means "rasterize this area".
 | Thickness | 0 | none, a single surface | 2.5 mm (`MaterialSpec.Thickness`) |
 | Tension / bending | n/a | high / ~0 | medium / high |
 | Stretch limit | n/a | 1.3× | 1.05× |
-| Shading | over skin albedo + gloss | **v1 opaque tinted**; v2 sheer (see below) | albedo + pebbled grain bump (done, phase 6) |
+| Shading | over skin albedo + gloss | sheer, opacity 0.5 seen straight on (done, phase 7) | albedo + pebbled grain bump (done, phase 6) |
 
-**Sheer nylon (phase 7):**
+**Sheer nylon (phase 7) — done:**
 - Shading: opacity rises toward grazing angles, as real hosiery denier does,
   with skin visible through it.
 - Drawing: after the opaque pass, with depth test on, no depth write, and
   alpha blending.
 - Skin under nylon is never hidden by the coverage cull.
+
+As built:
+- `MaterialSpec.Sheer` is a material's opacity seen straight on (nylon
+  0.5, about 30 denier); nylon is no longer `Opaque`, so conform's
+  coverage cull keeps the skin under it.
+- The shader treats it as a thin layer letting through `1 - a0` of the
+  light head-on and `(1 - a0)^(1/cos θ)` at angle θ, as the path through
+  it grows: the cloth goes dark at its silhouette, as black hosiery does.
+  The output is premultiplied (blend One, OneMinusSrcAlpha), so the sheen
+  sits on top of whatever shows through. Opaque materials still return
+  alpha 1.
+- Sheer meshes are drawn in their own pass between the opaque meshes and
+  the overlays, in mesh order (garments inner first), so overlapping
+  sheer layers of different garments blend in that order. Thread, seam
+  ridges on leather, and decorations stay opaque; a nylon seam's ridge is
+  nylon too, so it is sheer.
+- The sheen is broad and low (specular 0.14, shininess 24): stronger, it
+  greyed the black knit to a haze.
+- **Not yet:** thinning where the knit stretches (stretched nylon is more
+  sheer), sheerness per garment (a denier setting), and sorting sheer
+  layers of one garment that overlap themselves.
 
 **Leather grain (phase 6):** procedural, in the shader. Cellular noise in
 body UV (1,400 cells per UV unit, about a millimetre) gives pebbles parted
@@ -872,7 +893,7 @@ Each phase ends with tests passing and a `-capture` screenshot.
      - decoration heads are round and their size on a squashed body;
      - a stitched hem is never looser than a plain one;
      - deterministic.
-7. **Sheer nylon.**
+7. **Sheer nylon.** (done)
    - Work: translucent pass and grazing-angle opacity.
 8. **Guides.** (done)
    - Work: guide planes placed in the 3D view, held to bones, cut against

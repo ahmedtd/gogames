@@ -31,6 +31,7 @@ type renderer struct {
 	layout      *wgpu.PipelineLayout
 	pipeline    *wgpu.RenderPipeline
 	overlay     *wgpu.RenderPipeline // no depth test: bones show through
+	sheer       *wgpu.RenderPipeline // depth test, no depth write, blended
 	uniforms    *wgpu.Buffer
 	cameraBG    *wgpu.BindGroup
 	sampler     *wgpu.Sampler
@@ -57,7 +58,11 @@ type material struct {
 	// grain bumps the surface with procedural leather grain of this
 	// strength, grainScale cells per UV unit; 0 is smooth.
 	grain, grainScale float32
-	texture           *image.RGBA // nil: white
+	// sheer, for a see-through material, is its opacity seen straight
+	// on; 0 is opaque. Sheer meshes are drawn after the opaque ones,
+	// blended over them.
+	sheer   float32
+	texture *image.RGBA // nil: white
 }
 
 // gpuMesh is one mesh's buffers and material.
@@ -68,6 +73,7 @@ type gpuMesh struct {
 	bindGroup  *wgpu.BindGroup
 	visible    bool
 	overlay    bool // drawn after everything, through it
+	sheer      bool // drawn blended, after the opaque meshes
 	tex        *wgpu.Texture
 	texSize    image.Point
 	ubuf       *wgpu.Buffer
@@ -120,7 +126,7 @@ func newRenderer(device *wgpu.Device, queue *wgpu.Queue, format gputypes.Texture
 	}); err != nil {
 		return nil, fmt.Errorf("pipeline layout: %w", err)
 	}
-	pipeline := func(label string, compare gputypes.CompareFunction, write bool) (*wgpu.RenderPipeline, error) {
+	pipeline := func(label string, compare gputypes.CompareFunction, write bool, blend *gputypes.BlendState) (*wgpu.RenderPipeline, error) {
 		return device.CreateRenderPipeline(&wgpu.RenderPipelineDescriptor{
 			Label:  label,
 			Layout: r.layout,
@@ -140,7 +146,7 @@ func newRenderer(device *wgpu.Device, queue *wgpu.Queue, format gputypes.Texture
 			Fragment: &wgpu.FragmentState{
 				Module:     r.shader,
 				EntryPoint: "fs_main",
-				Targets:    []gputypes.ColorTargetState{{Format: format, WriteMask: gputypes.ColorWriteMaskAll}},
+				Targets:    []gputypes.ColorTargetState{{Format: format, Blend: blend, WriteMask: gputypes.ColorWriteMaskAll}},
 			},
 			Primitive: gputypes.PrimitiveState{
 				Topology: gputypes.PrimitiveTopologyTriangleList,
@@ -157,11 +163,17 @@ func newRenderer(device *wgpu.Device, queue *wgpu.Queue, format gputypes.Texture
 			Multisample: gputypes.DefaultMultisampleState(),
 		})
 	}
-	if r.pipeline, err = pipeline("mesh", gputypes.CompareFunctionLess, true); err != nil {
+	if r.pipeline, err = pipeline("mesh", gputypes.CompareFunctionLess, true, nil); err != nil {
 		return nil, fmt.Errorf("pipeline: %w", err)
 	}
-	if r.overlay, err = pipeline("overlay", gputypes.CompareFunctionAlways, false); err != nil {
+	if r.overlay, err = pipeline("overlay", gputypes.CompareFunctionAlways, false, nil); err != nil {
 		return nil, fmt.Errorf("overlay pipeline: %w", err)
+	}
+	// Sheer meshes: premultiplied alpha, so a highlight can be bright where
+	// the cloth lets most light through.
+	over := gputypes.BlendComponent{SrcFactor: gputypes.BlendFactorOne, DstFactor: gputypes.BlendFactorOneMinusSrcAlpha, Operation: gputypes.BlendOperationAdd}
+	if r.sheer, err = pipeline("sheer", gputypes.CompareFunctionLess, false, &gputypes.BlendState{Color: over, Alpha: over}); err != nil {
+		return nil, fmt.Errorf("sheer pipeline: %w", err)
 	}
 	if r.uniforms, err = device.CreateBuffer(&wgpu.BufferDescriptor{
 		Label: "camera", Size: uniformSize, Usage: wgpu.BufferUsageUniform | wgpu.BufferUsageCopyDst,
@@ -190,7 +202,7 @@ func newRenderer(device *wgpu.Device, queue *wgpu.Queue, format gputypes.Texture
 
 // addMesh creates buffers for a mesh of nverts GPU vertices.
 func (r *renderer) addMesh(label string, nverts int, indices []uint32, mat material) (*gpuMesh, error) {
-	m := &gpuMesh{nindex: uint32(len(indices)), visible: true}
+	m := &gpuMesh{nindex: uint32(len(indices)), visible: true, sheer: mat.sheer > 0}
 	var err error
 	if m.vbuf, err = r.device.CreateBuffer(&wgpu.BufferDescriptor{
 		Label: label + " vertices", Size: uint64(nverts * vertexStride), Usage: wgpu.BufferUsageVertex | wgpu.BufferUsageCopyDst,
@@ -219,7 +231,7 @@ func (r *renderer) addMesh(label string, nverts int, indices []uint32, mat mater
 	}
 	m.ubuf = ubuf
 	var ub []byte
-	for _, x := range []float32{mat.tint[0], mat.tint[1], mat.tint[2], mat.tint[3], mat.alphaCutoff, mat.wrap, mat.spec, mat.shininess, mat.grain, mat.grainScale, 0, 0} {
+	for _, x := range []float32{mat.tint[0], mat.tint[1], mat.tint[2], mat.tint[3], mat.alphaCutoff, mat.wrap, mat.spec, mat.shininess, mat.grain, mat.grainScale, mat.sheer, 0} {
 		ub = binary.LittleEndian.AppendUint32(ub, math.Float32bits(x))
 	}
 	if err := r.queue.WriteBuffer(ubuf, 0, ub); err != nil {
@@ -467,15 +479,16 @@ func (r *renderer) draw(enc *wgpu.CommandEncoder, target *wgpu.TextureView, fbW,
 		return err
 	}
 	pass.SetViewport(gputypes.Viewport{X: vp.x, Y: vp.y, Width: vp.w, Height: vp.h, MinDepth: 0, MaxDepth: 1})
-	for _, overlay := range []bool{false, true} {
-		if overlay {
-			pass.SetPipeline(r.overlay)
-		} else {
-			pass.SetPipeline(r.pipeline)
-		}
+	// Opaque meshes, then sheer ones blended over them (testing depth, not
+	// writing it), then overlays.
+	for _, stage := range []struct {
+		p              *wgpu.RenderPipeline
+		overlay, sheer bool
+	}{{r.pipeline, false, false}, {r.sheer, false, true}, {r.overlay, true, false}} {
+		pass.SetPipeline(stage.p)
 		pass.SetBindGroup(0, r.cameraBG, nil)
 		for _, m := range r.meshes {
-			if !m.visible || m.overlay != overlay || m.nindex == 0 {
+			if !m.visible || m.overlay != stage.overlay || m.sheer != stage.sheer || m.nindex == 0 {
 				continue
 			}
 			pass.SetBindGroup(1, m.bindGroup, nil)

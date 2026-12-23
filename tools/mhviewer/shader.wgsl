@@ -11,7 +11,8 @@ struct Material {
     tint: vec4<f32>,
     // x: alpha cutoff, y: diffuse wrap, z: specular strength, w: shininess.
     params: vec4<f32>,
-    // x: leather grain strength (0: smooth), y: grain cells per UV unit.
+    // x: leather grain strength (0: smooth), y: grain cells per UV unit,
+    // z: a sheer material's opacity seen straight on (0: opaque).
     grain: vec4<f32>,
 };
 
@@ -117,14 +118,24 @@ fn fs_main(in: VSOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     let dk = max((dot(n, key) + wrap) / (1.0 + wrap), 0.0);
     let df = max((dot(n, fill) + wrap) / (1.0 + wrap), 0.0);
     let sky = mix(vec3<f32>(0.10, 0.09, 0.08), vec3<f32>(0.22, 0.24, 0.28), n.y * 0.5 + 0.5);
-    var c = albedo * (sky + 0.95 * dk * vec3<f32>(1.0, 0.96, 0.90) + 0.30 * df * vec3<f32>(0.80, 0.88, 1.0));
+    let c = albedo * (sky + 0.95 * dk * vec3<f32>(1.0, 0.96, 0.90) + 0.30 * df * vec3<f32>(0.80, 0.88, 1.0));
 
     let h = normalize(key + v);
-    c = c + mat.params.z * pow(max(dot(n, h), 0.0), mat.params.w) * vec3<f32>(1.0, 0.97, 0.92);
-    c = c + 0.10 * pow(1.0 - max(dot(n, v), 0.0), 3.0) * vec3<f32>(0.75, 0.80, 0.90);
+    var shine = mat.params.z * pow(max(dot(n, h), 0.0), mat.params.w) * vec3<f32>(1.0, 0.97, 0.92);
+    shine = shine + 0.10 * pow(1.0 - max(dot(n, v), 0.0), 3.0) * vec3<f32>(0.75, 0.80, 0.90);
 
-    if (u.params.x > 0.5) {
-        c = pow(c, vec3<f32>(1.0 / 2.2));
+    // A sheer layer lets through (1 - a0) of the light seen straight on,
+    // and that to the power 1/cos(angle) at a slant, as the path through
+    // it grows: opaque at grazing angles. Its shine sits on top whatever
+    // shows through, so the output is premultiplied.
+    var alpha = 1.0;
+    if (mat.grain.z > 0.0) {
+        let cosv = max(abs(dot(n, v)), 0.05);
+        alpha = 1.0 - pow(1.0 - mat.grain.z, 1.0 / cosv);
     }
-    return vec4<f32>(c, 1.0);
+    var lit = c + shine / alpha;
+    if (u.params.x > 0.5) {
+        lit = pow(lit, vec3<f32>(1.0 / 2.2));
+    }
+    return vec4<f32>(lit * alpha, alpha);
 }
