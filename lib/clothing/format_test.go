@@ -1,0 +1,235 @@
+package clothing
+
+import (
+	"bytes"
+	"encoding/binary"
+	"encoding/json"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+// samplePattern is a two-piece, two-material garment with every field set.
+func samplePattern() *Pattern {
+	return &Pattern{
+		Name:      "bodice and skirt",
+		Skin:      FemaleSkin,
+		Materials: []string{Leather, Nylon},
+		Pieces: []Piece{
+			{
+				Name:     "bodice",
+				UV:       [][2]float64{{0.3, 0.5}, {0.4, 0.5}, {0.4, 0.6}, {0.3, 0.6}},
+				Tris:     [][3]int32{{0, 1, 2}, {0, 2, 3}},
+				TriMat:   []uint16{0, 1},
+				Relax:    []bool{false, true},
+				Stitched: [][2]int32{{0, 2}},
+				Decor:    []Decoration{{Kind: "rivet", UV: [2]float64{0.35, 0.55}, Size: 0.006}},
+			},
+			{
+				Name:   "skirt",
+				UV:     [][2]float64{{0.3, 0.4}, {0.4, 0.4}, {0.35, 0.45}},
+				Tris:   [][3]int32{{0, 1, 2}},
+				TriMat: []uint16{1},
+				Relax:  []bool{false},
+			},
+		},
+		Paint: []PaintStroke{{
+			Color:  [4]float64{0.8, 0.1, 0.1, 1},
+			Gloss:  0.4,
+			Radius: 0.002,
+			Points: [][2]float64{{0.2, 0.2}, {0.21, 0.22}},
+		}},
+	}
+}
+
+func encode(t *testing.T, p *Pattern) []byte {
+	t.Helper()
+	var b bytes.Buffer
+	if err := WriteGarment(&b, p); err != nil {
+		t.Fatal(err)
+	}
+	return b.Bytes()
+}
+
+// normalize makes empty and nil slices compare equal.
+func normalize(p *Pattern) {
+	for i := range p.Pieces {
+		pc := &p.Pieces[i]
+		if len(pc.Stitched) == 0 {
+			pc.Stitched = nil
+		}
+		if len(pc.Decor) == 0 {
+			pc.Decor = nil
+		}
+	}
+}
+
+func TestGarmentRoundTrip(t *testing.T) {
+	want := samplePattern()
+	path := filepath.Join(t.TempDir(), "g"+GarmentExt)
+	if err := SaveGarment(path, want); err != nil {
+		t.Fatal(err)
+	}
+	got, err := LoadGarment(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	normalize(want)
+	normalize(got)
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("round trip:\n got %+v\nwant %+v", got, want)
+	}
+
+	empty := &Pattern{Name: "empty"}
+	got, err = ReadGarment(bytes.NewReader(encode(t, empty)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Name != "empty" || len(got.Pieces) != 0 || len(got.Paint) != 0 {
+		t.Errorf("empty garment read back as %+v", got)
+	}
+}
+
+// The file is plain safetensors: the header parses as one, and the
+// tensors tile the data in order, each aligned to its element size.
+func TestGarmentIsSafetensors(t *testing.T) {
+	b := encode(t, samplePattern())
+	n := binary.LittleEndian.Uint64(b)
+	if n%8 != 0 {
+		t.Errorf("header length %d is not 8-aligned", n)
+	}
+	var h map[string]json.RawMessage
+	if err := json.Unmarshal(b[8:8+n], &h); err != nil {
+		t.Fatal(err)
+	}
+	var meta map[string]string
+	if err := json.Unmarshal(h["__metadata__"], &meta); err != nil {
+		t.Fatalf("metadata must be a string map: %v", err)
+	}
+	if meta["format"] != GarmentFormat {
+		t.Errorf("format %q", meta["format"])
+	}
+	data := uint64(len(b)) - 8 - n
+	var covered uint64
+	for name, raw := range h {
+		if name == "__metadata__" {
+			continue
+		}
+		var ti tensorInfo
+		if err := json.Unmarshal(raw, &ti); err != nil {
+			t.Fatal(err)
+		}
+		if ti.DataOffsets[0]%uint64(dtypeSize[ti.DType]) != 0 {
+			t.Errorf("%s (%s) starts at unaligned offset %d", name, ti.DType, ti.DataOffsets[0])
+		}
+		covered += ti.DataOffsets[1] - ti.DataOffsets[0]
+	}
+	if covered != data {
+		t.Errorf("tensors cover %d of %d data bytes", covered, data)
+	}
+}
+
+func TestGarmentRejects(t *testing.T) {
+	good := encode(t, samplePattern())
+	for _, tc := range []struct {
+		name string
+		edit func(p *Pattern)
+		want string
+	}{
+		{"triangle index", func(p *Pattern) { p.Pieces[0].Tris[1][2] = 9 }, "out of range"},
+		{"material index", func(p *Pattern) { p.Pieces[0].TriMat[0] = 5 }, "material 5"},
+		{"stitch not an edge", func(p *Pattern) { p.Pieces[0].Stitched[0] = [2]int32{1, 3} }, "not a triangle edge"},
+		{"relax length", func(p *Pattern) { p.Pieces[1].Relax = nil }, "relax flags"},
+		{"decoration size", func(p *Pattern) { p.Pieces[0].Decor[0].Size = 0 }, "decoration"},
+	} {
+		p := samplePattern()
+		tc.edit(p)
+		if err := WriteGarment(new(bytes.Buffer), p); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: WriteGarment error %v, want %q", tc.name, err, tc.want)
+		}
+	}
+
+	// Damage the encoded file.
+	header := func(b []byte) (map[string]json.RawMessage, int) {
+		n := int(binary.LittleEndian.Uint64(b))
+		var h map[string]json.RawMessage
+		if err := json.Unmarshal(b[8:8+n], &h); err != nil {
+			t.Fatal(err)
+		}
+		return h, n
+	}
+	rewrite := func(h map[string]json.RawMessage, data []byte) []byte {
+		hj, _ := json.Marshal(h)
+		out := binary.LittleEndian.AppendUint64(nil, uint64(len(hj)))
+		return append(append(out, hj...), data...)
+	}
+	for _, tc := range []struct {
+		name string
+		make func() []byte
+		want string
+	}{
+		{"truncated", func() []byte { return good[:len(good)-3] }, ""},
+		{"trailing", func() []byte { return append(bytes.Clone(good), 0) }, "trailing"},
+		{"huge header", func() []byte {
+			b := bytes.Clone(good)
+			binary.LittleEndian.PutUint64(b, 1<<40)
+			return b
+		}, "too large"},
+		{"not a garment", func() []byte {
+			h, n := header(good)
+			h["__metadata__"] = json.RawMessage(`{"format":"other"}`)
+			return rewrite(h, good[8+n:])
+		}, "not a garment"},
+		{"missing tensor", func() []byte {
+			h, n := header(good)
+			delete(h, "piece.1.tris")
+			return rewrite(h, good[8+n:])
+		}, ""},
+		{"shape mismatch", func() []byte {
+			h, n := header(good)
+			var ti tensorInfo
+			json.Unmarshal(h["piece.0.uv"], &ti)
+			ti.Shape = []int64{3, 2}
+			h["piece.0.uv"], _ = json.Marshal(ti)
+			return rewrite(h, good[8+n:])
+		}, "needs"},
+		{"bad index in data", func() []byte {
+			h, n := header(good)
+			var ti tensorInfo
+			json.Unmarshal(h["piece.1.tris"], &ti)
+			b := bytes.Clone(good)
+			binary.LittleEndian.PutUint32(b[8+n+int(ti.DataOffsets[0]):], 77)
+			return b
+		}, "out of range"},
+	} {
+		_, err := ReadGarment(bytes.NewReader(tc.make()))
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: ReadGarment error %v, want one containing %q", tc.name, err, tc.want)
+		}
+	}
+}
+
+// FuzzReadGarment checks that no input makes the reader panic, and that
+// whatever it accepts survives a write and read.
+func FuzzReadGarment(f *testing.F) {
+	var b bytes.Buffer
+	if err := WriteGarment(&b, samplePattern()); err != nil {
+		f.Fatal(err)
+	}
+	f.Add(b.Bytes())
+	f.Add(b.Bytes()[:40])
+	f.Fuzz(func(t *testing.T, data []byte) {
+		p, err := ReadGarment(bytes.NewReader(data))
+		if err != nil {
+			return
+		}
+		var out bytes.Buffer
+		if err := WriteGarment(&out, p); err != nil {
+			t.Fatalf("accepted a garment that will not write: %v", err)
+		}
+		if _, err := ReadGarment(&out); err != nil {
+			t.Fatalf("rewritten garment does not read: %v", err)
+		}
+	})
+}

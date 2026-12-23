@@ -1,0 +1,543 @@
+# Parametric clothing: implementation plan
+
+Status: draft, branch `parametric-clothing`.
+
+## Goal
+
+An artist builds garments in mhviewer by laying flat pattern pieces on the
+body's UV map. Each piece is a 2D triangle mesh with a physical material per
+triangle. They mark stitched edges and place decorations such as rivets. The
+system compiles the pattern into a garment that takes on the body's shape:
+
+1. **Conform.** Cut the body surface along the pattern's hard edges, so the
+   garment follows the body mesh's geometry and topology inside a piece but
+   keeps the artist's straight cut lines at its hems and at edges between
+   materials.
+2. **Relax.** Where the artist has opted in, lift the cloth off the skin to
+   bridge hollows: cleavage, the cleft between the buttocks, the gaps
+   between toes.
+3. **Thicken.** Give thick materials such as leather a real thickness with
+   rims at the edges.
+4. **Dress.** Add the stitch thread and seam ridges, rivets and brads, and
+   the material shading.
+
+The garment is a pure function of (pattern, skin, body shape). It refits
+whenever the body is morphed and follows posing, ragdoll and jiggle through
+the body's bone weights.
+
+Terms used below:
+- **Garment:** one clothing item, saved as one file. A garment's pieces may
+  mix materials: a leather bodice stitched to a nylon skirt is one garment.
+- **Outfit:** the set of garments equipped at once. Each garment is
+  constructed **independently** against the skin. Garments do not fit to
+  each other (shorts over stockings are just two garments drawn in order).
+  Equipping two skin-tight garments on the same area will clash, and we
+  accept that for now.
+
+This is our own design, written from scratch. MakeHuman's `.mhclo` proxy
+format and its AGPL code are not used. `lib/makehuman` already only reads the
+CC0 assets, and this keeps it that way.
+
+## Decisions (agreed)
+
+| Question | Decision |
+| --- | --- |
+| What "straight" means for cut lines | Straight in UV. A line drawn straight in the UV view bends a little on the body where the UV map stretches. A per-edge geodesic option may come later. |
+| Relaxation versus posing | Solve once per body shape in the rest pose, store lifted vertices as offsets from the skin, then skin the garment with the body's bone weights. Re-solving per pose is not planned. |
+| Stitches | Visible thread or holes, a slight raised seam allowance, and stitch lines that resist stretching during relaxation. |
+| Authoring across UV seams | Draw mainly in the UV view, weld across the body's UV seams automatically, also allow placing points by clicking the 3D body, and offer a left-right mirror mode. |
+| First milestone | Phases 1–2: conform a hand-written garment (a tube top) and show it in the viewer before building any editor UI. |
+| File format | JSON header followed by binary mesh data, laid out like safetensors. Files can live anywhere; `data/garments/` holds the checked-in examples. |
+| Layering | Garments are independent and don't fit to each other. Within one garment, different materials join along stitched edges and are solved together. |
+| Fitting surface | The anatomically-correct female skin (`proxymeshes/female_generic_with_simplified_genitals_fixed`) by default. The plain hm08 body stays available. The code treats "the skin" generically, because we expect anatomically-correct base models later. |
+
+## The body's UV layout
+
+These are measured facts that shape the design:
+
+- The `body` group has 13,378 quads in **9 UV islands**:
+  - torso + arms + legs (3,938 quads)
+  - head (3,116)
+  - two hands (1,598 each)
+  - two feet (1,072 each)
+  - mouth interior (398)
+  - two small islands (293 each) around the eyes
+- 1,122 body vertices sit on a UV seam, meaning they have more than one UV.
+- The main island is the **front of the body at the center, with the back
+  split down the spine**: a mid-back point maps to both u≈0.156 and u≈0.605.
+  The underarms and inner legs are also seams. So every shirt, legging or
+  sleeve must cross a seam, and welding across seams is essential, not an
+  edge case.
+- The helper groups (`helper-tights`, `helper-skirt`, …) have their own UVs
+  and share none with the body. We fit to the body surface only and ignore
+  the helpers.
+- hm08 is left-right symmetric, which gives a vertex mirror map and from it a
+  UV mirror map for the mirror editing mode.
+
+**The default female skin** (`female_generic_with_simplified_genitals_fixed`):
+- **Size:** 13,916 vertices and 13,914 quads, against hm08's 13,380 body
+  vertices.
+- **How it attaches to the base mesh:**
+  - 11,833 of its vertices copy one base vertex exactly;
+  - 2,083 sit on a base triangle with an offset. These are spread over the
+    whole body (it is a repaired mesh), not only at the genitals.
+- **UVs:**
+  - It uses **the same 9-island UV layout as hm08**, so a pattern drawn for
+    one fits the other. Of the vertices that copy a base vertex, 605 have
+    UVs that differ from the base's, nearly all by under 1e-3. Around 100
+    have a different number of UV copies, meaning the seams differ slightly.
+  - Its OBJ repeats UV entries: 16,188 `vt` lines hold only 15,030 distinct
+    values. **UVs must be welded by value** before islands and seams can be
+    found, or every duplicated pair looks like a seam.
+
+  So the pattern format is tied to the shared UV layout, not to one mesh's
+  vertex numbering.
+
+## Architecture
+
+```
+lib/clothing/          pure Go, no GPU; all the geometry, unit-tested
+  pattern.go           Pattern, Piece, Material refs, StitchEdge, Decoration
+  format.go            garment file: JSON header + binary tensors (safetensors-style)
+  materials.go         material table (body paint, nylon, leather) and their parameters
+  surface.go           the skin as a fitting surface: hm08 body or a replacement skin;
+                       triangles, UV weld, seam pairing, mirror map, locator, influences
+  overlay.go           conform step: cut body triangles by hard edges → Garment topology
+  relax.go             quasi-static relaxation with the body as an obstacle
+  thicken.go           extrusion, rims, seam ridges
+  dress.go             stitch strips, decoration instances
+  garment.go           compiled Garment: embedding + offsets; Fit(rest), FitPosed(...)
+  paint.go             rasterize paint pieces and strokes into UV layer maps
+tools/mhviewer/
+  clothing.go          clothing construction mode: state, tools, undo
+  uvview.go            2D UV editor viewport (pan/zoom, picking, drawing)
+  gpu2d.go             a minimal 2D pipeline (flat triangles + thick lines) for the UV view
+  shader.wgsl          new material terms (leather, nylon sheen/translucency, stitch decal)
+```
+
+`lib/clothing` depends on `lib/makehuman` only. The viewer depends on both.
+
+### Data model (`pattern.go`)
+
+In memory, a garment's pattern is:
+
+```go
+type Pattern struct {
+    Name   string
+    Skin   string          // skin it was authored on, e.g. "female_generic_..."; informational
+    Pieces []Piece
+    Paint  []PaintStroke   // freehand body paint, rasterized in UV
+}
+
+type Piece struct {
+    Name     string
+    UV       [][2]float64  // vertices, in the shared body-UV layout
+    Tris     [][3]int32
+    TriMat   []uint16      // material per triangle, an index into the file's material list
+    Relax    []bool        // per triangle: allowed to lift off the skin
+    Stitched [][2]int32    // edges (vertex pairs) marked stitched
+    Decor    []Decoration  // rivets etc. at a UV point
+}
+```
+
+Pieces of one garment must not overlap in UV. The editor flags overlaps.
+Different materials within a garment meet edge to edge.
+
+The pattern is defined against the shared UV layout, not one mesh, so one
+garment fits every morph and both skins.
+
+### File format (`format.go`) — done
+
+A garment file **is** a safetensors file, so standard tools (for example
+Python's `safetensors`) can open it:
+
+```
+[8 bytes]  N, little-endian uint64: header length
+[N bytes]  UTF-8 JSON header, padded with spaces to a multiple of 8
+[rest]     data buffer: tensors back to back, no gaps
+```
+
+The header maps each tensor name to `{"dtype", "shape", "data_offsets"}`.
+`data_offsets` are relative to the data buffer, and all data is
+little-endian. The format allows only strings in `__metadata__`, so it
+holds:
+- `"format": "gogames-garment"` and `"version": "1"`;
+- `"garment"`: a JSON document with everything that isn't an array: the
+  name, the authoring skin, the material list, piece names, decorations
+  (kind, UV point, size) and paint stroke settings.
+
+Tensors, for piece *i* and paint stroke *j*:
+
+| Tensor | dtype | shape |
+| --- | --- | --- |
+| `piece.i.uv` | F64 | [n, 2] |
+| `piece.i.tris` | I32 | [m, 3] |
+| `piece.i.tri_mat` | U16 | [m] |
+| `piece.i.relax` | BOOL | [m] |
+| `piece.i.stitched` | I32 | [k, 2] |
+| `paint.j.points` | F64 | [p, 2] |
+
+The format forbids padding between tensors. Instead, tensors are written
+largest element size first, which keeps every tensor aligned to its own
+element size.
+
+The reader checks:
+- the header length is bounded;
+- each dtype is known;
+- each shape matches its byte range;
+- the tensors tile the data exactly, with no gaps, overlaps or trailing
+  bytes;
+- the expected tensors exist and no unexpected ones;
+- every index is in range (`Pattern.Validate`).
+
+So a damaged file gives an error rather than a panic, and a fuzz test backs
+this up. The compiled garment is not stored: it's cheap to rebuild and
+depends on the body. The extension is `.garment`. Files can live anywhere.
+The checked-in examples (tube top, leather bodice + nylon skirt, body paint)
+go in `data/garments/`, and each example is also a round-trip test.
+
+### The skin as a fitting surface (`surface.go`) — done
+
+Measured on load (from `TestSurface*`):
+
+| | hm08 | female skin |
+| --- | --- | --- |
+| Vertices / triangles | 13,380 / 26,756 | 13,916 / 27,828 |
+| Welded UVs / seam vertices | 14,517 / 1,122 | 15,034 / 1,102 |
+| Seam edge pairs | 1,133 | 1,114 |
+| Open (hole) edges | 0 (closed) | 0 (closed) |
+| UV folds (clockwise triangles) | 0 | 24, at the fingertips, toes and mouth |
+| Vertices without a mirror | 0 | 2 |
+
+**UV folds:** in fold areas a UV point can lie in two triangles, and
+`Locate` returns the deeper one. Folds are listed in `Surface.Folds`.
+Conform will have to treat them carefully: toes matter for nylon. Options
+are to warn, to skip fold triangles, or to resolve a point by the
+neighboring triangle.
+
+A `Surface` is whatever skin is drawn, either the hm08 `body` group or a
+replacement skin (`*mh.Proxy`). Garments are fitted to it. It holds:
+- **Triangles** with UV corners. UVs are welded by value (tolerance ~1e-6)
+  first, because the female skin's OBJ repeats UV entries.
+- **A map back to the base mesh.**
+  - hm08: each vertex is its own base vertex.
+  - Replacement skin: each vertex follows its proxy references (up to 3 base
+    vertices plus a scaled offset); `Proxy.Fit` already places these on a
+    morphed body.
+- **Bone influences per surface vertex.**
+  - hm08: the skeleton's weights.
+  - Replacement skin: built once by blending the reference vertices'
+    influences, as `Proxy.FitPosed` does today.
+
+So the garment pipeline has two levels:
+
+```
+base verts --(morph)--> skin verts (Surface.Fit) --(embedding)--> garment verts
+```
+
+Posing blends each garment vertex's bone influences from the surface
+vertices of its embedding triangle.
+
+Further surface parts:
+- **Seam pairing:** for every boundary edge of a UV island, find the edge of
+  the other island that shares its two 3D vertices. This is the welding
+  table.
+- **Locator:** a UV-space grid (or BVH) that finds which body triangle
+  contains a UV point, with barycentrics. It serves picking, rasterization and
+  the overlay.
+- **Mirror map:** match each vertex to the vertex nearest its x-reflection
+  (tolerance check; hm08 is exactly symmetric or nearly so), then extend to
+  UV through the triangles.
+- **3D picking:** turn a ray hit on the body triangle (bary) into a UV point.
+  The viewer already raycasts for bone grabbing.
+
+### Conform step (`overlay.go`)
+
+This is the core algorithm, and it is exact rather than a simulation.
+
+1. **Classify edges.** Within a piece, an edge is *hard* if it is on the
+   piece boundary or separates triangles of different materials. It is
+   *soft* otherwise, and soft edges disappear. Edges shared between
+   different pieces with the same material, and edges matched across a body
+   UV seam with the same material on both sides, are also soft. That is the
+   welding.
+2. **Clip.** Clip the pattern to the UV islands. A piece drawn past an
+   island border is cut at the border, and the border edge goes through the
+   seam table.
+3. **Cut.** Intersect every hard polyline with the body triangles in UV.
+   Inside each body triangle that a hard edge touches, run a small
+   constrained triangulation of the triangle's corners, the crossing points
+   and the interior hard-edge vertices.
+4. **Classify faces.** Give each resulting face its material and its relax
+   flag from the pattern triangle that contains its centroid. Drop faces that
+   no piece covers.
+5. **Key vertices topologically,** so the result is watertight with no
+   epsilon welding:
+   - a surface vertex is keyed by its index;
+   - a point on a surface edge by the undirected 3D vertex pair and a
+     parameter t, so the two UV copies of a seam edge give the **same**
+     vertex;
+   - a point inside a surface triangle by the triangle index and
+     barycentrics.
+
+   Each garment vertex stores its **embedding**: up to 3 surface vertices and
+   their weights.
+6. **Snap** pattern vertices that fall within a small UV tolerance of a body
+   vertex or edge onto it, so we don't make slivers.
+
+Seam welding across islands has one practical problem. If the hard edge of a
+hem crosses the spine seam, the artist draws its two halves on different
+islands, and the halves won't meet at exactly the same parameter on the seam
+edge. The editor handles this: when a hard edge meets an island border, the
+partner point on the other island is shown and snapped to. Mirror mode does
+the same for left/right symmetry.
+
+Result: a `Garment` topology (triangles, embeddings, material per face, hard
+edge list, relax flags), plus the set of surface triangles the garment's
+opaque materials fully cover.
+
+### Fitting and posing (`garment.go`)
+
+- `Fit(skin []V3)` takes the fitted rest-pose skin vertices and places each
+  garment vertex as the blend of its embedding's surface vertices, plus its
+  stored offset in the local frame of the surface (normal, tangent,
+  bitangent from the embedding triangle).
+- `FitPosed(skin, surf, g)` blends the surface vertices' bone influences
+  through the embedding weights and skins the fitted rest position. This is
+  the same blending `Proxy.FitPosed` already uses, so ragdoll and jiggle work
+  unchanged.
+- Skin triangles that an opaque garment fully covers are hidden from the
+  skin draw. This removes skin poking through, and it is exact because the
+  overlay already knows the coverage. Partly covered triangles stay, and the
+  garment sits on them with a small normal offset (around 0.5 mm) plus a
+  depth bias.
+- **Several garments equipped:** each one is compiled independently. Their
+  coverage masks combine with OR. Garments get an extra ~0.5 mm normal
+  offset per place in equip order, so that a later garment draws over an
+  earlier one instead of z-fighting. Nothing stops two garments from
+  intersecting where both are relaxed or thick. That is the accepted
+  limitation.
+
+### Relaxation (`relax.go`)
+
+This is a static solve, not a cloth simulation: no time stepping, no
+velocities, no gravity in v1. It is deterministic, and it converges to the
+same shape every time.
+
+- **Free vertices:** the garment vertices inside relax-flagged faces.
+  Vertices on the region boundary stay pinned to the skin, which keeps them
+  from drifting.
+- **Energy per material:**
+  - *membrane tension*: area or edge length, which pulls the cloth taut
+    across hollows;
+  - *bending*: dihedral or Laplacian, which makes stiff materials span wider;
+  - *stretch limits*: edges may not exceed their conformed length × a
+    material factor, so cloth can't lift arbitrarily far.
+
+  Stitch edges get a lower stretch limit, so seams pull.
+- **One solve per garment, mixed materials.** All relax-flagged faces of a
+  garment are solved together. Each face and edge takes its parameters from
+  its own material. Where leather meets nylon, the joining edge is shared
+  and normally stitched, so the two materials pull on each other: a stiff
+  leather cup holds the nylon next to it up.
+- **Obstacle:** the skin only, offset by the face's own material thickness.
+  Other garments are ignored.
+  After each iteration, any vertex inside is projected out to its closest
+  point on the offset surface, found with the body locator plus a local 3D
+  search. Lifting is only *outward*: the result never presses into the body.
+- **Solver:** projected Gauss–Seidel / XPBD-style constraint iterations with
+  a fixed iteration count. `lib/physics` has an XPBD solver, and we may reuse
+  its constraint patterns, but this is a separate, static, small problem and
+  doesn't need its rigid bodies.
+- **Output:** each free vertex's displacement from its conformed position,
+  stored in its embedding triangle's local frame, so it travels with morph
+  and skinning.
+- **Stability:** a mesh-resolution cap (subdivide the relax region if body
+  edges are too coarse to span smoothly) and a maximum-lift clamp per
+  material.
+
+Expected behavior:
+- *Nylon* over cleavage: high tension, almost no bending. A taut sheet
+  between the breasts that is pinned at the edges of the relax region.
+- *Leather*: high bending, so the cloth spans the small of the back and
+  between the breasts as a smooth curved plate.
+
+### Thickness (`thicken.go`)
+
+- **Offset:** move each vertex out by the material thickness along smoothed
+  vertex normals, with normals computed after relaxation. Clamp where
+  thickness exceeds the local curvature radius, so it doesn't fold inside
+  out.
+- **Back face and rim:** add an inner face, plus rim quads along every hard
+  edge, so leather shows a cut edge. Optionally bevel or round it.
+- **Seam ridge:** a small raised bead of displaced vertices or extra strips
+  along stitched edges (height around 0.5–1 mm, material-dependent).
+
+### Dressing (`dress.go`)
+
+- **Stitches:**
+  - geometry: a thin quad strip offset 2–4 mm inside the stitched edge,
+    following the surface;
+  - look: a stitch-pattern texture with alpha cutout (thread dashes; for
+    leather, holes plus thread) in the existing material path.
+- **Decorations:** each one is a UV point on a piece. It becomes a surface
+  frame (position + normal + tangent) through the embedding, and the viewer
+  draws an instanced mesh there. Procedural meshes for v1:
+  - rivet: a dome;
+  - brad: a flattened dome with a rim.
+
+  Their skinning comes from the embedding, like any garment vertex.
+
+### Body paint (`paint.go`)
+
+Body paint is not geometry. Its pieces, and freehand strokes painted in the
+UV view or on the 3D body, are **rasterized into a UV-space paint layer**.
+The paint layer is composited over the baked skin (`lib/skin`'s output is
+already in this UV layout). Paint has color, opacity and a gloss value, so it
+can change both the albedo and the specular strength. Paint applied to a
+piece triangle simply means "rasterize this area".
+
+### Materials (`materials.go`)
+
+| | Body paint | Nylon | Leather |
+| --- | --- | --- | --- |
+| Geometry | none (texture layer) | single surface | extruded, rims |
+| Thickness | 0 | ~0.1 mm (offset only) | 2–5 mm, configurable |
+| Tension / bending | n/a | high / ~0 | medium / high |
+| Stretch limit | n/a | 1.3× | 1.05× |
+| Shading | over skin albedo + gloss | **v1 opaque tinted**; v2 sheer (see below) | albedo + grain normal + roughness |
+
+**Sheer nylon (phase 6):**
+- Shading: opacity rises toward grazing angles, as real hosiery denier does,
+  with skin visible through it.
+- Drawing: after the opaque pass, with depth test on, no depth write, and
+  alpha blending.
+- Skin under nylon is never hidden by the coverage cull.
+
+Material parameters live in a small Go table first. They move to data only
+if we find we want to tweak them often.
+
+### Viewer: clothing construction mode
+
+- **Mode:** a new panel tab and a key (e.g. `C`) toggle construction mode.
+  The window splits:
+  - **left:** the 3D view with the garment being edited, and any other
+    equipped garments shown dimmed;
+  - **right:** the UV view.
+- **UV view rendering:** a new minimal 2D pipeline (`gpu2d.go`) for crisp
+  pan and zoom: flat-colored triangles plus screen-space thick lines. It
+  shows:
+  - the skin texture as a backdrop, dimmed;
+  - the body UV wireframe, faint;
+  - the island borders, with the matching seam partner highlighted on hover;
+  - the pieces, colored by material;
+  - hard edges in bold and stitched edges dashed;
+  - relax-flagged triangles hatched;
+  - decorations as icons.
+- **Tools:**
+  - **Piece:** click points to draw a polygon, which is then triangulated
+    (constrained Delaunay with a target edge length).
+  - **Edit:** move vertices, split edges, delete.
+  - **Material brush:** set the material per triangle.
+  - **Relax brush:** turn the relax flag on or off per triangle.
+  - **Stitch:** click edges to mark them stitched.
+  - **Decor:** click to place a rivet or brad.
+  - **Paint:** freehand body-paint strokes.
+- **Snapping:**
+  - to body vertices and edges, within a few pixels;
+  - to the seam partner when a point lands on an island border;
+  - mirror mode, which edits a piece and its reflection together.
+- **3D drawing:** in the Piece, Paint and Decor tools, a click on the 3D
+  body is raycast to a UV point and acts like a click in the UV view.
+- **Compile loop:** every edit marks the garment dirty, and the garment is
+  recompiled in the background like the existing `morpher`. Order: conform →
+  relax → thicken → dress, run on the current rest body, then skinned every
+  frame like the eyes. Cache by stage: material or stitch edits reuse the
+  conform result where possible.
+- Undo and redo, and save and load: Ctrl+S, and a file name prompt in the
+  panel.
+- New flags:
+  - `-garment a.garment,b.garment` equips garments in that order;
+  - `-edit a.garment` opens one in construction mode;
+  - `-capture` works with both, for headless screenshots and regression
+    images.
+
+**Skins:** the viewer's default skin becomes the female skin (`-skin`
+already exists). Garments fit whichever skin is shown, because the `Surface`
+is built from it. When you switch skins, the garment is recompiled against
+the new surface. The shared UV layout makes the pattern carry over, with
+small differences where the two meshes' seams differ.
+
+## Phases
+
+Each phase ends with tests passing and a `-capture` screenshot.
+
+1. **Surface and garment I/O.** (done)
+   - Work: `surface.go` for hm08 and the female skin (UV weld, locator,
+     seam pairing, mirror map, composed influences); `pattern.go`;
+     `format.go`.
+   - Tests:
+     - every island border edge pairs with exactly one partner, on both
+       skins;
+     - mirror map round-trips;
+     - locator round-trips UV → bary → UV;
+     - garment file round-trips;
+     - a corrupt garment file gives an error, not a panic.
+2. **Conform.**
+   - Work: `overlay.go` and `garment.go` `Fit`/`FitPosed`.
+   - Tests:
+     - watertight: every non-hard edge has exactly two faces;
+     - UV area of the garment equals the pattern area clipped to the
+       islands;
+     - a piece crossing the spine seam has no gap.
+   - Viewer: make the female skin the default; load a tube-top `.garment`
+     (written by a small generator in a test, since the format is binary)
+     with `-garment`, and draw it opaque on the skin with the coverage cull,
+     following pose, ragdoll and jiggle, on both skins.
+3. **UV editor.**
+   - Work: split view, 2D pipeline, Piece and Edit tools, material and relax
+     brushes, snapping, seam partners, mirror, undo, save. Live recompile.
+   - Exit criterion: the example garments can be authored in the viewer.
+4. **Body paint.**
+   - Work: paint layer rasterization and compositing, stroke tool, 3D
+     painting.
+5. **Relaxation.**
+   - Work: `relax.go` with nylon parameters.
+   - Tests:
+     - no vertex inside the body;
+     - pinned boundary unchanged;
+     - deterministic output;
+     - a cleavage bridge on the female preset lifts in the cleft and stays
+       on the skin outside it.
+6. **Thickness, stitches, decorations, leather shading.**
+   - Work: `thicken.go`, `dress.go`, leather and stitch shading.
+7. **Sheer nylon.**
+   - Work: translucent pass and grazing-angle opacity.
+
+Phases 1–2 are the risky geometry. Phase 3 is the most code. Phases 4–7 are
+fairly independent once 1–3 exist.
+
+## Risks and open points
+
+- **Overlay robustness.** Near-degenerate intersections, where a pattern
+  vertex lands almost on a body edge, are the classic failure. Mitigations:
+  snapping, topological vertex keys, and fuzz tests with random pieces.
+- **UV distortion.** Cut lines are straight in UV, as agreed, but stitch
+  strips and leather grain need real 3D lengths. Their spacing is computed
+  from 3D edge lengths, not UV.
+- **Relaxation and skinning.** Offsets are stored in the local frame of one
+  embedding triangle. Large bridges over joints, such as nylon between the
+  legs, may tear or sag when the body is posed. We accepted this limit, and
+  we'll watch the crotch and the armpits.
+- **Garments clashing.** Garments are deliberately independent. Two
+  skin-tight garments on the same area rely on the equip-order offset, and
+  a relaxed or thick garment can pass through another. If this becomes a
+  problem, the natural next step is to relax a later garment against the
+  fitted shape of the earlier ones.
+- **Skin variants.** The female skin's seams differ slightly from hm08's
+  (around 100 vertices with a different number of UV copies). A seam weld
+  that works on one skin can leave a small gap on the other. We test the
+  example garments on both skins.
+- **Texture coordinates for the garment.** Leather grain or nylon weave in
+  body UV would stretch with the UV distortion. v1 uses body UV scaled per
+  island by texel density. A per-piece flattening (LSCM) is a later option.
