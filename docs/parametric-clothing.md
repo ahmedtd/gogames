@@ -177,7 +177,8 @@ Tensors, for piece *i* and paint stroke *j*:
 | `piece.i.tri_mat` | U16 | [m] |
 | `piece.i.relax` | BOOL | [m] |
 | `piece.i.stitched` | I32 | [k, 2] |
-| `piece.i.bare` | I32 | [b, 2], optional: stitched edges with no thread on this piece's side |
+| `piece.i.bare` | I32 | [b, 2], optional: stitched edges with no thread on their left (on a border edge, this piece's side, whichever way it runs) |
+| `piece.i.lines` | I32 | [l, 2], optional: the triangle edges along the piece's interior lines |
 | `paint.j.points` | F64 | [p, 2] |
 
 The format forbids padding between tensors. Instead, tensors are written
@@ -510,7 +511,9 @@ decorations on the `Garment` for it.
   side only. Each piece lists its stitched edges that are `Bare` on its
   side; conform turns that into `Stitch.Thread` (left and right of the
   segment), and dashes are left out where their side has none. The ridge
-  stays on both sides.
+  stays on both sides. A `Bare` edge is directed (no thread on its left),
+  which matters on a piece's interior lines, where the piece is on both
+  sides; on a border edge either direction means this piece's side.
 - **Seam ridge** (`RidgeSpec`; nylon 0.5 mm high over 2 mm, leather 1 mm
   over 3 mm): where both sides of a stitched line have cloth, a strip in
   each side's cloth part rises from the cloth to a crest 0.25 mm from the
@@ -587,7 +590,8 @@ As built:
   straight runs merged.
 - **Tools:** N piece (click points; click the first or Enter closes), E
   edit (drag points, moving coincident points of other pieces with them;
-  Ctrl+click on an edge adds a point to every piece sharing that edge;
+  Ctrl+click starts new edges (below), Ctrl+click twice on an edge adds a
+  point to every piece sharing that edge;
   Delete removes a point or the piece; M sets the selected piece's
   material), R relax brush, A material brush (right-click picks), S stitch
   (toggles an edge on every piece sharing it), D decor (rivets). `,`/`.`
@@ -612,10 +616,38 @@ As built:
   under the pointer), on the other side only, and off again. Hems just
   toggle. The UV view draws thread as a dashed line just inside each
   piece, and a seam with no thread on a piece's side as a solid line.
+- **New edges:** in the edit tool, Ctrl+click on a point or an edge of a
+  piece (outline or line) starts a path; each click adds an edge, and a
+  click that lands on a piece's outline or one of its lines ends it (an
+  end on an edge or segment adds a point there). Enter or a right-click
+  stops it where it is, Backspace takes a point back, Esc abandons it.
+  - Inside a piece, the path becomes one of its **lines**
+    (`Outline.Lines`): a polyline the mesh follows, its points split to
+    the triangle size, inserted, and its edges recovered by flipping and
+    fixed (`mesher.recover`); grid points keep clear of it as of the
+    border. A line may stop inside the piece. Lines are saved as
+    `Piece.Lines` and chained back on load, split where lines meet. The
+    stitch tool stitches a line segment like a seam (both sides, the
+    clicked side, the other side, off): thread along a line of one piece,
+    detail across it, or a clean edge for the material brush.
+  - Outside every piece, from one point of a piece's outline to another,
+    the path **extends the piece** with the panel between it and the
+    outline; of the two arcs of the outline, the one giving a panel that
+    overlaps no piece and grows the piece is taken (the smaller panel if
+    both do). The old outline there stays as a line, keeping its stitching
+    (a hem becomes a seam inside the piece). In a mirrored pair the twin
+    follows.
+  - Anything else (a path leaving a piece, or a panel that doesn't come
+    back to its piece) is refused and undone. Sewing a piece in two
+    hands each line to the half it is in, and refuses a seam crossing one.
 - **Decorations** (phase 6): click places a rivet, Ctrl+click a brad
-  (drawn as a double ring in the UV view), right-click removes either.
-- **Snapping,** within 9 px, in order: outline points, their seam partners,
-  island border vertices, outline edges, island borders. Alt turns it off.
+  (drawn as a double ring in the UV view), right-click removes either, and
+  a drag moves one, onto another piece too (dropped off every piece, it
+  goes back). Each change rebuilds the garment. In mirror mode the mirror
+  image is placed, moved and removed with it.
+- **Snapping,** within 9 px, in order: outline and line points, their seam
+  partners, island border vertices, outline edges and line segments,
+  island borders. Alt turns it off.
   Hovering a border shows the matching point on the partner island.
 - **Mirror:** Y gives the selected piece a mirrored twin, which is rebuilt
   from it after every edit (either can be edited). X is mirror mode: new

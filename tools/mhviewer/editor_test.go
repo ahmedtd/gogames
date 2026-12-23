@@ -140,8 +140,9 @@ func TestEditorDrawAndUndo(t *testing.T) {
 		t.Errorf("invalid drag kept: %v (%s)", e.pieces[0].out.Poly, e.msg)
 	}
 
-	// Ctrl+click on an edge adds a point; Delete over it removes it.
+	// Ctrl+click twice on an edge adds a point; Delete over it removes it.
 	click(e, [2]float64{0.36, 0.64}, true)
+	click(e, [2]float64{0.36, 0.64}, false)
 	if n := len(e.pieces[0].out.Poly); n != 5 {
 		t.Fatalf("after split: %d points", n)
 	}
@@ -175,9 +176,11 @@ func TestEditorSharedEdges(t *testing.T) {
 			t.Errorf("piece %d not stitched: %v", p.id, p.out.Stitched)
 		}
 	}
-	// Splitting the shared edge splits both.
+	// Splitting the shared edge (Ctrl+click starts new edges there; a
+	// second click on the same place just adds the point) splits both.
 	e.setTool(toolEdit)
 	click(e, lerp2v([2]float64{0.36, 0.66}, to, 0.25), true)
+	click(e, lerp2v([2]float64{0.36, 0.66}, to, 0.25), false)
 	for _, p := range e.pieces {
 		if len(p.out.Poly) != 5 {
 			t.Errorf("piece %d: %d points after split", p.id, len(p.out.Poly))
@@ -610,5 +613,168 @@ func TestWrapLongWords(t *testing.T) {
 	}
 	if len(got) > 6 {
 		t.Errorf("%d lines: %q", len(got), got)
+	}
+}
+
+// TestDecorMove: placing, moving and removing decorations rebuild the
+// garment; a drag moves one, onto another piece too, and back where it
+// was if dropped off every piece; the mirror image follows in mirror
+// mode.
+func TestDecorMove(t *testing.T) {
+	e := testEditor(t)
+	e.scale = 1e6
+	a := drawPiece(t, e, uvRect(0.40, 0.62, 0.43, 0.65)...)
+	b := drawPiece(t, e, uvRect(0.44, 0.62, 0.47, 0.65)...)
+	e.setTool(toolDecor)
+	e.changed = false
+	click(e, [2]float64{0.41, 0.63}, false)
+	if !e.changed || len(e.piece(a.id).pc.Decor) != 1 {
+		t.Fatalf("placing: changed %v, decor %v", e.changed, e.piece(a.id).pc.Decor)
+	}
+	e.changed = false
+	drag(e, [2]float64{0.41, 0.63}, [2]float64{0.42, 0.64})
+	if d := e.piece(a.id).pc.Decor; len(d) != 1 || d[0].UV != [2]float64{0.42, 0.64} || !e.changed {
+		t.Fatalf("moved: %v (changed %v, %s)", d, e.changed, e.msg)
+	}
+	drag(e, [2]float64{0.42, 0.64}, [2]float64{0.45, 0.63})
+	if len(e.piece(a.id).pc.Decor) != 0 || len(e.piece(b.id).pc.Decor) != 1 {
+		t.Fatalf("onto another piece: %v / %v", e.piece(a.id).pc.Decor, e.piece(b.id).pc.Decor)
+	}
+	drag(e, [2]float64{0.45, 0.63}, [2]float64{0.435, 0.63})
+	if d := e.piece(b.id).pc.Decor; len(d) != 1 || d[0].UV != [2]float64{0.45, 0.63} {
+		t.Fatalf("dropped off the pieces: %v (%s)", d, e.msg)
+	}
+	e.undoEdit()
+	if len(e.piece(a.id).pc.Decor) != 1 {
+		t.Fatalf("undo: %v", e.piece(a.id).pc.Decor)
+	}
+	e.changed = false
+	e.pointer(edPointer{uv: [2]float64{0.42, 0.64}, ok: true, right: true, rightPressed: true})
+	if len(e.piece(a.id).pc.Decor) != 0 || !e.changed {
+		t.Fatalf("removing: %v (changed %v)", e.piece(a.id).pc.Decor, e.changed)
+	}
+
+	// Mirror mode: the mirror image follows a drag.
+	e.sel = a.id
+	e.mirrorSelected()
+	e.setTool(toolDecor)
+	e.toggleMirror()
+	click(e, [2]float64{0.41, 0.63}, false)
+	to := [2]float64{0.415, 0.64}
+	drag(e, [2]float64{0.41, 0.63}, to)
+	m, _ := e.surf.MirrorUV(to)
+	if r, ok := e.decorAt(m); !ok || r.id != e.piece(a.id).twin || dist2(e.piece(r.id).pc.Decor[r.i].UV, m) > 1e-9 {
+		t.Errorf("the mirror image did not follow to %v", m)
+	}
+}
+
+// TestTraceLine: new edges inside a piece become a line of it, which the
+// mesh follows and the stitch tool stitches, and which is saved.
+func TestTraceLine(t *testing.T) {
+	e := testEditor(t)
+	e.scale = 1e6
+	p := drawPiece(t, e, uvRect(0.40, 0.62, 0.43, 0.65)...)
+	e.setTool(toolEdit)
+	click(e, [2]float64{0.40, 0.635}, true)
+	click(e, [2]float64{0.415, 0.64}, false)
+	click(e, [2]float64{0.43, 0.635}, false)
+	p = e.piece(p.id)
+	if len(e.trace) != 0 || len(p.out.Lines) != 1 || len(p.out.Lines[0].Pts) != 3 {
+		t.Fatalf("lines %+v, trace %v (%s)", p.out.Lines, e.trace, e.msg)
+	}
+	if len(p.out.Poly) != 6 || len(p.pc.Lines) == 0 {
+		t.Fatalf("outline %d points, %d line edges", len(p.out.Poly), len(p.pc.Lines))
+	}
+
+	// Stitching it: both sides, then the side clicked only.
+	e.setTool(toolStitch)
+	below := [2]float64{0.4075, 0.6375 - 2e-6} // under the first segment
+	click(e, below, false)
+	if ln := e.piece(p.id).out.Lines[0]; !ln.Stitched[0] || ln.Stitched[1] || ln.BareAt(0, 0) || ln.BareAt(0, 1) {
+		t.Fatalf("after a click: %+v (%s)", ln, e.msg)
+	}
+	click(e, below, false)
+	// The segment runs to +u, +v: below it is on its right.
+	if ln := e.piece(p.id).out.Lines[0]; !ln.BareAt(0, 0) || ln.BareAt(0, 1) {
+		t.Fatalf("after two clicks: %+v (%s)", ln, e.msg)
+	}
+	pc := e.piece(p.id).pc
+	if len(pc.Bare) == 0 || len(pc.Stitched) == 0 {
+		t.Fatalf("meshed: %d stitched, %d bare", len(pc.Stitched), len(pc.Bare))
+	}
+
+	// Saved and opened again, the line comes back as it was drawn.
+	if err := e.save(); err != nil {
+		t.Fatal(err)
+	}
+	f, err := newEditor(e.surf, e.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ls := f.pieces[0].out.Lines; len(ls) != 1 || len(ls[0].Pts) != 3 {
+		t.Fatalf("opened again: %+v", ls)
+	}
+
+	// A path that stops inside, and one that leaves the piece.
+	e.setTool(toolEdit)
+	click(e, [2]float64{0.415, 0.65}, true)
+	click(e, [2]float64{0.415, 0.645}, false)
+	e.enter()
+	if n := len(e.piece(p.id).out.Lines); n != 2 {
+		t.Fatalf("%d lines after an open path (%s)", n, e.msg)
+	}
+	before := len(e.undo)
+	click(e, [2]float64{0.42, 0.62}, true)
+	click(e, [2]float64{0.42, 0.625}, false)
+	click(e, [2]float64{0.425, 0.61}, false)
+	e.enter()
+	if n := len(e.piece(p.id).out.Lines); n != 2 || len(e.undo) != before {
+		t.Fatalf("a path leaving the piece was kept: %d lines (%s)", n, e.msg)
+	}
+	// Esc abandons a path.
+	click(e, [2]float64{0.42, 0.62}, true)
+	e.escape()
+	if len(e.trace) != 0 {
+		t.Fatal("Esc kept the path")
+	}
+}
+
+// TestTracePanel: new edges outside the pieces, from one point of a
+// piece's outline to another, extend it; the old outline stays as a line.
+func TestTracePanel(t *testing.T) {
+	e := testEditor(t)
+	e.scale = 1e6
+	p := drawPiece(t, e, uvRect(0.40, 0.62, 0.43, 0.65)...)
+	e.mirrorSelected()
+	area := math.Abs(clothing.PolygonArea(p.out.Poly))
+	e.setTool(toolEdit)
+	click(e, [2]float64{0.405, 0.65}, true)
+	click(e, [2]float64{0.405, 0.66}, false)
+	click(e, [2]float64{0.425, 0.66}, false)
+	click(e, [2]float64{0.425, 0.65}, false)
+	p = e.piece(p.id)
+	if got, want := math.Abs(clothing.PolygonArea(p.out.Poly)), area+0.02*0.01; math.Abs(got-want) > 1e-12 {
+		t.Fatalf("area %g, want %g (%s)", got, want, e.msg)
+	}
+	if len(e.pieces) != 2 || len(p.out.Lines) != 1 {
+		t.Fatalf("%d pieces, lines %+v", len(e.pieces), p.out.Lines)
+	}
+	if ln := p.out.Lines[0]; ln.Pts[0] != [2]float64{0.425, 0.65} || ln.Pts[len(ln.Pts)-1] != [2]float64{0.405, 0.65} {
+		t.Errorf("the join runs %v", ln.Pts)
+	}
+	tw := e.piece(p.twin)
+	if len(tw.out.Lines) != 1 || math.Abs(math.Abs(clothing.PolygonArea(tw.out.Poly))-math.Abs(clothing.PolygonArea(p.out.Poly))) > 2e-5 {
+		t.Errorf("twin: %d lines, area %g vs %g", len(tw.out.Lines), clothing.PolygonArea(tw.out.Poly), clothing.PolygonArea(p.out.Poly))
+	}
+	// The panel's triangles are meshed.
+	if c := triAt(p.pc, [2]float64{0.415, 0.655}); c < 0 {
+		t.Error("no triangle in the panel")
+	}
+	// A path that does not come back to the piece is refused.
+	click(e, [2]float64{0.43, 0.63}, true)
+	click(e, [2]float64{0.44, 0.63}, false)
+	e.enter()
+	if got := math.Abs(clothing.PolygonArea(e.piece(p.id).out.Poly)); got > area+0.02*0.01+1e-12 || len(e.trace) != 0 {
+		t.Errorf("open panel kept (%s)", e.msg)
 	}
 }

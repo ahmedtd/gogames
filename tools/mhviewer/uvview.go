@@ -135,6 +135,17 @@ func (v *uvView) draw(e *editor) {
 	if e.sewing && e.hoverOK {
 		v.line(e.sewFrom, e.hover, 2, uvStitch, 5)
 	}
+	if len(e.trace) > 0 {
+		for i := 1; i < len(e.trace); i++ {
+			v.line(e.trace[i-1], e.trace[i], 2, uvDraft, 0)
+		}
+		if e.hoverOK {
+			v.line(e.trace[len(e.trace)-1], e.hover, 1, uvDraft, 6)
+		}
+		for _, q := range e.trace {
+			v.dot(q, 3, uvDraft)
+		}
+	}
 	if len(e.draft) > 0 {
 		for i := 1; i < len(e.draft); i++ {
 			v.line(e.draft[i-1], e.draft[i], 2, uvDraft, 0)
@@ -264,10 +275,29 @@ func (v *uvView) drawPiece(e *editor, p *edPiece) {
 			v.line(a, b, width, col, 0)
 		}
 	}
-	if p.id == e.sel && e.tool == toolEdit {
-		for _, q := range poly {
-			v.square(q, 3, col)
+	// Lines: thread drawn beside each stitched segment, on the sides
+	// that have it.
+	for _, ln := range p.out.Lines {
+		for i := range len(ln.Pts) - 1 {
+			a, b := ln.Pts[i], ln.Pts[i+1]
+			v.line(a, b, width-0.5, col, 0)
+			if !ln.Stitched[i] {
+				continue
+			}
+			d := sub2(b, a)
+			l := math.Hypot(d[0], d[1])
+			left := [2]float64{-d[1] / l * 2.5 / v.scale, d[0] / l * 2.5 / v.scale}
+			for side, f := range [2]float64{1, -1} {
+				if ln.BareAt(i, side) {
+					continue
+				}
+				o := [2]float64{left[0] * f, left[1] * f}
+				v.line([2]float64{a[0] + o[0], a[1] + o[1]}, [2]float64{b[0] + o[0], b[1] + o[1]}, width+1, uvStitch, 5)
+			}
 		}
+	}
+	if p.id == e.sel && e.tool == toolEdit {
+		p.eachPoint(func(_ dragRef, q [2]float64) { v.square(q, 3, col) })
 	}
 	for _, d := range pc.Decor {
 		r := max(3, d.Size*uvPerMeter/2*v.scale)

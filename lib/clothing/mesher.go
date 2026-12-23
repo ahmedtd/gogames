@@ -21,7 +21,48 @@ type Outline struct {
 	// Bare marks stitched edges whose thread does not show on this
 	// piece's side. It may be nil: thread on every stitched edge.
 	Bare []bool
-	Edge float64
+	// Lines are polylines inside the piece that the mesh follows: detail,
+	// or stitching across the piece. An end may be an outline point, a
+	// point of another line, or inside the piece; every other point is
+	// strictly inside.
+	Lines []Line
+	Edge  float64
+}
+
+// Line is an interior polyline of an outline. Segment i runs from Pts[i]
+// to Pts[i+1].
+type Line struct {
+	Pts      [][2]float64
+	Stitched []bool
+	// Bare marks, for each segment, the sides with no thread when it is
+	// stitched: Bare[i][0] on its left, Bare[i][1] on its right. It may be
+	// nil.
+	Bare [][2]bool
+}
+
+// BareAt reports whether segment i is stitched with no thread on a side
+// (0 left, 1 right).
+func (l Line) BareAt(i, side int) bool {
+	return i < len(l.Bare) && l.Bare[i][side] && l.Stitched[i]
+}
+
+// Clone returns a deep copy, with Bare made full length.
+func (l Line) Clone() Line {
+	c := Line{Pts: slices.Clone(l.Pts), Stitched: slices.Clone(l.Stitched), Bare: make([][2]bool, len(l.Stitched))}
+	copy(c.Bare, l.Bare)
+	return c
+}
+
+// Reversed returns the line traced from its other end.
+func (l Line) Reversed() Line {
+	n := len(l.Stitched)
+	r := Line{Pts: slices.Clone(l.Pts), Stitched: make([]bool, n), Bare: make([][2]bool, n)}
+	slices.Reverse(r.Pts)
+	for i := range n {
+		k := n - 1 - i
+		r.Stitched[i], r.Bare[i] = l.Stitched[k], [2]bool{l.BareAt(k, 1), l.BareAt(k, 0)}
+	}
+	return r
 }
 
 // BareAt reports whether edge i is stitched with no thread on this side.
@@ -33,6 +74,9 @@ func (o Outline) BareAt(i int) bool {
 func (o Outline) Clone() Outline {
 	c := Outline{Poly: slices.Clone(o.Poly), Stitched: slices.Clone(o.Stitched), Bare: make([]bool, len(o.Poly)), Edge: o.Edge}
 	copy(c.Bare, o.Bare)
+	for _, l := range o.Lines {
+		c.Lines = append(c.Lines, l.Clone())
+	}
 	return c
 }
 
@@ -51,6 +95,9 @@ func PolygonArea(poly [][2]float64) float64 {
 func (o Outline) Reversed() Outline {
 	n := len(o.Poly)
 	r := Outline{Poly: make([][2]float64, n), Stitched: make([]bool, n), Bare: make([]bool, n), Edge: o.Edge}
+	for _, l := range o.Lines {
+		r.Lines = append(r.Lines, l.Clone())
+	}
 	for i := range n {
 		r.Poly[i] = o.Poly[n-1-i]
 	}
@@ -96,6 +143,105 @@ func (o Outline) Check() error {
 			c, d := o.Poly[j], o.Poly[(j+1)%n]
 			if segmentsTouch(a, b, c, d) {
 				return fmt.Errorf("edges %d and %d cross", i, j)
+			}
+		}
+	}
+	return o.checkLines()
+}
+
+// checkLines reports why the lines cannot be meshed.
+func (o Outline) checkLines() error {
+	n := len(o.Poly)
+	isVertex := func(p [2]float64) bool {
+		return slices.ContainsFunc(o.Poly, func(q [2]float64) bool { return dist2(p, q) < weldDist })
+	}
+	// shared reports whether two segments meet only at a point they share.
+	shared := func(a, b, c, d [2]float64) bool {
+		for _, p := range [][2]float64{a, b} {
+			for _, q := range [][2]float64{c, d} {
+				if dist2(p, q) < weldDist {
+					// They share p: they touch elsewhere only if one runs
+					// back along the other.
+					u, v := a, b
+					if p == b {
+						u, v = b, a
+					}
+					x, y := c, d
+					if q == d {
+						x, y = d, c
+					}
+					return !(math.Abs(cross2(u, v, y)) < orientEps && (v[0]-u[0])*(y[0]-x[0])+(v[1]-u[1])*(y[1]-x[1]) > 0)
+				}
+			}
+		}
+		return false
+	}
+	for li, l := range o.Lines {
+		if len(l.Pts) < 2 {
+			return fmt.Errorf("line %d needs at least 2 points", li)
+		}
+		if len(l.Stitched) != len(l.Pts)-1 {
+			return fmt.Errorf("line %d: %d stitch flags for %d segments", li, len(l.Stitched), len(l.Pts)-1)
+		}
+		if l.Bare != nil && len(l.Bare) != len(l.Stitched) {
+			return fmt.Errorf("line %d: %d bare flags for %d segments", li, len(l.Bare), len(l.Stitched))
+		}
+		for i, p := range l.Pts {
+			if !finite(p[0]) || !finite(p[1]) {
+				return fmt.Errorf("line %d: non-finite point", li)
+			}
+			if i > 0 && dist2(p, l.Pts[i-1]) < weldDist {
+				return fmt.Errorf("line %d: points %d and %d coincide", li, i-1, i)
+			}
+			end := i == 0 || i == len(l.Pts)-1
+			if end && isVertex(p) {
+				continue
+			}
+			if !insidePolygon(o.Poly, p) || boundaryDist(o.Poly, p) < weldDist {
+				if end {
+					return fmt.Errorf("line %d: an end must be an outline point or inside the piece", li)
+				}
+				return fmt.Errorf("line %d: point %d is not inside the piece", li, i)
+			}
+		}
+		for i := range len(l.Pts) - 1 {
+			a, b := l.Pts[i], l.Pts[i+1]
+			for j := range n {
+				c, d := o.Poly[j], o.Poly[(j+1)%n]
+				if segmentsTouch(a, b, c, d) && !shared(a, b, c, d) {
+					return fmt.Errorf("line %d leaves the piece", li)
+				}
+			}
+			// Against later segments of this line and every segment of
+			// later lines.
+			for lj := li; lj < len(o.Lines); lj++ {
+				m := o.Lines[lj]
+				j0 := 0
+				if lj == li {
+					j0 = i + 1
+				}
+				for j := j0; j < len(m.Pts)-1; j++ {
+					c, d := m.Pts[j], m.Pts[j+1]
+					if segmentsTouch(a, b, c, d) && !shared(a, b, c, d) {
+						return fmt.Errorf("lines %d and %d cross", li, lj)
+					}
+				}
+			}
+		}
+	}
+	// A point shared by lines must be a point of each.
+	for li, l := range o.Lines {
+		for _, p := range l.Pts {
+			for lj, m := range o.Lines {
+				if lj == li {
+					continue
+				}
+				for j := range len(m.Pts) - 1 {
+					c, d := m.Pts[j], m.Pts[j+1]
+					if segDist(c, d, p) < weldDist && dist2(c, p) >= weldDist && dist2(d, p) >= weldDist {
+						return fmt.Errorf("line %d ends on line %d between its points", li, lj)
+					}
+				}
 			}
 		}
 	}
@@ -149,6 +295,65 @@ func (o Outline) Mesh(old *Piece, mat uint16) (*Piece, error) {
 	if err := m.earClip(nb); err != nil {
 		return nil, err
 	}
+	// The lines: their points, each segment split evenly, then their
+	// segments made mesh edges and fixed.
+	type lineEdge struct {
+		e        [2]int32
+		stitched bool
+		bare     [2]bool
+	}
+	var lineEdges []lineEdge
+	if len(o.Lines) > 0 {
+		at := func(p [2]float64) (int32, error) {
+			for i := range m.pts {
+				if dist2(m.pts[i], p) < weldDist {
+					return int32(i), nil
+				}
+			}
+			n := len(m.pts)
+			if err := m.insert(p); err != nil {
+				return 0, err
+			}
+			if len(m.pts) == n {
+				return 0, fmt.Errorf("line point (%.4f, %.4f) is not inside the piece", p[0], p[1])
+			}
+			return int32(n), nil
+		}
+		for _, l := range o.Lines {
+			for i := range len(l.Pts) - 1 {
+				p, q := l.Pts[i], l.Pts[i+1]
+				k := max(1, int(math.Ceil(dist2(p, q)/h)))
+				prev, err := at(p)
+				if err != nil {
+					return nil, err
+				}
+				for j := 1; j <= k; j++ {
+					v, err := at(lerp2(p, q, float64(j)/float64(k)))
+					if err != nil {
+						return nil, err
+					}
+					lineEdges = append(lineEdges, lineEdge{[2]int32{prev, v}, l.Stitched[i], [2]bool{l.BareAt(i, 0), l.BareAt(i, 1)}})
+					prev = v
+				}
+			}
+		}
+		m.delaunay()
+		for _, le := range lineEdges {
+			if err := m.recover(le.e[0], le.e[1]); err != nil {
+				return nil, err
+			}
+			m.fixed[edgeKey(le.e[0], le.e[1])] = true
+		}
+	}
+	lineDist := func(p [2]float64) float64 {
+		d := math.Inf(1)
+		for _, l := range o.Lines {
+			for i := range len(l.Pts) - 1 {
+				d = min(d, segDist(l.Pts[i], l.Pts[i+1], p))
+			}
+		}
+		return d
+	}
 	// Interior points on a triangular grid, clear of the boundary.
 	lo, hi := o.Poly[0], o.Poly[0]
 	for _, p := range o.Poly {
@@ -163,7 +368,7 @@ func (o Outline) Mesh(old *Piece, mat uint16) (*Piece, error) {
 		}
 		for x := x0; x < hi[0]; x += h {
 			p := [2]float64{x, y}
-			if !insidePolygon(o.Poly, p) || boundaryDist(o.Poly, p) < 0.6*h {
+			if !insidePolygon(o.Poly, p) || boundaryDist(o.Poly, p) < 0.6*h || lineDist(p) < 0.6*h {
 				continue
 			}
 			if err := m.insert(p); err != nil {
@@ -198,6 +403,18 @@ func (o Outline) Mesh(old *Piece, mat uint16) (*Piece, error) {
 			pc.Stitched = append(pc.Stitched, e)
 			if o.BareAt(m.edgeOf[i]) {
 				pc.Bare = append(pc.Bare, e)
+			}
+		}
+	}
+	for _, le := range lineEdges {
+		pc.Lines = append(pc.Lines, le.e)
+		if le.stitched {
+			pc.Stitched = append(pc.Stitched, le.e)
+			if le.bare[0] {
+				pc.Bare = append(pc.Bare, le.e)
+			}
+			if le.bare[1] {
+				pc.Bare = append(pc.Bare, [2]int32{le.e[1], le.e[0]})
 			}
 		}
 	}
@@ -267,7 +484,73 @@ func PieceOutline(pc *Piece) (Outline, error) {
 	if len(o.Poly) != len(next) {
 		return Outline{}, errors.New("the piece has holes or several parts")
 	}
+	o.Lines = pieceLines(pc, next, stitched)
 	return o, nil
+}
+
+// pieceLines chains a piece's line edges into lines, each from an end (a
+// border vertex, or a point where lines meet or stop) to the next; a loop
+// with no end starts anywhere on it.
+func pieceLines(pc *Piece, border map[int32]int32, stitched map[[2]int32]bool) []Line {
+	if len(pc.Lines) == 0 {
+		return nil
+	}
+	bare := map[[2]int32]bool{}
+	for _, e := range pc.Bare {
+		bare[e] = true
+	}
+	adj := map[int32][]int32{}
+	for _, e := range pc.Lines {
+		adj[e[0]] = append(adj[e[0]], e[1])
+		adj[e[1]] = append(adj[e[1]], e[0])
+	}
+	isEnd := func(v int32) bool {
+		_, onBorder := border[v]
+		return onBorder || len(adj[v]) != 2
+	}
+	used := map[[2]int32]bool{}
+	walk := func(from, to int32) Line {
+		l := Line{Pts: [][2]float64{pc.UV[from]}}
+		for {
+			k := edgeKey(from, to)
+			used[k] = true
+			l.Pts = append(l.Pts, pc.UV[to])
+			l.Stitched = append(l.Stitched, stitched[k])
+			l.Bare = append(l.Bare, [2]bool{bare[[2]int32{from, to}], bare[[2]int32{to, from}]})
+			if isEnd(to) {
+				return l
+			}
+			next := int32(-1)
+			for _, w := range adj[to] {
+				if !used[edgeKey(to, w)] {
+					next = w
+				}
+			}
+			if next < 0 {
+				return l // a loop, closed
+			}
+			from, to = to, next
+		}
+	}
+	verts := make([]int32, 0, len(adj))
+	for v := range adj {
+		verts = append(verts, v)
+	}
+	slices.Sort(verts)
+	var lines []Line
+	for _, pass := range []bool{true, false} {
+		for _, v := range verts {
+			if pass && !isEnd(v) {
+				continue
+			}
+			for _, w := range adj[v] {
+				if !used[edgeKey(v, w)] {
+					lines = append(lines, walk(v, w))
+				}
+			}
+		}
+	}
+	return lines
 }
 
 // MirrorOutline reflects an outline across the body's centre line,
@@ -280,6 +563,19 @@ func (s *Surface) MirrorOutline(o Outline) (Outline, error) {
 			return Outline{}, fmt.Errorf("point %d (%.4f, %.4f) has no mirror on the skin", i, p[0], p[1])
 		}
 		m.Poly[i] = q
+	}
+	// The mirror swaps left and right.
+	for li, l := range m.Lines {
+		for i, p := range l.Pts {
+			q, ok := s.MirrorUV(p)
+			if !ok {
+				return Outline{}, fmt.Errorf("line %d, point %d (%.4f, %.4f) has no mirror on the skin", li, i, p[0], p[1])
+			}
+			l.Pts[i] = q
+		}
+		for i, b := range l.Bare {
+			l.Bare[i] = [2]bool{b[1], b[0]}
+		}
 	}
 	if PolygonArea(m.Poly) < 0 {
 		m = m.Reversed()
@@ -431,6 +727,81 @@ func (m *mesher) splitEdge(ti, k int, p [2]float64) error {
 		}
 	}
 	return errors.New("mesh edge has no neighbour")
+}
+
+// recover makes a-b an edge of the triangulation, flipping the edges
+// that cross it. It fails if a fixed edge or a point is in the way.
+func (m *mesher) recover(a, b int32) error {
+	pa, pb := m.pts[a], m.pts[b]
+	for guard := 0; guard < 100*len(m.tris)+100; guard++ {
+		owner := map[[2]int32]int{}
+		for ti, t := range m.tris {
+			if t[0] < 0 {
+				continue
+			}
+			for k := range 3 {
+				owner[[2]int32{t[k], t[(k+1)%3]}] = ti
+			}
+		}
+		if _, ok := owner[[2]int32{a, b}]; ok {
+			return nil
+		}
+		if _, ok := owner[[2]int32{b, a}]; ok {
+			return nil
+		}
+		crossed, flipped := false, false
+		for ti, t := range m.tris {
+			if t[0] < 0 {
+				continue
+			}
+			for k := range 3 {
+				u, v, c := t[k], t[(k+1)%3], t[(k+2)%3]
+				if u == a || u == b || v == a || v == b {
+					continue
+				}
+				pu, pv := m.pts[u], m.pts[v]
+				o1, o2 := cross2(pa, pb, pu), cross2(pa, pb, pv)
+				if !(o1 > orientEps && o2 < -orientEps || o1 < -orientEps && o2 > orientEps) {
+					continue
+				}
+				o3, o4 := cross2(pu, pv, pa), cross2(pu, pv, pb)
+				if !(o3 > orientEps && o4 < -orientEps || o3 < -orientEps && o4 > orientEps) {
+					continue
+				}
+				crossed = true
+				if m.fixed[edgeKey(u, v)] {
+					return errors.New("lines cross each other or the outline")
+				}
+				tj, ok := owner[[2]int32{v, u}]
+				if !ok {
+					continue
+				}
+				var d int32
+				for _, x := range m.tris[tj] {
+					if x != u && x != v {
+						d = x
+					}
+				}
+				if cross2(m.pts[u], m.pts[d], m.pts[c]) <= orientEps || cross2(m.pts[d], m.pts[v], m.pts[c]) <= orientEps {
+					continue // not convex: another crossing edge goes first
+				}
+				m.tris[ti] = [3]int32{u, d, c}
+				m.tris[tj] = [3]int32{d, v, c}
+				flipped = true
+				break
+			}
+			if flipped {
+				break
+			}
+		}
+		if !crossed {
+			return fmt.Errorf("a mesh point lies on the line at (%.4f, %.4f)", pa[0], pa[1])
+		}
+		if !flipped {
+			return errors.New("could not fit the mesh to a line")
+		}
+	}
+	return errors.New("could not fit the mesh to a line")
 }
 
 // delaunay flips non-constrained edges until every one is locally

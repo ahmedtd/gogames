@@ -3,6 +3,7 @@ package clothing
 import (
 	"math"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -189,4 +190,150 @@ func TestMirrorOutline(t *testing.T) {
 			t.Errorf("%d stitched edges after mirroring, want 1", n)
 		}
 	})
+}
+
+// TestMeshLines: lines become fixed mesh edges, stitched where marked,
+// with their bare sides directed, and come back from the meshed piece.
+func TestMeshLines(t *testing.T) {
+	poly := square([2]float64{0.4, 0.5}, 0.05)
+	o := Outline{Poly: poly, Stitched: make([]bool, 4), Edge: 0.01, Lines: []Line{
+		// Corner to corner, stitched with no thread on its left.
+		{Pts: [][2]float64{poly[0], {0.41, 0.49}, poly[2]}, Stitched: []bool{true, true}, Bare: [][2]bool{{true, false}, {true, false}}},
+		// From a corner into the piece, stopping there.
+		{Pts: [][2]float64{poly[1], {0.425, 0.48}}, Stitched: []bool{false}},
+	}}
+	if err := o.Check(); err != nil {
+		t.Fatal(err)
+	}
+	pc, err := o.Mesh(nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkMesh(t, o, pc)
+	p := &Pattern{Materials: []string{Nylon}, Pieces: []Piece{*pc}}
+	if err := p.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	// Every line edge lies on a line.
+	onLine := func(q [2]float64) bool {
+		for _, l := range o.Lines {
+			for i := range len(l.Pts) - 1 {
+				if segDist(l.Pts[i], l.Pts[i+1], q) < 1e-12 {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	for _, e := range pc.Lines {
+		if !onLine(pc.UV[e[0]]) || !onLine(pc.UV[e[1]]) {
+			t.Fatalf("line edge %v is off the lines", e)
+		}
+	}
+	// The stitched line's bare edges are directed: its left only.
+	stitchedLine := 0
+	for _, e := range pc.Stitched {
+		if segDist(o.Lines[0].Pts[0], o.Lines[0].Pts[1], pc.UV[e[0]]) < 1e-12 || segDist(o.Lines[0].Pts[1], o.Lines[0].Pts[2], pc.UV[e[0]]) < 1e-12 {
+			stitchedLine++
+		}
+	}
+	if stitchedLine == 0 || len(pc.Bare) != stitchedLine {
+		t.Errorf("%d stitched line edges, %d bare", stitchedLine, len(pc.Bare))
+	}
+	f, err := flatten(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range pc.Bare {
+		// The left of the line runs from poly[0] towards poly[2]: above
+		// it, where u is smaller.
+		a, b := pc.UV[e[0]], pc.UV[e[1]]
+		n := 0
+		for k := range f.bare {
+			if f.uv[k[0]] == a && f.uv[k[1]] == b || f.uv[k[0]] == b && f.uv[k[1]] == a {
+				n++
+			}
+		}
+		if n != 1 {
+			t.Errorf("line edge %v: bare in %d directions, want 1", e, n)
+		}
+	}
+
+	back, err := PieceOutline(pc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(back.Lines) != 2 {
+		t.Fatalf("%d lines back, want 2", len(back.Lines))
+	}
+	for _, l := range back.Lines {
+		ends := [2][2]float64{l.Pts[0], l.Pts[len(l.Pts)-1]}
+		var want Line
+		for _, w := range o.Lines {
+			if ends == [2][2]float64{w.Pts[0], w.Pts[len(w.Pts)-1]} {
+				want = w
+			} else if ends == [2][2]float64{w.Pts[len(w.Pts)-1], w.Pts[0]} {
+				want = w.Reversed()
+			}
+		}
+		if want.Pts == nil {
+			t.Fatalf("line %v..%v back is not one of the lines", ends[0], ends[1])
+		}
+		for i := range len(l.Pts) - 1 {
+			if l.Stitched[i] != want.Stitched[0] || l.BareAt(i, 0) != want.BareAt(0, 0) || l.BareAt(i, 1) != want.BareAt(0, 1) {
+				t.Errorf("segment %d back: stitched %v bare %v, want %v %v", i, l.Stitched[i], l.Bare[i], want.Stitched[0], want.Bare)
+			}
+		}
+	}
+	// Meshing what came back gives the same lines.
+	back.Edge = o.Edge
+	again, err := back.Mesh(nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(again.Lines) != len(pc.Lines) || len(again.Bare) != len(pc.Bare) {
+		t.Errorf("meshed again: %d line edges, %d bare; want %d, %d", len(again.Lines), len(again.Bare), len(pc.Lines), len(pc.Bare))
+	}
+}
+
+func TestCheckLines(t *testing.T) {
+	poly := square([2]float64{0.4, 0.5}, 0.05)
+	for name, c := range map[string]struct {
+		lines []Line
+		want  string
+	}{
+		"leaves":       {[]Line{{Pts: [][2]float64{poly[0], {0.47, 0.5}, poly[2]}, Stitched: []bool{false, false}}}, "point 1 is not inside"},
+		"crosses":      {[]Line{{Pts: [][2]float64{poly[0], poly[2]}, Stitched: []bool{false}}, {Pts: [][2]float64{poly[1], poly[3]}, Stitched: []bool{false}}}, "cross"},
+		"edge end":     {[]Line{{Pts: [][2]float64{{0.4, 0.45}, {0.4, 0.5}}, Stitched: []bool{false}}}, "an end must be"},
+		"along border": {[]Line{{Pts: [][2]float64{poly[0], poly[1]}, Stitched: []bool{false}}}, "leaves"},
+		"flags":        {[]Line{{Pts: [][2]float64{poly[0], {0.4, 0.5}}}}, "stitch flags"},
+		"on a segment": {[]Line{{Pts: [][2]float64{poly[0], poly[2]}, Stitched: []bool{false}}, {Pts: [][2]float64{poly[1], {0.4, 0.5}}, Stitched: []bool{false}}}, "cross"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			o := Outline{Poly: poly, Stitched: make([]bool, 4), Lines: c.lines}
+			err := o.Check()
+			if err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Errorf("Check: %v, want %q", err, c.want)
+			}
+		})
+	}
+	// Lines meeting at a point of each are fine.
+	o := Outline{Poly: poly, Stitched: make([]bool, 4), Lines: []Line{
+		{Pts: [][2]float64{poly[0], {0.4, 0.5}, poly[2]}, Stitched: []bool{false, true}},
+		{Pts: [][2]float64{poly[1], {0.4, 0.5}}, Stitched: []bool{true}},
+	}}
+	if err := o.Check(); err != nil {
+		t.Fatal(err)
+	}
+	pc, err := o.Mesh(nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	back, err := PieceOutline(pc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(back.Lines) != 3 {
+		t.Errorf("%d lines back, want 3 (split where they meet)", len(back.Lines))
+	}
 }

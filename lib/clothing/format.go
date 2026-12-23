@@ -34,7 +34,8 @@ import (
 //	piece.i.relax     BOOL [m]
 //	piece.i.stitched  I32  [k, 2]
 //	piece.i.bare      I32  [b, 2]  (optional: stitched edges with no
-//	                               thread on this piece's side)
+//	                               thread on their left side)
+//	piece.i.lines     I32  [l, 2]  (optional: interior line edges)
 //	paint.j.points    F64  [p, 2]
 //
 // Tensors are stored largest element first, so every tensor is aligned to
@@ -130,6 +131,9 @@ func WriteGarment(w io.Writer, p *Pattern) error {
 		if len(pc.Bare) > 0 {
 			ts = append(ts, tensor{pre + "bare", "I32", []int64{int64(len(pc.Bare)), 2}, i32s(flat2i(pc.Bare))})
 		}
+		if len(pc.Lines) > 0 {
+			ts = append(ts, tensor{pre + "lines", "I32", []int64{int64(len(pc.Lines)), 2}, i32s(flat2i(pc.Lines))})
+		}
 	}
 	for j, s := range p.Paint {
 		meta.Paint = append(meta.Paint, strokeMeta{Color: s.Color, Gloss: s.Gloss, Radius: s.Radius})
@@ -219,6 +223,13 @@ func ReadGarment(r io.Reader) (*Pattern, error) {
 				return nil, err
 			}
 			pc.Bare = unflat2i(readI32s(bare.data))
+		}
+		if _, ok := ts[pre+"lines"]; ok {
+			lines, err := get(pre+"lines", "I32", 2)
+			if err != nil {
+				return nil, err
+			}
+			pc.Lines = unflat2i(readI32s(lines.data))
 		}
 		p.Pieces = append(p.Pieces, pc)
 	}

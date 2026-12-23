@@ -71,7 +71,7 @@ func (p *edPiece) clone() *edPiece {
 	q.out = p.out.Clone()
 	pc := *p.pc
 	pc.UV, pc.Tris, pc.TriMat, pc.Relax = slices.Clone(pc.UV), slices.Clone(pc.Tris), slices.Clone(pc.TriMat), slices.Clone(pc.Relax)
-	pc.Stitched, pc.Bare, pc.Decor = slices.Clone(pc.Stitched), slices.Clone(pc.Bare), slices.Clone(pc.Decor)
+	pc.Stitched, pc.Bare, pc.Lines, pc.Decor = slices.Clone(pc.Stitched), slices.Clone(pc.Bare), slices.Clone(pc.Lines), slices.Clone(pc.Decor)
 	q.pc = &pc
 	return &q
 }
@@ -132,6 +132,11 @@ type editor struct {
 	// started (snapped), and where the button went down.
 	sewing           bool
 	sewFrom, sewDown [2]float64
+	// trace is a path of new edges being drawn in the edit tool.
+	trace [][2]float64
+	// A decoration being dragged, and where it started.
+	decorDrag  *decorRef
+	decorStart [2]float64
 
 	hover     [2]float64 // snapped pointer, in UV
 	hoverOK   bool
@@ -154,8 +159,43 @@ type editor struct {
 	msg      string // last message
 }
 
-// dragRef is one outline point: piece id and polygon index.
-type dragRef struct{ id, i int }
+// dragRef is one point of a piece: piece id, l (0 for the outline, k+1
+// for line k) and the index in that polygon or line.
+type dragRef struct{ id, l, i int }
+
+// pt returns the point d refers to, in p.
+func (p *edPiece) pt(d dragRef) *[2]float64 {
+	if d.l == 0 {
+		return &p.out.Poly[d.i]
+	}
+	return &p.out.Lines[d.l-1].Pts[d.i]
+}
+
+// eachPoint calls fn for every outline and line point of p.
+func (p *edPiece) eachPoint(fn func(d dragRef, q [2]float64)) {
+	for i, q := range p.out.Poly {
+		fn(dragRef{p.id, 0, i}, q)
+	}
+	for l, ln := range p.out.Lines {
+		for i, q := range ln.Pts {
+			fn(dragRef{p.id, l + 1, i}, q)
+		}
+	}
+}
+
+// eachSeg calls fn for every outline edge and line segment of p: a and b
+// are the refs of its ends.
+func (p *edPiece) eachSeg(fn func(a, b dragRef, pa, pb [2]float64)) {
+	n := len(p.out.Poly)
+	for i := range n {
+		fn(dragRef{p.id, 0, i}, dragRef{p.id, 0, (i + 1) % n}, p.out.Poly[i], p.out.Poly[(i+1)%n])
+	}
+	for l, ln := range p.out.Lines {
+		for i := range len(ln.Pts) - 1 {
+			fn(dragRef{p.id, l + 1, i}, dragRef{p.id, l + 1, i + 1}, ln.Pts[i], ln.Pts[i+1])
+		}
+	}
+}
 
 // partnerPt is the seam partner of an outline point.
 type partnerPt struct {
@@ -170,7 +210,7 @@ func (e *editor) partnerPoints() []partnerPt {
 		for _, p := range e.pieces {
 			for i, q := range p.out.Poly {
 				if m, ok := e.partnerOf(q); ok {
-					e.partners = append(e.partners, partnerPt{dragRef{p.id, i}, m})
+					e.partners = append(e.partners, partnerPt{dragRef{p.id, 0, i}, m})
 				}
 			}
 		}
@@ -432,7 +472,11 @@ func (e *editor) setTool(t edTool) {
 		e.draft = nil
 		e.msg = "piece abandoned"
 	}
-	e.tool, e.drag, e.stroke = t, nil, false
+	if e.decorDrag != nil {
+		e.restore(e.dragFrom)
+		e.decorDrag, e.dragFrom = nil, nil
+	}
+	e.tool, e.drag, e.stroke, e.trace = t, nil, false, nil
 	e.redraw = true
 }
 
@@ -659,8 +703,14 @@ func (e *editor) mirrorSelected() {
 func (e *editor) editTool(p edPointer) {
 	r := snapPx / e.scale
 	switch {
+	case p.ok && p.leftPressed && len(e.trace) > 0:
+		e.traceClick()
+	case p.ok && p.rightPressed && len(e.trace) > 0:
+		e.finishTrace(false)
+	case len(e.trace) > 0:
+		e.redraw = true // the path follows the pointer
 	case p.ok && p.leftPressed && p.ctrl:
-		e.splitEdgeAt(p.uv)
+		e.startTrace()
 	case p.ok && p.leftPressed:
 		if refs := e.pointsAt(p.uv, r); refs != nil {
 			e.drag, e.dragFrom = refs, e.snapshot()
@@ -685,27 +735,27 @@ func (e *editor) editTool(p edPointer) {
 func (e *editor) pointsAt(uv [2]float64, r float64) []dragRef {
 	best, bd := dragRef{}, math.Inf(1)
 	for _, p := range e.pieces {
-		for i, q := range p.out.Poly {
+		p.eachPoint(func(r dragRef, q [2]float64) {
 			d := dist2(q, uv)
 			if p.id == e.sel {
 				d *= 0.5
 			}
 			if d < bd {
-				best, bd = dragRef{p.id, i}, d
+				best, bd = r, d
 			}
-		}
+		})
 	}
 	if bd > r {
 		return nil
 	}
-	at := e.piece(best.id).out.Poly[best.i]
+	at := *e.piece(best.id).pt(best)
 	refs := []dragRef{best}
 	for _, p := range e.pieces {
-		for i, q := range p.out.Poly {
-			if (p.id != best.id || i != best.i) && dist2(q, at) < sameUV {
-				refs = append(refs, dragRef{p.id, i})
+		p.eachPoint(func(r dragRef, q [2]float64) {
+			if r != best && dist2(q, at) < sameUV {
+				refs = append(refs, r)
 			}
-		}
+		})
 	}
 	// A twin follows its piece (syncTwin), so it is not dragged itself:
 	// its points are renumbered each time it is made again.
@@ -732,9 +782,8 @@ func (e *editor) pieceAt(uv [2]float64) int {
 func (e *editor) moveDrag(to [2]float64) {
 	moved := false
 	for _, d := range e.drag {
-		p := e.piece(d.id)
-		if p.out.Poly[d.i] != to {
-			p.out.Poly[d.i] = to
+		if q := e.piece(d.id).pt(d); *q != to {
+			*q = to
 			moved = true
 		}
 	}
@@ -800,8 +849,14 @@ func (e *editor) sameOutlines(s *edSnapshot) bool {
 		return false
 	}
 	for i, p := range e.pieces {
-		if !slices.Equal(p.out.Poly, s.pieces[i].out.Poly) {
+		o := s.pieces[i].out
+		if !slices.Equal(p.out.Poly, o.Poly) || len(p.out.Lines) != len(o.Lines) {
 			return false
+		}
+		for l, ln := range p.out.Lines {
+			if !slices.Equal(ln.Pts, o.Lines[l].Pts) {
+				return false
+			}
 		}
 	}
 	return true
@@ -867,6 +922,34 @@ func (e *editor) deleteAtHover() {
 	before := e.snapshot()
 	r := snapPx / e.scale
 	if e.hoverOK {
+		for l, ln := range p.out.Lines {
+			for i, q := range ln.Pts {
+				if dist2(q, e.hover) > r {
+					continue
+				}
+				if ln = ln.Clone(); len(ln.Pts) <= 2 {
+					p.out.Lines = slices.Delete(p.out.Lines, l, l+1)
+					e.msg = "line removed"
+				} else {
+					deleteLinePoint(&ln, i)
+					p.out.Lines[l] = ln
+					e.msg = "line point removed"
+				}
+				if err := p.out.Check(); err != nil {
+					e.restore(before)
+					e.msg = "can't remove the point: " + err.Error()
+					return
+				}
+				if err := e.remeshAll([]*edPiece{p}); err != nil {
+					e.restore(before)
+					e.msg = err.Error()
+					return
+				}
+				e.pushUndo(before)
+				e.commit()
+				return
+			}
+		}
 		for i, q := range p.out.Poly {
 			if dist2(q, e.hover) <= r {
 				if len(p.out.Poly) <= 3 {
@@ -1001,8 +1084,12 @@ type edgeRef struct {
 // then unstitched again.
 func (e *editor) toggleStitch(uv [2]float64) {
 	id, i, _, d := e.nearestEdge(uv)
+	if lp, l, li, ld := e.nearestLine(uv); ld <= snapPx/e.scale && ld < d {
+		e.toggleLineStitch(lp, l, li, uv)
+		return
+	}
 	if d > snapPx/e.scale {
-		e.msg = "click on a piece's edge to stitch it"
+		e.msg = "click on a piece's edge or line to stitch it"
 		return
 	}
 	before := e.snapshot()
@@ -1230,6 +1317,24 @@ func (e *editor) splitAt(p *edPiece, ends [2][2]float64) (*edPiece, error) {
 		return h
 	}
 	halves := [2]clothing.Outline{half(i, j), half(j, i)}
+	// Each line goes to the half it is in.
+	in := func(poly [][2]float64, q [2]float64) bool {
+		return insidePoly(poly, q) || polyBoundaryDist(poly, q) < sameUV
+	}
+	for _, ln := range o.Lines {
+		k := slices.IndexFunc(halves[:], func(h clothing.Outline) bool {
+			for s := range len(ln.Pts) - 1 {
+				if !in(h.Poly, ln.Pts[s]) || !in(h.Poly, ln.Pts[s+1]) || !in(h.Poly, lerp2v(ln.Pts[s], ln.Pts[s+1], 0.5)) {
+					return false
+				}
+			}
+			return true
+		})
+		if k < 0 {
+			return nil, errors.New("the seam crosses a line of the piece")
+		}
+		halves[k].Lines = append(halves[k].Lines, ln.Clone())
+	}
 	var pcs [2]*clothing.Piece
 	for k, h := range halves {
 		if clothing.PolygonArea(h.Poly) <= 0 {
@@ -1264,62 +1369,25 @@ func polyCentroid(poly [][2]float64) [2]float64 {
 	return c
 }
 
-func (e *editor) decorTool(p edPointer) {
-	if !p.ok {
-		return
-	}
-	switch {
-	case p.leftPressed:
-		kind, size := "rivet", rivetSize
-		if p.ctrl {
-			kind, size = "brad", bradSize
-		}
-		id := e.pieceAt(p.uv)
-		if id == 0 {
-			e.msg = kind + "s go on a piece"
-			return
-		}
-		before := e.snapshot()
-		pc := e.piece(id)
-		pc.pc.Decor = append(pc.pc.Decor, clothing.Decoration{Kind: kind, UV: p.uv, Size: size})
-		if e.mirror {
-			if q, ok := e.surf.MirrorUV(p.uv); ok {
-				if tid := e.pieceAt(q); tid != 0 {
-					t := e.piece(tid)
-					t.pc.Decor = append(t.pc.Decor, clothing.Decoration{Kind: kind, UV: q, Size: size})
-				}
-			}
-		}
-		e.pushUndo(before)
-		e.modified, e.redraw = true, true
-		e.msg = kind + " placed"
-	case p.rightPressed:
-		for _, q := range e.pieces {
-			for i, d := range q.pc.Decor {
-				if dist2(d.UV, p.uv) <= max(snapPx/e.scale, d.Size*uvPerMeter/2) {
-					before := e.snapshot()
-					q.pc.Decor = slices.Delete(q.pc.Decor, i, i+1)
-					e.pushUndo(before)
-					e.modified, e.redraw = true, true
-					e.msg = d.Kind + " removed"
-					return
-				}
-			}
-		}
-	}
-}
-
 // key handles a key that only the editor uses; Enter, Backspace and Esc
 // act on the piece being drawn.
 func (e *editor) enter() {
-	if e.tool == toolPiece {
+	switch {
+	case e.tool == toolPiece:
 		e.closeDraft()
+	case len(e.trace) > 0:
+		e.finishTrace(false)
 	}
 }
 
 func (e *editor) backspace() {
 	if e.tool == toolPiece && len(e.draft) > 0 {
 		e.draft = e.draft[:len(e.draft)-1]
+		e.redraw = true
+		return
+	}
+	if len(e.trace) > 0 {
+		e.trace = e.trace[:len(e.trace)-1]
 		e.redraw = true
 		return
 	}
@@ -1333,6 +1401,9 @@ func (e *editor) escape() {
 	case len(e.draft) > 0:
 		e.draft = nil
 		e.msg = "piece abandoned"
+	case len(e.trace) > 0:
+		e.trace = nil
+		e.msg = "new edges abandoned"
 	case e.drag != nil:
 		e.restore(e.dragFrom)
 		e.drag, e.dragFrom = nil, nil
@@ -1345,9 +1416,10 @@ func (e *editor) escape() {
 
 // --- Snapping and seams ---
 
-// snap moves uv to what is near it, within snapPx: in order, an outline
-// point (except those in skip) or a draft point, a seam partner of one, an
-// island border vertex, an outline edge, an island border edge.
+// snap moves uv to what is near it, within snapPx: in order, an outline or
+// line point (except those in skip) or a draft or trace point, a seam
+// partner of one, an island border vertex, an outline edge or line
+// segment, an island border edge.
 func (e *editor) snap(uv [2]float64, skip []dragRef) ([2]float64, string) {
 	r := snapPx / e.scale
 	best, bd := uv, r
@@ -1360,13 +1432,16 @@ func (e *editor) snap(uv [2]float64, skip []dragRef) ([2]float64, string) {
 	}
 	found := false
 	for _, p := range e.pieces {
-		for i, q := range p.out.Poly {
-			if !slices.Contains(skip, dragRef{p.id, i}) {
+		p.eachPoint(func(d dragRef, q [2]float64) {
+			if !slices.Contains(skip, d) {
 				found = try(q) || found
 			}
-		}
+		})
 	}
 	for _, q := range e.draft {
+		found = try(q) || found
+	}
+	for _, q := range e.trace {
 		found = try(q) || found
 	}
 	if found {
@@ -1394,13 +1469,11 @@ func (e *editor) snap(uv [2]float64, skip []dragRef) ([2]float64, string) {
 		return best, "border vertex"
 	}
 	for _, p := range e.pieces {
-		poly := p.out.Poly
-		for i := range poly {
-			if slices.Contains(skip, dragRef{p.id, i}) || slices.Contains(skip, dragRef{p.id, (i + 1) % len(poly)}) {
-				continue
+		p.eachSeg(func(a, b dragRef, pa, pb [2]float64) {
+			if !slices.Contains(skip, a) && !slices.Contains(skip, b) {
+				found = try(closestOnSeg(pa, pb, uv)) || found
 			}
-			found = try(closestOnSeg(poly[i], poly[(i+1)%len(poly)], uv)) || found
-		}
+		})
 	}
 	if found {
 		return best, "edge"
@@ -1525,27 +1598,70 @@ func deletePoint(o *clothing.Outline, i int) {
 	}
 }
 
-// simplify drops outline points where the outline runs straight on and
-// both edges are stitched alike (a meshed piece's border has a point at
-// every triangle).
+// simplify drops outline and line points where the outline or line runs
+// straight on and both edges are stitched alike (a meshed piece's border
+// has a point at every triangle), keeping the points where lines meet.
 func simplify(o clothing.Outline) clothing.Outline {
+	// joint reports whether a line other than skip has a point at p.
+	joint := func(p [2]float64, skip int) bool {
+		for l, ln := range o.Lines {
+			if l != skip && slices.ContainsFunc(ln.Pts, func(q [2]float64) bool { return dist2(p, q) < sameUV }) {
+				return true
+			}
+		}
+		return false
+	}
 	for changed := true; changed && len(o.Poly) > 3; {
 		changed = false
 		n := len(o.Poly)
 		for i := range n {
 			prev, next := (i+n-1)%n, (i+1)%n
-			a, p, b := o.Poly[prev], o.Poly[i], o.Poly[next]
-			ab := sub2(b, a)
-			l := math.Hypot(ab[0], ab[1])
-			cr := (p[0]-a[0])*ab[1] - (p[1]-a[1])*ab[0]
-			if l > 0 && math.Abs(cr)/l < 1e-9 && dot2(sub2(p, a), ab) > 0 && dot2(sub2(b, p), ab) > 0 && o.Stitched[prev] == o.Stitched[i] && o.BareAt(prev) == o.BareAt(i) {
+			if straight(o.Poly[prev], o.Poly[i], o.Poly[next]) && o.Stitched[prev] == o.Stitched[i] && o.BareAt(prev) == o.BareAt(i) && !joint(o.Poly[i], -1) {
 				deletePoint(&o, i)
 				changed = true
 				break
 			}
 		}
 	}
+	for l := range o.Lines {
+		ln := o.Lines[l].Clone()
+		for changed := true; changed; {
+			changed = false
+			for i := 1; i < len(ln.Pts)-1; i++ {
+				if straight(ln.Pts[i-1], ln.Pts[i], ln.Pts[i+1]) && ln.Stitched[i-1] == ln.Stitched[i] &&
+					ln.BareAt(i-1, 0) == ln.BareAt(i, 0) && ln.BareAt(i-1, 1) == ln.BareAt(i, 1) && !joint(ln.Pts[i], l) {
+					deleteLinePoint(&ln, i)
+					changed = true
+					break
+				}
+			}
+		}
+		o.Lines[l] = ln
+	}
 	return o
+}
+
+// straight reports whether p lies on the segment from a to b, between
+// them.
+func straight(a, p, b [2]float64) bool {
+	ab := sub2(b, a)
+	l := math.Hypot(ab[0], ab[1])
+	cr := (p[0]-a[0])*ab[1] - (p[1]-a[1])*ab[0]
+	return l > 0 && math.Abs(cr)/l < 1e-9 && dot2(sub2(p, a), ab) > 0 && dot2(sub2(b, p), ab) > 0
+}
+
+// deleteLinePoint removes point i of l: the segment before it takes the
+// place of both segments at it (an end takes its segment with it).
+func deleteLinePoint(l *clothing.Line, i int) {
+	seg := i // the segment after point i goes
+	if i == len(l.Pts)-1 {
+		seg = i - 1
+	}
+	l.Pts = slices.Delete(l.Pts, i, i+1)
+	l.Stitched = slices.Delete(l.Stitched, seg, seg+1)
+	if l.Bare != nil {
+		l.Bare = slices.Delete(l.Bare, seg, seg+1)
+	}
 }
 
 func triCentroid(pc *clothing.Piece, ti int) [2]float64 {
@@ -1670,10 +1786,18 @@ func (e *editor) statusLines(compile string) []string {
 			lines = append(lines, fmt.Sprintf("  %d points placed", len(e.draft)))
 		}
 	case toolEdit:
+		if len(e.trace) > 0 {
+			lines = append(lines,
+				fmt.Sprintf("  New edges: %d points", len(e.trace)),
+				"  Click to add a point; a click on a piece's outline or line finishes",
+				"  Enter or right-click stops here, Backspace takes the last point back, Esc cancels")
+			break
+		}
 		lines = append(lines,
 			"  Click a piece to select it",
 			"  Drag a point to move it (shared points move together)",
-			"  Ctrl+click an edge to add a point",
+			"  Ctrl+click a point or an edge to start new edges, click to add more, and click on the piece again to finish (Enter or right-click stops anywhere, Esc cancels): inside a piece they make a line the mesh follows, which can be stitched; outside, from one point of the outline to another, they extend the piece with a new panel",
+			"  Ctrl+click an edge twice to add a point to it",
 			"  Delete removes the point under the pointer, or the piece",
 			"  M gives the selected piece the next material")
 	case toolRelax:
@@ -1687,14 +1811,16 @@ func (e *editor) statusLines(compile string) []string {
 			"  Right-click picks the material under the pointer")
 	case toolStitch:
 		lines = append(lines,
-			"  Click an edge to stitch it; on a seam between two pieces, click again for thread only on the side you clicked, again for the other side only, again to unstitch",
+			"  Click an edge or a line to stitch it; on a seam between two pieces, or a line, click again for thread only on the side you clicked, again for the other side only, again to unstitch",
 			"  Drag from one point of a piece's outline to another to sew a seam across it: the piece splits in two there",
 			"  Stitched edges get thread on the body, and a raised seam where two pieces meet")
 	case toolDecor:
 		lines = append(lines,
 			"  Click on a piece to place a rivet",
 			"  Ctrl+click places a brad",
-			"  Right-click removes one")
+			"  Drag one to move it",
+			"  Right-click removes one",
+			"  In mirror mode, the mirror image follows")
 	}
 	lines = append(lines,
 		"Tools:",

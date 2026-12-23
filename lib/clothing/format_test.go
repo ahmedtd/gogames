@@ -24,7 +24,8 @@ func samplePattern() *Pattern {
 				TriMat:   []uint16{0, 1},
 				Relax:    []bool{false, true},
 				Stitched: [][2]int32{{0, 2}, {0, 1}},
-				Bare:     [][2]int32{{0, 1}},
+				Bare:     [][2]int32{{0, 1}, {2, 0}},
+				Lines:    [][2]int32{{0, 2}},
 				Decor:    []Decoration{{Kind: "rivet", UV: [2]float64{0.35, 0.55}, Size: 0.006}},
 			},
 			{

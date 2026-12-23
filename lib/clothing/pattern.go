@@ -45,10 +45,16 @@ type Piece struct {
 	// Stitched lists stitched edges as vertex pairs; each must be an edge
 	// of Tris.
 	Stitched [][2]int32
-	// Bare lists stitched edges whose thread does not show on this
-	// piece's side: on a seam between two pieces, the thread can be on
-	// one side only. Each must be in Stitched.
-	Bare  [][2]int32
+	// Bare lists stitched edges whose thread does not show on one side:
+	// the side on the left of e[0] to e[1]. On a border edge that is
+	// this piece's side whichever way it runs; on a seam between two
+	// pieces, the thread can be on one side only. Each must be in
+	// Stitched.
+	Bare [][2]int32
+	// Lines lists the piece's interior lines (Outline.Lines) as the
+	// triangle edges along them: detail the mesh keeps, stitched where
+	// they are in Stitched.
+	Lines [][2]int32
 	Decor []Decoration
 }
 
@@ -131,6 +137,11 @@ func (pc *Piece) validate(nmat int) error {
 	for _, e := range pc.Bare {
 		if !stitched[[2]int32{min(e[0], e[1]), max(e[0], e[1])}] {
 			return fmt.Errorf("bare edge %d-%d is not stitched", e[0], e[1])
+		}
+	}
+	for _, e := range pc.Lines {
+		if !edges[[2]int32{min(e[0], e[1]), max(e[0], e[1])}] {
+			return fmt.Errorf("line edge %d-%d is not a triangle edge", e[0], e[1])
 		}
 	}
 	for di, d := range pc.Decor {

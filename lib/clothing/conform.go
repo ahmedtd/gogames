@@ -161,9 +161,21 @@ func flatten(p *Pattern) (*flatPattern, error) {
 		for i, uv := range pc.UV {
 			vid[i] = weld(uv)
 		}
+		// A bare edge is bare on its left. A border edge has the piece on
+		// one side only, so it is bare there whichever way it runs.
+		uses := map[[2]int32]int{}
+		for _, t := range pc.Tris {
+			for k := range 3 {
+				uses[edgeKey(t[k], t[(k+1)%3])]++
+			}
+		}
 		bare := map[[2]int32]bool{}
 		for _, e := range pc.Bare {
-			bare[edgeKey(vid[e[0]], vid[e[1]])] = true
+			a, b := vid[e[0]], vid[e[1]]
+			bare[[2]int32{a, b}] = true
+			if uses[edgeKey(e[0], e[1])] == 1 {
+				bare[[2]int32{b, a}] = true
+			}
 		}
 		for ti, t := range pc.Tris {
 			if !geom[pc.TriMat[ti]] {
@@ -178,7 +190,7 @@ func flatten(p *Pattern) (*flatPattern, error) {
 				w[1], w[2] = w[2], w[1]
 			}
 			for k := range 3 {
-				if bare[edgeKey(w[k], w[(k+1)%3])] {
+				if bare[[2]int32{w[k], w[(k+1)%3]}] {
 					f.bare[[2]int32{w[k], w[(k+1)%3]}] = true
 				}
 			}
