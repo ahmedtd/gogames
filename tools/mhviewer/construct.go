@@ -1,0 +1,338 @@
+package main
+
+// Wiring for the construction mode (see editor.go): the split layout,
+// input, the background conform, and picking UV points on the 3D body.
+
+import (
+	"fmt"
+	"log"
+	"math"
+	"time"
+
+	"github.com/ahmedtd/gogames/lib/clothing"
+	"github.com/gogpu/gogpu"
+	"github.com/gogpu/gogpu/input"
+)
+
+// construction is the viewer's construction mode state.
+type construction struct {
+	on   bool
+	ed   *editor
+	view uvView
+	tex  *gogpu.Texture
+	// slot is the edited garment's index in the wardrobe, or -1 before
+	// its first conform.
+	slot int
+
+	compiling bool
+	results   chan compileResult
+	status    string
+
+	pan          bool // a middle- or right-drag pan of the UV view
+	lastX, lastY float32
+	// fromBody is set while the pointer drives the editor from the 3D
+	// view (shift held).
+	fromBody bool
+}
+
+type compileResult struct {
+	p   *clothing.Pattern
+	gs  []*clothing.Garment
+	err error
+	dur time.Duration
+}
+
+// openEditor starts the editor on path, conformed to the current skin's
+// surface.
+func (v *viewer) openEditor(path string) error {
+	ed, err := newEditor(v.wear.surfaces[v.skin], path)
+	if err != nil {
+		return err
+	}
+	v.con.ed = ed
+	v.con.slot = -1
+	v.con.results = make(chan compileResult, 1)
+	v.con.view.tex = v.skinTex
+	return nil
+}
+
+// layout returns the 3D viewport and the UV view's left edge and width (0
+// outside construction mode).
+func (v *viewer) layout(fbW, fbH int) (vp viewport, uvX, uvW int) {
+	w := fbW - v.panel.width()
+	if !v.con.on || v.con.ed == nil {
+		return viewport{0, 0, float32(w), float32(fbH)}, w, 0
+	}
+	left := w * 2 / 5
+	return viewport{0, 0, float32(left), float32(fbH)}, left, w - left
+}
+
+// compileGarment conforms the edited garment again after a change, on
+// another goroutine, and installs the result when it is done.
+func (v *viewer) compileGarment() error {
+	c := &v.con
+	if c.ed == nil {
+		return nil
+	}
+	select {
+	case r := <-c.results:
+		c.compiling = false
+		if r.err != nil {
+			c.status = "conform failed: " + r.err.Error()
+			break
+		}
+		if c.slot < 0 {
+			c.slot = v.wear.add(r.p, r.gs)
+		} else {
+			v.wear.set(c.slot, r.p, r.gs)
+		}
+		if err := v.wear.syncMeshes(v.gpu); err != nil {
+			return err
+		}
+		g := r.gs[v.skin]
+		c.status = fmt.Sprintf("conformed: %d tris in %.0f ms", len(g.Tris), r.dur.Seconds()*1000)
+		if g.Stats.Dropped > 0 {
+			c.status += fmt.Sprintf(", %d dropped", g.Stats.Dropped)
+		}
+		v.setSkin(v.skin)
+		v.requestMorph()
+	default:
+	}
+	if c.ed.changed && !c.compiling {
+		c.ed.changed = false
+		c.compiling = true
+		p := c.ed.pattern()
+		w := v.wear
+		go func() {
+			start := time.Now()
+			var r compileResult
+			r.p = p
+			if len(p.Pieces) == 0 {
+				for _, s := range w.surfaces {
+					r.gs = append(r.gs, &clothing.Garment{Name: p.Name, Surface: s, Covered: make([]bool, len(s.Tris))})
+				}
+			} else {
+				r.gs, r.err = w.conform(p)
+			}
+			r.dur = time.Since(start)
+			c.results <- r
+		}()
+		c.status = "conforming..."
+	}
+	return nil
+}
+
+// drawUV renders the UV view and draws it at x.
+func (v *viewer) drawUV(dc *gogpu.Context, x, w, h int) error {
+	c := &v.con
+	if c.ed == nil || w <= 0 {
+		return nil
+	}
+	sized := c.view.w != w || c.view.h != h
+	c.view.resize(w, h)
+	c.ed.scale = c.view.scale
+	if sized || c.ed.redraw || c.tex == nil || c.view.backGen != c.view.texGen {
+		c.view.draw(c.ed)
+		c.ed.redraw = false
+		if c.tex != nil && (c.tex.Width() != w || c.tex.Height() != h) {
+			c.tex.Destroy()
+			c.tex = nil
+		}
+		if c.tex == nil {
+			t, err := dc.Renderer().NewTextureFromRGBA(w, h, c.view.img.Pix)
+			if err != nil {
+				return err
+			}
+			c.tex = t
+		} else if err := c.tex.UpdateData(c.view.img.Pix); err != nil {
+			return err
+		}
+	}
+	return dc.DrawTextureEx(c.tex, gogpu.DrawTextureOptions{X: float32(x), Y: 0, Alpha: 1})
+}
+
+// handleConstructInput feeds the editor: the pointer over the UV view, or
+// over the body with shift held, and the editor's keys. It reports whether
+// it took the pointer (so the 3D view should not orbit).
+func (v *viewer) handleConstructInput(ms *input.MouseState, kb *input.KeyboardState, mx, my float32, wheel float32, vp viewport, uvX, uvW int) bool {
+	c := &v.con
+	e := c.ed
+	inUV := int(mx) >= uvX && int(mx) < uvX+uvW
+	in3D := mx >= vp.x && mx < vp.x+vp.w
+	shift := kb.Modifier(input.ModShift)
+	dx, dy := mx-c.lastX, my-c.lastY
+	c.lastX, c.lastY = mx, my
+
+	ptr := edPointer{
+		left:         ms.Pressed(input.MouseButtonLeft),
+		right:        ms.Pressed(input.MouseButtonRight),
+		leftPressed:  ms.JustPressed(input.MouseButtonLeft),
+		leftReleased: ms.JustReleased(input.MouseButtonLeft),
+		rightPressed: ms.JustPressed(input.MouseButtonRight),
+		rightRelease: ms.JustReleased(input.MouseButtonRight),
+		ctrl:         kb.Modifier(input.ModControl),
+		alt:          kb.Modifier(input.ModAlt),
+	}
+	took := false
+	usesRight := e.tool == toolRelax || e.tool == toolMaterial || e.tool == toolDecor
+	switch {
+	case c.pan:
+		c.view.pan(float64(dx), float64(dy))
+		e.redraw = true
+		if !ms.Pressed(input.MouseButtonMiddle) && !ms.Pressed(input.MouseButtonRight) {
+			c.pan = false
+		}
+		return true
+	case inUV:
+		if ms.JustPressed(input.MouseButtonMiddle) || (!usesRight && ms.JustPressed(input.MouseButtonRight)) {
+			c.pan = true
+			return true
+		}
+		if wheel != 0 {
+			c.view.zoom(math.Pow(1.15, float64(wheel)), float64(int(mx)-uvX), float64(my))
+			e.redraw = true
+		}
+		ptr.uv, ptr.ok = c.view.toUV(float64(int(mx)-uvX)+0.5, float64(my)+0.5), true
+		took = true
+	case in3D && (shift || c.fromBody && (ptr.left || ptr.right)):
+		ptr.uv, ptr.ok = v.pickUV(float64(mx), float64(my), vp)
+		c.fromBody = ptr.left || ptr.right || ptr.leftPressed || ptr.rightPressed
+		took = ptr.ok || c.fromBody
+	}
+	if !took {
+		// Finish strokes and drags when the pointer leaves.
+		ptr.ok = false
+	}
+	if !ptr.left && !ptr.right {
+		c.fromBody = false
+	}
+	e.scale = c.view.scale
+	e.pointer(ptr)
+	return took
+}
+
+// editorKeys handles the editor's keys.
+func (v *viewer) editorKeys(kb *input.KeyboardState) {
+	e := v.con.ed
+	ctrl := kb.Modifier(input.ModControl)
+	switch {
+	case ctrl && kb.JustPressed(input.KeyZ) && kb.Modifier(input.ModShift), ctrl && kb.JustPressed(input.KeyY):
+		e.redoEdit()
+	case ctrl && kb.JustPressed(input.KeyZ):
+		e.undoEdit()
+	case ctrl && kb.JustPressed(input.KeyS):
+		if err := e.save(); err != nil {
+			e.msg = "save failed: " + err.Error()
+		}
+		e.redraw = true
+	case ctrl:
+	case kb.JustPressed(input.KeyN):
+		e.setTool(toolPiece)
+	case kb.JustPressed(input.KeyE):
+		e.setTool(toolEdit)
+	case kb.JustPressed(input.KeyR):
+		e.setTool(toolRelax)
+	case kb.JustPressed(input.KeyA):
+		e.setTool(toolMaterial)
+	case kb.JustPressed(input.KeyS):
+		e.setTool(toolStitch)
+	case kb.JustPressed(input.KeyD):
+		e.setTool(toolDecor)
+	case kb.JustPressed(input.KeyTab):
+		e.setTool((e.tool + 1) % numTools)
+	case kb.JustPressed(input.KeyM):
+		e.cycleMaterial()
+	case kb.JustPressed(input.KeyX):
+		e.toggleMirror()
+	case kb.JustPressed(input.KeyY):
+		e.mirrorSelected()
+	case kb.JustPressed(input.KeyComma):
+		e.scaleEdge(1 / edgeStep)
+	case kb.JustPressed(input.KeyPeriod):
+		e.scaleEdge(edgeStep)
+	case kb.JustPressed(input.KeyLeftBracket):
+		e.scaleBrush(1 / brushStep)
+	case kb.JustPressed(input.KeyRightBracket):
+		e.scaleBrush(brushStep)
+	case kb.JustPressed(input.KeyEnter), kb.JustPressed(input.KeyNumpadEnter):
+		e.enter()
+	case kb.JustPressed(input.KeyBackspace), kb.JustPressed(input.KeyDelete):
+		e.backspace()
+	case kb.JustPressed(input.KeyEscape):
+		e.escape()
+	case kb.JustPressed(input.KeyF):
+		v.con.view.fit()
+		e.redraw = true
+	}
+}
+
+// constructKeys are the global keys that still work in construction mode.
+var constructKeys = []input.Key{input.Key1, input.Key3, input.Key7, input.KeySpace, input.KeyK, input.KeyW, input.KeyC}
+
+// pickUV casts the pointer ray at the shown skin and returns the UV point
+// it hits first.
+func (v *viewer) pickUV(x, y float64, vp viewport) ([2]float64, bool) {
+	if v.skin >= len(v.posed) || v.posed[v.skin] == nil {
+		return [2]float64{}, false
+	}
+	verts := v.posed[v.skin]
+	s := v.wear.surfaces[v.skin]
+	eye, dir := v.cam.ray(x, y, vp)
+	best, bt := -1, math.Inf(1)
+	var bb [3]float64
+	for ti, t := range s.Tris {
+		a, b, c := v3(verts[t[0]]), v3(verts[t[1]]), v3(verts[t[2]])
+		if d, u, w, ok := rayTri(eye, dir, a, b, c); ok && d < bt {
+			best, bt, bb = ti, d, [3]float64{1 - u - w, u, w}
+		}
+	}
+	if best < 0 {
+		return [2]float64{}, false
+	}
+	return s.UVAt(best, bb), true
+}
+
+// rayTri intersects a ray with triangle abc (Möller–Trumbore), either
+// side, returning the distance and the barycentrics of b and c.
+func rayTri(o, d, a, b, c v3) (t, u, w float64, ok bool) {
+	e1, e2 := b.sub(a), c.sub(a)
+	p := d.cross(e2)
+	det := e1.dot(p)
+	if math.Abs(det) < 1e-12 {
+		return 0, 0, 0, false
+	}
+	inv := 1 / det
+	s := o.sub(a)
+	if u = s.dot(p) * inv; u < 0 || u > 1 {
+		return 0, 0, 0, false
+	}
+	q := s.cross(e1)
+	if w = d.dot(q) * inv; w < 0 || u+w > 1 {
+		return 0, 0, 0, false
+	}
+	if t = e2.dot(q) * inv; t <= 0 {
+		return 0, 0, 0, false
+	}
+	return t, u, w, true
+}
+
+// toggleConstruct enters or leaves construction mode.
+func (v *viewer) toggleConstruct() {
+	if v.con.ed == nil {
+		if err := v.openEditor(v.editPath); err != nil {
+			log.Printf("construction mode: %v", err)
+			return
+		}
+	}
+	v.con.on = !v.con.on
+	v.con.ed.redraw = true
+	v.panel.dirty = true
+}
+
+// constructSkin follows a skin change.
+func (v *viewer) constructSkin() {
+	if v.con.ed != nil {
+		v.con.ed.setSurface(v.wear.surfaces[v.skin])
+		v.con.view.backdrop = nil
+	}
+}

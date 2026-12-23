@@ -1,0 +1,352 @@
+package main
+
+import (
+	"math"
+	"os"
+	"path/filepath"
+	"slices"
+	"sync"
+	"testing"
+
+	"github.com/ahmedtd/gogames/lib/clothing"
+	mh "github.com/ahmedtd/gogames/lib/makehuman"
+)
+
+var (
+	edSurfOnce sync.Once
+	edSurf     *clothing.Surface
+	edSurfSkip string
+	edSurfErr  error
+)
+
+// femaleSurface loads the default skin's surface once, skipping when the
+// MakeHuman assets are missing.
+func femaleSurface(t *testing.T) *clothing.Surface {
+	t.Helper()
+	edSurfOnce.Do(func() {
+		dir, err := mh.FindDataDir()
+		if err != nil {
+			edSurfSkip = err.Error()
+			return
+		}
+		if b, err := os.ReadFile(dir + "/3dobjs/base.obj"); err != nil || len(b) < 1000 {
+			edSurfSkip = "MakeHuman base mesh missing or not fetched from Git LFS"
+			return
+		}
+		m, err := mh.Load(dir)
+		if err != nil {
+			edSurfErr = err
+			return
+		}
+		p, err := mh.LoadProxy(mh.ProxyMeshPath(dir, clothing.DefaultSkin))
+		if err != nil {
+			edSurfErr = err
+			return
+		}
+		edSurf, edSurfErr = clothing.ProxySurface(m, p)
+	})
+	if edSurfSkip != "" {
+		t.Skip(edSurfSkip)
+	}
+	if edSurfErr != nil {
+		t.Fatal(edSurfErr)
+	}
+	return edSurf
+}
+
+func testEditor(t *testing.T) *editor {
+	t.Helper()
+	e, err := newEditor(femaleSurface(t), filepath.Join(t.TempDir(), "test.garment"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return e
+}
+
+// click presses and releases the left button at uv.
+func click(e *editor, uv [2]float64, ctrl bool) {
+	e.pointer(edPointer{uv: uv, ok: true, left: true, leftPressed: true, ctrl: ctrl})
+	e.pointer(edPointer{uv: uv, ok: true, leftReleased: true, ctrl: ctrl})
+}
+
+// drag moves the left button from a to b in steps.
+func drag(e *editor, a, b [2]float64) {
+	e.pointer(edPointer{uv: a, ok: true, left: true, leftPressed: true})
+	for i := 1; i <= 5; i++ {
+		e.pointer(edPointer{uv: lerp2v(a, b, float64(i)/5), ok: true, left: true})
+	}
+	e.pointer(edPointer{uv: b, ok: true, leftReleased: true})
+}
+
+// drawPiece draws a polygon with the piece tool, closing it by clicking
+// the first point.
+func drawPiece(t *testing.T, e *editor, pts ...[2]float64) *edPiece {
+	t.Helper()
+	e.setTool(toolPiece)
+	n := len(e.pieces)
+	for _, p := range pts {
+		click(e, p, false)
+	}
+	click(e, pts[0], false)
+	if len(e.pieces) <= n {
+		t.Fatalf("drawing %v: no piece (%s)", pts, e.msg)
+	}
+	return e.pieces[n]
+}
+
+func uvRect(u0, v0, u1, v1 float64) [][2]float64 {
+	return [][2]float64{{u0, v0}, {u1, v0}, {u1, v1}, {u0, v1}}
+}
+
+func TestEditorDrawAndUndo(t *testing.T) {
+	e := testEditor(t)
+	p := drawPiece(t, e, uvRect(0.36, 0.62, 0.40, 0.66)...)
+	if len(p.pc.Tris) < 20 || e.sel != p.id || !e.changed {
+		t.Fatalf("piece: %d tris, selected %d, changed %v", len(p.pc.Tris), e.sel, e.changed)
+	}
+	if clothing.PolygonArea(p.out.Poly) <= 0 {
+		t.Error("outline is not counter-clockwise")
+	}
+
+	// A click near a corner snaps to it exactly.
+	e.setTool(toolPiece)
+	near := [2]float64{0.40 + 2/e.scale, 0.62 - 1/e.scale}
+	click(e, near, false)
+	if e.draft[0] != ([2]float64{0.40, 0.62}) {
+		t.Errorf("snapped to %v", e.draft[0])
+	}
+	e.escape()
+
+	// Drag a corner, undo, redo.
+	e.setTool(toolEdit)
+	to := [2]float64{0.405, 0.615}
+	drag(e, [2]float64{0.40, 0.62}, to)
+	if !slices.Contains(e.pieces[0].out.Poly, to) {
+		t.Fatalf("after drag: %v", e.pieces[0].out.Poly)
+	}
+	e.undoEdit()
+	if !slices.Contains(e.pieces[0].out.Poly, [2]float64{0.40, 0.62}) {
+		t.Fatalf("after undo: %v", e.pieces[0].out.Poly)
+	}
+	e.redoEdit()
+	if !slices.Contains(e.pieces[0].out.Poly, to) {
+		t.Fatalf("after redo: %v", e.pieces[0].out.Poly)
+	}
+
+	// A drag that crosses the outline over itself is undone.
+	drag(e, to, [2]float64{0.38, 0.70})
+	if !slices.Contains(e.pieces[0].out.Poly, to) {
+		t.Errorf("invalid drag kept: %v (%s)", e.pieces[0].out.Poly, e.msg)
+	}
+
+	// Ctrl+click on an edge adds a point; Delete over it removes it.
+	click(e, [2]float64{0.36, 0.64}, true)
+	if n := len(e.pieces[0].out.Poly); n != 5 {
+		t.Fatalf("after split: %d points", n)
+	}
+	e.pointer(edPointer{uv: [2]float64{0.36, 0.64}, ok: true})
+	e.backspace()
+	if n := len(e.pieces[0].out.Poly); n != 4 {
+		t.Fatalf("after delete: %d points", n)
+	}
+}
+
+func TestEditorSharedEdges(t *testing.T) {
+	e := testEditor(t)
+	a := drawPiece(t, e, uvRect(0.36, 0.62, 0.40, 0.66)...)
+	// The second piece snaps onto the first's corners.
+	b := drawPiece(t, e, [2]float64{0.36, 0.66}, [2]float64{0.40, 0.66}, [2]float64{0.40, 0.69}, [2]float64{0.36, 0.69})
+	if a.overlap || b.overlap {
+		t.Fatal("touching pieces flagged as overlapping")
+	}
+	// Moving the shared corner moves both pieces.
+	e.setTool(toolEdit)
+	to := [2]float64{0.402, 0.664}
+	drag(e, [2]float64{0.40, 0.66}, to)
+	if !slices.Contains(a.out.Poly, to) || !slices.Contains(e.piece(b.id).out.Poly, to) {
+		t.Fatalf("shared corner: %v / %v", e.piece(a.id).out.Poly, e.piece(b.id).out.Poly)
+	}
+	// Stitching the shared edge stitches it on both.
+	e.setTool(toolStitch)
+	click(e, lerp2v([2]float64{0.36, 0.66}, to, 0.5), false)
+	for _, p := range e.pieces {
+		if !slices.Contains(p.out.Stitched, true) || len(p.pc.Stitched) == 0 {
+			t.Errorf("piece %d not stitched: %v", p.id, p.out.Stitched)
+		}
+	}
+	// Splitting the shared edge splits both.
+	e.setTool(toolEdit)
+	click(e, lerp2v([2]float64{0.36, 0.66}, to, 0.25), true)
+	for _, p := range e.pieces {
+		if len(p.out.Poly) != 5 {
+			t.Errorf("piece %d: %d points after split", p.id, len(p.out.Poly))
+		}
+	}
+	// An overlapping piece is flagged.
+	c := drawPiece(t, e, uvRect(0.37, 0.63, 0.39, 0.65)...)
+	if !c.overlap {
+		t.Error("overlap not flagged")
+	}
+	e.undoEdit()
+
+	// The garment conforms.
+	g, err := clothing.Conform(e.pattern(), e.surf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(g.Tris) == 0 {
+		t.Fatal("no triangles")
+	}
+}
+
+func TestEditorMirror(t *testing.T) {
+	e := testEditor(t)
+	p := drawPiece(t, e, uvRect(0.40, 0.62, 0.43, 0.65)...)
+	e.mirrorSelected()
+	tw := e.piece(p.twin)
+	if tw == nil {
+		t.Fatalf("no twin: %s", e.msg)
+	}
+	check := func() {
+		t.Helper()
+		for _, q := range p.out.Poly {
+			m, _ := e.surf.MirrorUV(q)
+			if !slices.ContainsFunc(tw.out.Poly, func(r [2]float64) bool { return dist2(r, m) < 1e-9 }) {
+				t.Fatalf("mirror of %v (%v) not in twin %v", q, m, tw.out.Poly)
+			}
+		}
+	}
+	check()
+	e.setTool(toolEdit)
+	drag(e, [2]float64{0.43, 0.65}, [2]float64{0.435, 0.66})
+	tw = e.piece(p.twin)
+	p = e.piece(p.id)
+	check()
+
+	// A piece across the centre line is its own mirror.
+	c := drawPiece(t, e, uvRect(0.37, 0.55, 0.39, 0.58)...)
+	e.sel = c.id
+	e.mirrorSelected()
+	if c.twin != 0 {
+		t.Error("centre piece mirrored")
+	}
+
+	// Mirror mode draws twins.
+	e.toggleMirror()
+	d := drawPiece(t, e, uvRect(0.41, 0.50, 0.43, 0.52)...)
+	if e.piece(d.twin) == nil {
+		t.Error("mirror mode drew no twin")
+	}
+}
+
+func TestEditorSeamPartner(t *testing.T) {
+	e := testEditor(t)
+	for i, s := range e.borders {
+		if s.partner < 0 {
+			continue
+		}
+		mid := lerp2v(s.a, s.b, 0.3)
+		got, ok := e.partnerOf(mid)
+		o := e.borders[s.partner]
+		if !ok {
+			t.Fatalf("border %d: no partner", i)
+		}
+		// mid may also lie on a neighbour sharing an end; it must lie on
+		// some partner edge.
+		if segDist2(o.a, o.b, got) > 1e-9 && !slices.ContainsFunc(e.borders, func(b borderSeg) bool { return segDist2(b.a, b.b, got) < 1e-9 }) {
+			t.Fatalf("border %d: partner %v is not on a border", i, got)
+		}
+		if i > 50 {
+			break
+		}
+	}
+	// A piece corner on a border snaps its partner on the other island.
+	s := e.borders[0]
+	for _, b := range e.borders {
+		if b.partner >= 0 && dist2(b.a, b.b) > 0.01 {
+			s = b
+			break
+		}
+	}
+	at := lerp2v(s.a, s.b, 0.5)
+	e.scale = 20000 // so the border's ends are out of snapping reach
+	e.setTool(toolPiece)
+	click(e, at, false)
+	o := e.borders[s.partner]
+	want := lerp2v(o.a, o.b, 0.5)
+	e.pointer(edPointer{uv: [2]float64{want[0] + 1/e.scale, want[1]}, ok: true})
+	if e.hoverKind != "seam partner" || dist2(e.hover, want) > 1e-9 {
+		t.Errorf("hover %v (%s), want the partner %v", e.hover, e.hoverKind, want)
+	}
+}
+
+func TestEditorBrushesAndSave(t *testing.T) {
+	e := testEditor(t)
+	p := drawPiece(t, e, uvRect(0.36, 0.62, 0.40, 0.66)...)
+	e.setTool(toolRelax)
+	e.pointer(edPointer{uv: [2]float64{0.38, 0.64}, ok: true, left: true, leftPressed: true})
+	e.pointer(edPointer{uv: [2]float64{0.38, 0.64}, ok: true, leftReleased: true})
+	n := 0
+	for _, r := range p.pc.Relax {
+		if r {
+			n++
+		}
+	}
+	if n == 0 {
+		t.Fatal("relax brush set nothing")
+	}
+	e.mat = 1
+	e.setTool(toolMaterial)
+	e.pointer(edPointer{uv: [2]float64{0.37, 0.63}, ok: true, left: true, leftPressed: true})
+	e.pointer(edPointer{uv: [2]float64{0.37, 0.63}, ok: true, leftReleased: true})
+	if !slices.Contains(e.piece(p.id).pc.TriMat, 1) {
+		t.Fatal("material brush set nothing")
+	}
+	// Relax survives a remesh that moves a far corner.
+	e.setTool(toolEdit)
+	drag(e, [2]float64{0.36, 0.62}, [2]float64{0.355, 0.615})
+	if !slices.Contains(e.piece(p.id).pc.Relax, true) {
+		t.Fatal("relax lost by the remesh")
+	}
+	e.setTool(toolDecor)
+	click(e, [2]float64{0.39, 0.65}, false)
+
+	if err := e.save(); err != nil {
+		t.Fatal(err)
+	}
+	f, err := newEditor(e.surf, e.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(f.pieces) != 1 {
+		t.Fatalf("reopened: %d pieces", len(f.pieces))
+	}
+	a, b := e.pieces[0], f.pieces[0]
+	if len(a.out.Poly) != len(b.out.Poly) || len(a.pc.Tris) != len(b.pc.Tris) || len(b.pc.Decor) != 1 {
+		t.Fatalf("reopened: %d points %d tris %d decor, want %d %d 1",
+			len(b.out.Poly), len(b.pc.Tris), len(b.pc.Decor), len(a.out.Poly), len(a.pc.Tris))
+	}
+	for _, q := range a.out.Poly {
+		if !slices.Contains(b.out.Poly, q) {
+			t.Fatalf("reopened outline %v lacks %v", b.out.Poly, q)
+		}
+	}
+	if math.Abs(b.out.Edge-a.out.Edge) > 0.5*a.out.Edge {
+		t.Errorf("reopened edge %g, want about %g", b.out.Edge, a.out.Edge)
+	}
+}
+
+func TestUVViewDraws(t *testing.T) {
+	e := testEditor(t)
+	drawPiece(t, e, uvRect(0.36, 0.62, 0.40, 0.66)...)
+	var v uvView
+	v.resize(400, 300)
+	v.zoom(4, 200, 150)
+	v.draw(e)
+	// Round trip.
+	uv := [2]float64{0.3, 0.7}
+	x, y := v.toPx(uv)
+	if got := v.toUV(x, y); dist2(got, uv) > 1e-12 {
+		t.Errorf("toUV(toPx(%v)) = %v", uv, got)
+	}
+}

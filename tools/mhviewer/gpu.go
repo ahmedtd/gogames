@@ -7,6 +7,7 @@ import (
 	"image"
 	"image/draw"
 	"math"
+	"slices"
 
 	"github.com/gogpu/gputypes"
 	"github.com/gogpu/wgpu"
@@ -39,6 +40,11 @@ type renderer struct {
 	depth          *wgpu.Texture
 	depthView      *wgpu.TextureView
 	depthW, depthH uint32
+
+	format gputypes.TextureFormat // of the frames drawn
+
+	frames int // drawn, for removeMesh
+	dead   []deadMesh
 }
 
 // material is the shading of one mesh: an sRGB texture times tint.
@@ -61,10 +67,12 @@ type gpuMesh struct {
 	overlay    bool // drawn after everything, through it
 	tex        *wgpu.Texture
 	texSize    image.Point
+	ubuf       *wgpu.Buffer
+	view       *wgpu.TextureView
 }
 
 func newRenderer(device *wgpu.Device, queue *wgpu.Queue, format gputypes.TextureFormat) (*renderer, error) {
-	r := &renderer{device: device, queue: queue, srgb: format.IsSrgb()}
+	r := &renderer{device: device, queue: queue, srgb: format.IsSrgb(), format: format}
 	var err error
 	if r.shader, err = device.CreateShaderModule(&wgpu.ShaderModuleDescriptor{Label: "mhviewer", WGSL: shaderWGSL}); err != nil {
 		return nil, fmt.Errorf("shader: %w", err)
@@ -206,6 +214,7 @@ func (r *renderer) addMesh(label string, nverts int, indices []uint32, mat mater
 	if err != nil {
 		return nil, err
 	}
+	m.ubuf = ubuf
 	var ub []byte
 	for _, x := range []float32{mat.tint[0], mat.tint[1], mat.tint[2], mat.tint[3], mat.alphaCutoff, mat.wrap, mat.spec, mat.shininess} {
 		ub = binary.LittleEndian.AppendUint32(ub, math.Float32bits(x))
@@ -229,6 +238,7 @@ func (r *renderer) addMesh(label string, nverts int, indices []uint32, mat mater
 	if err != nil {
 		return nil, err
 	}
+	m.view = view
 	if m.bindGroup, err = r.device.CreateBindGroup(&wgpu.BindGroupDescriptor{
 		Layout: r.materialBGL,
 		Entries: []wgpu.BindGroupEntry{
@@ -360,6 +370,37 @@ func (r *renderer) writeIndices(m *gpuMesh, indices []uint32) error {
 	}
 	m.nindex = uint32(len(indices))
 	return nil
+}
+
+// removeMesh stops drawing a mesh and frees it a few frames later, once
+// the GPU is surely done with it (see collect).
+func (r *renderer) removeMesh(m *gpuMesh) {
+	r.meshes = slices.DeleteFunc(r.meshes, func(x *gpuMesh) bool { return x == m })
+	r.dead = append(r.dead, deadMesh{m, r.frames + 3})
+}
+
+// collect counts a frame and frees removed meshes that are old enough.
+func (r *renderer) collect() {
+	r.frames++
+	r.dead = slices.DeleteFunc(r.dead, func(d deadMesh) bool {
+		if d.at > r.frames {
+			return false
+		}
+		m := d.m
+		m.bindGroup.Release()
+		m.view.Release()
+		m.tex.Release()
+		m.ubuf.Release()
+		m.vbuf.Release()
+		m.ibuf.Release()
+		return true
+	})
+}
+
+// deadMesh is a removed mesh to free at frame at.
+type deadMesh struct {
+	m  *gpuMesh
+	at int
 }
 
 func (r *renderer) uploadVertices(m *gpuMesh, b []byte) error {

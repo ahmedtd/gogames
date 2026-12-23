@@ -1,0 +1,151 @@
+package main
+
+import (
+	"bytes"
+	"flag"
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+
+	"github.com/ahmedtd/gogames/lib/clothing"
+)
+
+var update = flag.Bool("update", false, "rewrite the example garments in data/garments")
+
+const garmentsDir = "../../data/garments"
+
+// The front centre line of the torso in UV, at the chest.
+var frontCentre = [2]float64{0.381, 0.62}
+
+// islandEdges walks along v from the front centre to the main island's
+// ends, then up to overshoot further while no other island begins, so a
+// piece reaching them closes across the spine seam.
+func islandEdges(s *clothing.Surface, v, overshoot float64) (lo, hi float64) {
+	const step = 1e-4
+	ti, _, _ := s.Locate(frontCentre)
+	isl := s.Island[s.TriUVs[ti][0]]
+	in := func(u float64) int32 {
+		ti, _, ok := s.Locate([2]float64{u, v})
+		if !ok {
+			return -1
+		}
+		return s.Island[s.TriUVs[ti][0]]
+	}
+	walk := func(dir float64) float64 {
+		u := frontCentre[0]
+		for in(u+dir*step) == isl {
+			u += dir * step
+		}
+		for o := step; o <= overshoot && in(u+dir*step) == -1; o += step {
+			u += dir * step
+		}
+		return u
+	}
+	return walk(-1), walk(1)
+}
+
+// band is the outline of a band around the torso between heights v0 and
+// v1, following the island's ends at the spine.
+func band(s *clothing.Surface, v0, v1 float64) [][2]float64 {
+	const rows = 12
+	var left, right [][2]float64
+	for r := 0; r <= rows; r++ {
+		v := v0 + (v1-v0)*float64(r)/rows
+		lo, hi := islandEdges(s, v, 0.004)
+		left = append(left, [2]float64{lo, v})
+		right = append(right, [2]float64{hi, v})
+	}
+	// Counter-clockwise: along the bottom, up the right, back along the
+	// top, down the left.
+	slices.Reverse(left)
+	return append(right, left...)
+}
+
+// bodice authors the example bodice through the editor, as a user would:
+// a leather corset, a nylon bust band stitched to its top edge, rivets
+// down the front, and the band relaxed over the cleavage.
+func bodice(t *testing.T, s *clothing.Surface, path string) *editor {
+	e, err := newEditor(s, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.name = "bodice"
+	const waist, underBust, top = 0.545, 0.645, 0.705
+	e.scale = 1e6 // place points exactly where asked
+	e.mat = 1     // leather
+	corset := drawPiece(t, e, band(s, waist, underBust)...)
+	e.mat = 0 // nylon, sharing the corset's top corners
+	drawPiece(t, e, band(s, underBust, top)...)
+	if corset.overlap {
+		t.Fatal("corset overlaps the bust band")
+	}
+	// Stitch the join.
+	e.setTool(toolStitch)
+	lo, hi := islandEdges(s, underBust, 0.004)
+	click(e, [2]float64{(lo + hi) / 2, underBust}, false)
+	// Rivets down the front of the corset.
+	e.setTool(toolDecor)
+	for v := waist + 0.012; v < underBust-0.005; v += 0.02 {
+		for _, du := range []float64{-0.012, 0.012} {
+			click(e, [2]float64{frontCentre[0] + du, v}, false)
+		}
+	}
+	// Let the nylon lift across the cleavage (phase 5 uses this).
+	e.setTool(toolRelax)
+	e.brush = 0.02
+	at := [2]float64{frontCentre[0], 0.675}
+	e.pointer(edPointer{uv: at, ok: true, left: true, leftPressed: true})
+	e.pointer(edPointer{uv: at, ok: true, leftReleased: true})
+	return e
+}
+
+// TestExampleGarmentsAuthored checks the example garments authored with
+// the editor against the checked-in files; -update rewrites them.
+func TestExampleGarmentsAuthored(t *testing.T) {
+	s := femaleSurface(t)
+	path := filepath.Join(garmentsDir, "bodice"+clothing.GarmentExt)
+	e := bodice(t, s, filepath.Join(t.TempDir(), "bodice.garment"))
+	p := e.pattern()
+	if err := p.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(p.Pieces); n != 2 {
+		t.Fatalf("%d pieces", n)
+	}
+	for i, pc := range p.Pieces {
+		if len(pc.Stitched) == 0 {
+			t.Errorf("piece %d has no stitches", i)
+		}
+	}
+	if len(p.Pieces[0].Decor) != 10 {
+		t.Errorf("%d rivets, want 10", len(p.Pieces[0].Decor))
+	}
+	if !slices.Contains(p.Pieces[1].Relax, true) {
+		t.Error("no relaxed triangles")
+	}
+	g, err := clothing.Conform(p, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g.Stats.Dropped > 0 {
+		t.Errorf("%d hard-edge pieces dropped", g.Stats.Dropped)
+	}
+	var want bytes.Buffer
+	if err := clothing.WriteGarment(&want, p); err != nil {
+		t.Fatal(err)
+	}
+	if *update {
+		if err := os.WriteFile(path, want.Bytes(), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("%v (run with -update)", err)
+	}
+	if !bytes.Equal(got, want.Bytes()) {
+		t.Errorf("%s differs from what the editor authors; run with -update", path)
+	}
+}

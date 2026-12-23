@@ -1,0 +1,1349 @@
+package main
+
+// The clothing construction mode (C, or -edit): the window splits into the
+// 3D body and the body's UV map, where garment pieces are drawn as
+// polygons. Each piece is meshed (clothing.Outline.Mesh), and the garment
+// is re-conformed to every skin in the background after each edit (see
+// viewer.compileGarment), so the 3D view follows.
+//
+// This file holds the editing model: pieces, tools, snapping, undo. It has
+// no GPU state; uvview.go draws it and main.go feeds it input.
+
+import (
+	"errors"
+	"fmt"
+	"math"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/ahmedtd/gogames/lib/clothing"
+)
+
+// edTool is an editor tool.
+type edTool int
+
+const (
+	toolPiece    edTool = iota // draw a new piece
+	toolEdit                   // select, move and split
+	toolRelax                  // brush the relax flag
+	toolMaterial               // brush the material
+	toolStitch                 // mark edges stitched
+	toolDecor                  // place rivets
+	numTools
+)
+
+var toolNames = [numTools]string{"piece", "edit", "relax brush", "material brush", "stitch", "decor"}
+
+// Editor tunables.
+const (
+	snapPx      = 9     // snapping radius, in UV view pixels
+	onBorderTol = 1e-8  // UV distance at which a point is on an island border
+	sameUV      = 1e-9  // UV distance at which two points are the same
+	rivetSize   = 0.008 // diameter, meters
+	uvPerMeter  = 0.62  // about, on an adult body (for drawing decor)
+	minEdge     = 0.002 // shortest triangle edge, UV units
+	maxEdge     = 0.05  // longest
+	minBrush    = 0.002 // smallest relax brush radius, UV units
+	maxBrush    = 0.1   // largest
+	defBrush    = 0.012 // default
+	maxUndo     = 200   // snapshots kept
+	edgeStep    = 1.25  // , and . scale the edge length by this
+	brushStep   = 1.25  // [ and ] scale the brush radius by this
+)
+
+// edPiece is one piece being edited: its outline and its mesh.
+type edPiece struct {
+	id   int
+	out  clothing.Outline
+	pc   *clothing.Piece
+	mat  uint16 // material of new triangles
+	twin int    // id of the mirrored piece kept in step, or 0
+	// overlap is set when the piece overlaps another; conform needs
+	// pieces apart.
+	overlap bool
+}
+
+func (p *edPiece) clone() *edPiece {
+	q := *p
+	q.out = clothing.Outline{Poly: slices.Clone(p.out.Poly), Stitched: slices.Clone(p.out.Stitched), Edge: p.out.Edge}
+	pc := *p.pc
+	pc.UV, pc.Tris, pc.TriMat, pc.Relax = slices.Clone(pc.UV), slices.Clone(pc.Tris), slices.Clone(pc.TriMat), slices.Clone(pc.Relax)
+	pc.Stitched, pc.Decor = slices.Clone(pc.Stitched), slices.Clone(pc.Decor)
+	q.pc = &pc
+	return &q
+}
+
+// edSnapshot is the editable state, for undo.
+type edSnapshot struct {
+	pieces []*edPiece
+	nextID int
+}
+
+// edPointer is the pointer over the UV view, or over the body (where a
+// hit is turned into its UV point).
+type edPointer struct {
+	uv                         [2]float64
+	ok                         bool // over the UV view, or on the body
+	left, right                bool // held
+	leftPressed, leftReleased  bool
+	rightPressed, rightRelease bool
+	ctrl, alt                  bool
+}
+
+// borderSeg is an island border edge in UV. partner is the index of the
+// matching edge on the other island, which runs the same way on the body
+// (point t along this edge is point t along that one), or -1 for an open
+// edge.
+type borderSeg struct {
+	a, b    [2]float64
+	partner int
+}
+
+type editor struct {
+	surf    *clothing.Surface
+	borders []borderSeg
+	// borderPts are the island border vertices, for snapping.
+	borderPts [][2]float64
+
+	path      string
+	name      string
+	materials []string
+	pieces    []*edPiece
+	nextID    int
+	sel       int // selected piece id, or 0
+
+	tool   edTool
+	mat    uint16 // index into materials, for new pieces and the brush
+	edge   float64
+	brush  float64
+	mirror bool // mirror mode: new pieces get a mirrored twin
+
+	draft [][2]float64 // the piece being drawn
+
+	// A drag in the edit tool: the moved outline points.
+	drag     []dragRef
+	dragFrom *edSnapshot // state before the drag or stroke
+	stroke   bool        // a brush stroke is under way
+
+	hover     [2]float64 // snapped pointer, in UV
+	hoverOK   bool
+	hoverKind string // what it snapped to, or ""
+	partner   [2]float64
+	partnerOK bool
+
+	undo, redo []*edSnapshot
+
+	// partners caches the seam partners of outline points, for snapping;
+	// nil when stale.
+	partners []partnerPt
+
+	// scale is UV view pixels per UV unit, for pixel snapping radii.
+	scale float64
+
+	modified bool   // since the last save
+	changed  bool   // the geometry changed: conform again
+	redraw   bool   // the UV view needs drawing
+	msg      string // last message
+}
+
+// dragRef is one outline point: piece id and polygon index.
+type dragRef struct{ id, i int }
+
+// partnerPt is the seam partner of an outline point.
+type partnerPt struct {
+	of dragRef
+	at [2]float64
+}
+
+// partnerPoints returns the seam partners of every outline point.
+func (e *editor) partnerPoints() []partnerPt {
+	if e.partners == nil {
+		e.partners = []partnerPt{}
+		for _, p := range e.pieces {
+			for i, q := range p.out.Poly {
+				if m, ok := e.partnerOf(q); ok {
+					e.partners = append(e.partners, partnerPt{dragRef{p.id, i}, m})
+				}
+			}
+		}
+	}
+	return e.partners
+}
+
+func newEditor(surf *clothing.Surface, path string) (*editor, error) {
+	e := &editor{path: path, edge: clothing.DefaultEdge, brush: defBrush, nextID: 1, scale: 900, redraw: true}
+	e.name = strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
+	e.setSurface(surf)
+	e.materials = []string{clothing.Nylon, clothing.Leather}
+	p, err := clothing.LoadGarment(path)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		e.msg = "new garment " + path
+		e.tool = toolPiece
+	case err != nil:
+		return nil, err
+	default:
+		if err := e.load(p); err != nil {
+			return nil, fmt.Errorf("%s: %w", path, err)
+		}
+		e.msg = fmt.Sprintf("opened %s: %d pieces", path, len(e.pieces))
+		e.tool = toolEdit
+	}
+	e.changed = true
+	return e, nil
+}
+
+// load takes the pieces of a pattern.
+func (e *editor) load(p *clothing.Pattern) error {
+	e.name = p.Name
+	e.materials = slices.Clone(p.Materials)
+	for _, m := range []string{clothing.Nylon, clothing.Leather} {
+		if !slices.Contains(e.materials, m) {
+			e.materials = append(e.materials, m)
+		}
+	}
+	for i := range p.Pieces {
+		pc := p.Pieces[i]
+		o, err := clothing.PieceOutline(&pc)
+		if err != nil {
+			return fmt.Errorf("piece %d: %w", i, err)
+		}
+		o = simplify(o)
+		o.Edge = meanEdge(&pc)
+		if clothing.PolygonArea(o.Poly) < 0 {
+			o = o.Reversed()
+		}
+		ep := &edPiece{id: e.nextID, out: o, pc: &pc}
+		if len(pc.TriMat) > 0 {
+			ep.mat = pc.TriMat[0]
+		}
+		e.nextID++
+		e.pieces = append(e.pieces, ep)
+	}
+	e.checkOverlaps()
+	return nil
+}
+
+// meanEdge is the mean triangle edge length of a piece, clamped to the
+// editor's range.
+func meanEdge(pc *clothing.Piece) float64 {
+	sum, n := 0.0, 0
+	for _, t := range pc.Tris {
+		for k := range 3 {
+			sum += dist2(pc.UV[t[k]], pc.UV[t[(k+1)%3]])
+			n++
+		}
+	}
+	if n == 0 {
+		return clothing.DefaultEdge
+	}
+	return min(max(sum/float64(n), minEdge), maxEdge)
+}
+
+// setSurface switches the skin that snapping and mirroring use.
+func (e *editor) setSurface(s *clothing.Surface) {
+	e.surf = s
+	e.borders, e.borderPts = nil, nil
+	seen := map[int32]bool{}
+	pt := func(i int32) {
+		if !seen[i] {
+			seen[i] = true
+			e.borderPts = append(e.borderPts, s.UVs[i])
+		}
+	}
+	for _, sm := range s.Seams {
+		n := len(e.borders)
+		e.borders = append(e.borders,
+			borderSeg{a: s.UVs[sm.A[0]], b: s.UVs[sm.A[1]], partner: n + 1},
+			borderSeg{a: s.UVs[sm.B[0]], b: s.UVs[sm.B[1]], partner: n})
+		for _, i := range append(sm.A[:], sm.B[:]...) {
+			pt(i)
+		}
+	}
+	for _, o := range s.Open {
+		e.borders = append(e.borders, borderSeg{a: s.UVs[o[0]], b: s.UVs[o[1]], partner: -1})
+		pt(o[0])
+		pt(o[1])
+	}
+	e.redraw = true
+}
+
+// pattern is the garment as authored, for conforming and saving.
+func (e *editor) pattern() *clothing.Pattern {
+	p := &clothing.Pattern{Name: e.name, Skin: e.surf.Name, Materials: slices.Clone(e.materials)}
+	for i, ep := range e.pieces {
+		pc := *ep.clone().pc
+		if pc.Name == "" {
+			pc.Name = fmt.Sprintf("piece %d", i+1)
+		}
+		p.Pieces = append(p.Pieces, pc)
+	}
+	return p
+}
+
+// save writes the garment to its file.
+func (e *editor) save() error {
+	p := e.pattern()
+	if err := p.Validate(); err != nil {
+		return err
+	}
+	if err := clothing.SaveGarment(e.path, p); err != nil {
+		return err
+	}
+	e.modified = false
+	e.msg = fmt.Sprintf("saved %s", e.path)
+	return nil
+}
+
+// piece returns the piece with an id, or nil.
+func (e *editor) piece(id int) *edPiece {
+	for _, p := range e.pieces {
+		if p.id == id {
+			return p
+		}
+	}
+	return nil
+}
+
+// snapshot captures the state for undo.
+func (e *editor) snapshot() *edSnapshot {
+	s := &edSnapshot{nextID: e.nextID}
+	for _, p := range e.pieces {
+		s.pieces = append(s.pieces, p.clone())
+	}
+	return s
+}
+
+func (e *editor) restore(s *edSnapshot) {
+	e.pieces = nil
+	for _, p := range s.pieces {
+		e.pieces = append(e.pieces, p.clone())
+	}
+	e.nextID = s.nextID
+	e.partners = nil
+	if e.piece(e.sel) == nil {
+		e.sel = 0
+	}
+}
+
+// pushUndo records s, the state before an edit.
+func (e *editor) pushUndo(s *edSnapshot) {
+	e.undo = append(e.undo, s)
+	if len(e.undo) > maxUndo {
+		e.undo = e.undo[1:]
+	}
+	e.redo = nil
+}
+
+// commit ends an edit: the garment is due to be conformed again.
+func (e *editor) commit() {
+	e.checkOverlaps()
+	e.modified, e.changed, e.redraw = true, true, true
+}
+
+func (e *editor) undoEdit() {
+	if len(e.undo) == 0 {
+		e.msg = "nothing to undo"
+		return
+	}
+	e.redo = append(e.redo, e.snapshot())
+	e.restore(e.undo[len(e.undo)-1])
+	e.undo = e.undo[:len(e.undo)-1]
+	e.msg = "undone"
+	e.commit()
+}
+
+func (e *editor) redoEdit() {
+	if len(e.redo) == 0 {
+		e.msg = "nothing to redo"
+		return
+	}
+	e.undo = append(e.undo, e.snapshot())
+	e.restore(e.redo[len(e.redo)-1])
+	e.redo = e.redo[:len(e.redo)-1]
+	e.msg = "redone"
+	e.commit()
+}
+
+// remesh meshes a piece's outline again, keeping its triangle attributes.
+func (e *editor) remesh(p *edPiece) error {
+	pc, err := p.out.Mesh(p.pc, p.mat)
+	if err != nil {
+		return err
+	}
+	p.pc = pc
+	e.partners = nil
+	return nil
+}
+
+// remeshAll meshes changed pieces again and brings their twins into step.
+func (e *editor) remeshAll(changed []*edPiece) error {
+	for _, p := range changed {
+		if err := e.remesh(p); err != nil {
+			return err
+		}
+	}
+	return e.syncTwins(changed)
+}
+
+// syncTwins brings the twins of changed pieces into step. A piece whose
+// twin changed too is left as it is.
+func (e *editor) syncTwins(changed []*edPiece) error {
+	var done []int
+	for _, p := range changed {
+		if p.twin == 0 || slices.Contains(done, p.twin) {
+			continue
+		}
+		if err := e.syncTwin(p); err != nil {
+			return err
+		}
+		done = append(done, p.id)
+	}
+	return nil
+}
+
+// syncTwin makes p's twin its mirror image again.
+func (e *editor) syncTwin(p *edPiece) error {
+	t := e.piece(p.twin)
+	if t == nil {
+		p.twin = 0
+		return nil
+	}
+	o, err := e.surf.MirrorOutline(p.out)
+	if err != nil {
+		return err
+	}
+	t.out, t.mat = o, p.mat
+	return e.remesh(t)
+}
+
+// --- Tools ---
+
+func (e *editor) setTool(t edTool) {
+	if e.tool == toolPiece && t != toolPiece && len(e.draft) > 0 {
+		e.draft = nil
+		e.msg = "piece abandoned"
+	}
+	e.tool, e.drag, e.stroke = t, nil, false
+	e.redraw = true
+}
+
+// cycleMaterial picks the next material; in the edit tool it also gives
+// it to the whole selected piece.
+func (e *editor) cycleMaterial() {
+	e.mat = (e.mat + 1) % uint16(len(e.materials))
+	e.msg = "material " + e.materials[e.mat]
+	if p := e.piece(e.sel); p != nil && e.tool == toolEdit {
+		before := e.snapshot()
+		p.mat = e.mat
+		for i := range p.pc.TriMat {
+			p.pc.TriMat[i] = e.mat
+		}
+		if t := e.piece(p.twin); t != nil {
+			t.mat = e.mat
+			for i := range t.pc.TriMat {
+				t.pc.TriMat[i] = e.mat
+			}
+		}
+		e.pushUndo(before)
+		e.commit()
+		e.msg = fmt.Sprintf("piece %d is %s", p.id, e.materials[e.mat])
+	}
+	e.redraw = true
+}
+
+func (e *editor) scaleEdge(f float64) {
+	e.edge = min(max(e.edge*f, minEdge), maxEdge)
+	e.msg = fmt.Sprintf("triangle edge %.4f", e.edge)
+	if p := e.piece(e.sel); p != nil && e.tool == toolEdit {
+		before := e.snapshot()
+		p.out.Edge = e.edge
+		if err := e.remeshAll([]*edPiece{p}); err != nil {
+			e.restore(before)
+			e.msg = err.Error()
+			return
+		}
+		e.pushUndo(before)
+		e.commit()
+	}
+	e.redraw = true
+}
+
+func (e *editor) scaleBrush(f float64) {
+	e.brush = min(max(e.brush*f, minBrush), maxBrush)
+	e.msg = fmt.Sprintf("brush radius %.4f", e.brush)
+	e.redraw = true
+}
+
+func (e *editor) toggleMirror() {
+	e.mirror = !e.mirror
+	e.msg = "mirror mode " + onOff(e.mirror)
+	e.redraw = true
+}
+
+// pointer handles the pointer for the current tool.
+func (e *editor) pointer(p edPointer) {
+	prevOK, prev := e.hoverOK, e.hover
+	e.hoverOK = p.ok
+	if p.ok {
+		var skip []dragRef
+		if e.drag != nil {
+			skip = e.drag
+		}
+		e.hover, e.hoverKind = p.uv, ""
+		if !p.alt && e.tool != toolRelax && e.tool != toolMaterial && e.tool != toolDecor {
+			e.hover, e.hoverKind = e.snap(p.uv, skip)
+		}
+		e.partner, e.partnerOK = e.partnerOf(e.hover)
+	}
+	if prevOK != e.hoverOK || prev != e.hover {
+		e.redraw = true
+	}
+	switch e.tool {
+	case toolPiece:
+		e.pieceTool(p)
+	case toolEdit:
+		e.editTool(p)
+	case toolRelax, toolMaterial:
+		e.brushTool(p)
+	case toolStitch:
+		if p.ok && p.leftPressed {
+			e.toggleStitch(p.uv)
+		}
+	case toolDecor:
+		e.decorTool(p)
+	}
+}
+
+func (e *editor) pieceTool(p edPointer) {
+	if !p.ok || !p.leftPressed {
+		return
+	}
+	r := snapPx / e.scale
+	if len(e.draft) >= 3 && dist2(e.hover, e.draft[0]) <= r {
+		e.closeDraft()
+		return
+	}
+	if len(e.draft) > 0 && dist2(e.hover, e.draft[len(e.draft)-1]) < sameUV {
+		return
+	}
+	e.draft = append(e.draft, e.hover)
+	e.redraw = true
+}
+
+// closeDraft makes the drawn polygon a piece (and its twin, in mirror
+// mode).
+func (e *editor) closeDraft() {
+	if len(e.draft) < 3 {
+		e.msg = "a piece needs 3 points"
+		return
+	}
+	o := clothing.Outline{Poly: e.draft, Stitched: make([]bool, len(e.draft)), Edge: e.edge}
+	if err := o.Check(); err != nil {
+		e.msg = "can't close: " + err.Error()
+		return
+	}
+	before := e.snapshot()
+	p, err := e.newPiece(o)
+	if err != nil {
+		e.msg = err.Error()
+		return
+	}
+	if e.mirror {
+		if err := e.addTwin(p); err != nil {
+			e.restore(before)
+			e.msg = err.Error()
+			return
+		}
+	}
+	e.draft = nil
+	e.sel = p.id
+	e.pushUndo(before)
+	e.commit()
+	e.msg = fmt.Sprintf("piece %d: %d triangles", p.id, len(p.pc.Tris))
+}
+
+func (e *editor) newPiece(o clothing.Outline) (*edPiece, error) {
+	if clothing.PolygonArea(o.Poly) < 0 {
+		o = o.Reversed()
+	}
+	p := &edPiece{id: e.nextID, out: o, mat: e.mat}
+	if err := e.remesh(p); err != nil {
+		return nil, err
+	}
+	e.nextID++
+	e.pieces = append(e.pieces, p)
+	return p, nil
+}
+
+// addTwin adds p's mirror image, kept in step with it.
+func (e *editor) addTwin(p *edPiece) error {
+	o, err := e.surf.MirrorOutline(p.out)
+	if err != nil {
+		return err
+	}
+	if outlinesOverlap(p.out.Poly, o.Poly) {
+		return errors.New("the piece crosses the centre line: it is its own mirror")
+	}
+	t, err := e.newPiece(o)
+	if err != nil {
+		return err
+	}
+	t.mat = p.mat
+	for i := range t.pc.Decor {
+		t.pc.Decor[i].UV, _ = e.surf.MirrorUV(t.pc.Decor[i].UV)
+	}
+	p.twin, t.twin = t.id, p.id
+	return nil
+}
+
+// mirrorSelected gives the selected piece a mirrored twin.
+func (e *editor) mirrorSelected() {
+	p := e.piece(e.sel)
+	if p == nil {
+		e.msg = "select a piece to mirror"
+		return
+	}
+	if e.piece(p.twin) != nil {
+		e.msg = "the piece already has a mirror"
+		return
+	}
+	before := e.snapshot()
+	if err := e.addTwin(p); err != nil {
+		e.restore(before)
+		e.msg = err.Error()
+		return
+	}
+	t := e.piece(p.twin)
+	t.pc.Decor = nil
+	for _, d := range p.pc.Decor {
+		if q, ok := e.surf.MirrorUV(d.UV); ok {
+			d.UV = q
+			t.pc.Decor = append(t.pc.Decor, d)
+		}
+	}
+	for i, r := range p.pc.Relax {
+		if !r {
+			continue
+		}
+		c := triCentroid(p.pc, i)
+		if q, ok := e.surf.MirrorUV(c); ok {
+			setTrisNear(t.pc, q, 1e-9, func(ti int) { t.pc.Relax[ti] = true })
+		}
+	}
+	e.pushUndo(before)
+	e.commit()
+	e.msg = fmt.Sprintf("piece %d mirrored as piece %d", p.id, t.id)
+}
+
+func (e *editor) editTool(p edPointer) {
+	r := snapPx / e.scale
+	switch {
+	case p.ok && p.leftPressed && p.ctrl:
+		e.splitEdgeAt(p.uv)
+	case p.ok && p.leftPressed:
+		if refs := e.pointsAt(p.uv, r); refs != nil {
+			e.drag, e.dragFrom = refs, e.snapshot()
+			if !slices.ContainsFunc(refs, func(d dragRef) bool { return d.id == e.sel }) {
+				e.sel = refs[0].id
+			}
+		} else if id := e.pieceAt(p.uv); id != 0 {
+			e.sel = id
+		} else {
+			e.sel = 0
+		}
+		e.redraw = true
+	case e.drag != nil && p.left && p.ok:
+		e.moveDrag(e.hover)
+	case e.drag != nil && !p.left:
+		e.endDrag()
+	}
+}
+
+// pointsAt finds the outline point nearest uv within r, preferring the
+// selected piece, and every point at the same place.
+func (e *editor) pointsAt(uv [2]float64, r float64) []dragRef {
+	best, bd := dragRef{}, math.Inf(1)
+	for _, p := range e.pieces {
+		for i, q := range p.out.Poly {
+			d := dist2(q, uv)
+			if p.id == e.sel {
+				d *= 0.5
+			}
+			if d < bd {
+				best, bd = dragRef{p.id, i}, d
+			}
+		}
+	}
+	if bd > r {
+		return nil
+	}
+	at := e.piece(best.id).out.Poly[best.i]
+	refs := []dragRef{best}
+	for _, p := range e.pieces {
+		for i, q := range p.out.Poly {
+			if (p.id != best.id || i != best.i) && dist2(q, at) < sameUV {
+				refs = append(refs, dragRef{p.id, i})
+			}
+		}
+	}
+	// A twin follows its piece (syncTwin), so it is not dragged itself:
+	// its points are renumbered each time it is made again.
+	var out []dragRef
+	for _, r := range refs {
+		tw := e.piece(r.id).twin
+		if tw == 0 || !slices.ContainsFunc(out, func(o dragRef) bool { return o.id == tw }) {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// pieceAt is the id of the piece under uv, or 0. Later pieces are on top.
+func (e *editor) pieceAt(uv [2]float64) int {
+	for i := len(e.pieces) - 1; i >= 0; i-- {
+		if insidePoly(e.pieces[i].out.Poly, uv) {
+			return e.pieces[i].id
+		}
+	}
+	return 0
+}
+
+func (e *editor) moveDrag(to [2]float64) {
+	moved := false
+	for _, d := range e.drag {
+		p := e.piece(d.id)
+		if p.out.Poly[d.i] != to {
+			p.out.Poly[d.i] = to
+			moved = true
+		}
+	}
+	if !moved {
+		return
+	}
+	// Remesh what is valid as it moves; endDrag checks the rest.
+	for _, p := range e.dragPieces() {
+		if p.out.Check() == nil && e.remesh(p) == nil {
+			e.syncTwins([]*edPiece{p}) //nolint:errcheck // endDrag checks
+		}
+	}
+	e.partners = nil
+	e.redraw = true
+}
+
+// dragPieces are the pieces the drag moves.
+func (e *editor) dragPieces() []*edPiece {
+	var out []*edPiece
+	for _, d := range e.drag {
+		if p := e.piece(d.id); !slices.Contains(out, p) {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func (e *editor) endDrag() {
+	from := e.dragFrom
+	pieces := e.dragPieces()
+	e.drag, e.dragFrom = nil, nil
+	if from == nil {
+		return
+	}
+	var err error
+	for _, p := range pieces {
+		if err = p.out.Check(); err != nil {
+			break
+		}
+		if err = e.remesh(p); err != nil {
+			break
+		}
+	}
+	if err == nil {
+		err = e.syncTwins(pieces)
+	}
+	if err != nil {
+		e.restore(from)
+		e.msg = "move undone: " + err.Error()
+		e.redraw = true
+		return
+	}
+	if !e.sameOutlines(from) {
+		e.pushUndo(from)
+		e.commit()
+		e.msg = "moved"
+	}
+}
+
+// sameOutlines reports whether every outline is as in s.
+func (e *editor) sameOutlines(s *edSnapshot) bool {
+	if len(s.pieces) != len(e.pieces) {
+		return false
+	}
+	for i, p := range e.pieces {
+		if !slices.Equal(p.out.Poly, s.pieces[i].out.Poly) {
+			return false
+		}
+	}
+	return true
+}
+
+// splitEdgeAt adds an outline point on the edge nearest uv, in every piece
+// with an edge there (so pieces sharing an edge stay joined).
+func (e *editor) splitEdgeAt(uv [2]float64) {
+	r := snapPx / e.scale
+	_, _, at, d := e.nearestEdge(uv)
+	if d > r {
+		e.msg = "ctrl+click on a piece's edge to add a point"
+		return
+	}
+	before := e.snapshot()
+	var changed []*edPiece
+	for _, p := range e.pieces {
+		poly := p.out.Poly
+		for i := range poly {
+			a, b := poly[i], poly[(i+1)%len(poly)]
+			if segDist2(a, b, at) < sameUV && dist2(a, at) > sameUV && dist2(b, at) > sameUV {
+				p.out.Poly = slices.Insert(poly, i+1, at)
+				p.out.Stitched = slices.Insert(p.out.Stitched, i+1, p.out.Stitched[i])
+				changed = append(changed, p)
+				break
+			}
+		}
+	}
+	if err := e.remeshAll(changed); err != nil {
+		e.restore(before)
+		e.msg = err.Error()
+		return
+	}
+	e.pushUndo(before)
+	e.commit()
+	e.msg = fmt.Sprintf("point added to %d pieces", len(changed))
+}
+
+// nearestEdge finds the outline edge nearest uv: its piece, its index,
+// the nearest point on it and the distance.
+func (e *editor) nearestEdge(uv [2]float64) (id, edge int, at [2]float64, d float64) {
+	d = math.Inf(1)
+	for _, p := range e.pieces {
+		poly := p.out.Poly
+		for i := range poly {
+			a, b := poly[i], poly[(i+1)%len(poly)]
+			q := closestOnSeg(a, b, uv)
+			if dd := dist2(q, uv); dd < d || (p.id == e.sel && dd <= d) {
+				id, edge, at, d = p.id, i, q, dd
+			}
+		}
+	}
+	return
+}
+
+// deleteAtHover removes the hovered point of the selected piece, or the
+// selected piece.
+func (e *editor) deleteAtHover() {
+	p := e.piece(e.sel)
+	if p == nil {
+		e.msg = "nothing selected"
+		return
+	}
+	before := e.snapshot()
+	r := snapPx / e.scale
+	if e.hoverOK {
+		for i, q := range p.out.Poly {
+			if dist2(q, e.hover) <= r {
+				if len(p.out.Poly) <= 3 {
+					break // delete the piece instead
+				}
+				p.out.Poly = slices.Delete(p.out.Poly, i, i+1)
+				p.out.Stitched = slices.Delete(p.out.Stitched, i, i+1)
+				if err := p.out.Check(); err != nil {
+					e.restore(before)
+					e.msg = "can't remove the point: " + err.Error()
+					return
+				}
+				if err := e.remeshAll([]*edPiece{p}); err != nil {
+					e.restore(before)
+					e.msg = err.Error()
+					return
+				}
+				e.pushUndo(before)
+				e.commit()
+				e.msg = "point removed"
+				return
+			}
+		}
+	}
+	e.pieces = slices.DeleteFunc(e.pieces, func(q *edPiece) bool { return q.id == p.id })
+	if t := e.piece(p.twin); t != nil {
+		t.twin = 0
+	}
+	e.sel = 0
+	e.pushUndo(before)
+	e.commit()
+	e.msg = fmt.Sprintf("piece %d deleted", p.id)
+}
+
+func (e *editor) brushTool(p edPointer) {
+	if p.ok && (p.leftPressed || p.rightPressed) && !e.stroke {
+		e.stroke, e.dragFrom = true, e.snapshot()
+	}
+	if e.stroke && p.ok && (p.left || p.right) {
+		e.dab(p.uv, p.left)
+		if e.mirror {
+			if q, ok := e.surf.MirrorUV(p.uv); ok {
+				e.dab(q, p.left)
+			}
+		}
+	}
+	if e.stroke && !p.left && !p.right {
+		e.stroke = false
+		from := e.dragFrom
+		e.dragFrom = nil
+		if from != nil && !e.sameAttrs(from) {
+			e.pushUndo(from)
+			e.commit()
+		}
+	}
+}
+
+// dab applies the brush at uv: on sets relax (or the material); off
+// clears relax (or, for the material brush, picks the material there).
+func (e *editor) dab(uv [2]float64, on bool) {
+	for _, p := range e.pieces {
+		setTrisNear(p.pc, uv, e.brush, func(ti int) {
+			switch {
+			case e.tool == toolRelax:
+				if p.pc.Relax[ti] != on {
+					p.pc.Relax[ti] = on
+					e.redraw = true
+				}
+			case on:
+				if p.pc.TriMat[ti] != e.mat {
+					p.pc.TriMat[ti] = e.mat
+					e.redraw = true
+				}
+			default:
+				if m := p.pc.TriMat[ti]; m != e.mat {
+					e.mat = m
+					e.msg = "material " + e.materials[m]
+					e.redraw = true
+				}
+			}
+		})
+	}
+}
+
+// sameAttrs reports whether every triangle attribute is as in s.
+func (e *editor) sameAttrs(s *edSnapshot) bool {
+	for i, p := range e.pieces {
+		if !slices.Equal(p.pc.Relax, s.pieces[i].pc.Relax) || !slices.Equal(p.pc.TriMat, s.pieces[i].pc.TriMat) {
+			return false
+		}
+	}
+	return true
+}
+
+// toggleStitch flips the stitch on the outline edge nearest uv, on every
+// piece sharing that edge.
+func (e *editor) toggleStitch(uv [2]float64) {
+	id, i, _, d := e.nearestEdge(uv)
+	if d > snapPx/e.scale {
+		e.msg = "click on a piece's edge to stitch it"
+		return
+	}
+	before := e.snapshot()
+	p := e.piece(id)
+	a, b := p.out.Poly[i], p.out.Poly[(i+1)%len(p.out.Poly)]
+	on := !p.out.Stitched[i]
+	var changed []*edPiece
+	for _, q := range e.pieces {
+		poly := q.out.Poly
+		for k := range poly {
+			c, d := poly[k], poly[(k+1)%len(poly)]
+			if (dist2(a, c) < sameUV && dist2(b, d) < sameUV) || (dist2(a, d) < sameUV && dist2(b, c) < sameUV) {
+				q.out.Stitched[k] = on
+				if !slices.Contains(changed, q) {
+					changed = append(changed, q)
+				}
+			}
+		}
+	}
+	if err := e.remeshAll(changed); err != nil {
+		e.restore(before)
+		e.msg = err.Error()
+		return
+	}
+	e.pushUndo(before)
+	e.commit()
+	if on {
+		e.msg = "edge stitched"
+	} else {
+		e.msg = "stitch removed"
+	}
+}
+
+func (e *editor) decorTool(p edPointer) {
+	if !p.ok {
+		return
+	}
+	switch {
+	case p.leftPressed:
+		id := e.pieceAt(p.uv)
+		if id == 0 {
+			e.msg = "rivets go on a piece"
+			return
+		}
+		before := e.snapshot()
+		pc := e.piece(id)
+		pc.pc.Decor = append(pc.pc.Decor, clothing.Decoration{Kind: "rivet", UV: p.uv, Size: rivetSize})
+		if e.mirror {
+			if q, ok := e.surf.MirrorUV(p.uv); ok {
+				if tid := e.pieceAt(q); tid != 0 {
+					t := e.piece(tid)
+					t.pc.Decor = append(t.pc.Decor, clothing.Decoration{Kind: "rivet", UV: q, Size: rivetSize})
+				}
+			}
+		}
+		e.pushUndo(before)
+		e.modified, e.redraw = true, true
+		e.msg = "rivet placed"
+	case p.rightPressed:
+		r := max(snapPx/e.scale, rivetSize*uvPerMeter/2)
+		for _, q := range e.pieces {
+			for i, d := range q.pc.Decor {
+				if dist2(d.UV, p.uv) <= r {
+					before := e.snapshot()
+					q.pc.Decor = slices.Delete(q.pc.Decor, i, i+1)
+					e.pushUndo(before)
+					e.modified, e.redraw = true, true
+					e.msg = "rivet removed"
+					return
+				}
+			}
+		}
+	}
+}
+
+// key handles a key that only the editor uses; Enter, Backspace and Esc
+// act on the piece being drawn.
+func (e *editor) enter() {
+	if e.tool == toolPiece {
+		e.closeDraft()
+	}
+}
+
+func (e *editor) backspace() {
+	if e.tool == toolPiece && len(e.draft) > 0 {
+		e.draft = e.draft[:len(e.draft)-1]
+		e.redraw = true
+		return
+	}
+	if e.tool == toolEdit {
+		e.deleteAtHover()
+	}
+}
+
+func (e *editor) escape() {
+	switch {
+	case len(e.draft) > 0:
+		e.draft = nil
+		e.msg = "piece abandoned"
+	case e.drag != nil:
+		e.restore(e.dragFrom)
+		e.drag, e.dragFrom = nil, nil
+		e.msg = "move cancelled"
+	default:
+		e.sel = 0
+	}
+	e.redraw = true
+}
+
+// --- Snapping and seams ---
+
+// snap moves uv to what is near it, within snapPx: in order, an outline
+// point (except those in skip) or a draft point, a seam partner of one, an
+// island border vertex, an outline edge, an island border edge.
+func (e *editor) snap(uv [2]float64, skip []dragRef) ([2]float64, string) {
+	r := snapPx / e.scale
+	best, bd := uv, r
+	try := func(q [2]float64) bool {
+		if d := dist2(q, uv); d <= bd {
+			best, bd = q, d
+			return true
+		}
+		return false
+	}
+	found := false
+	for _, p := range e.pieces {
+		for i, q := range p.out.Poly {
+			if !slices.Contains(skip, dragRef{p.id, i}) {
+				found = try(q) || found
+			}
+		}
+	}
+	for _, q := range e.draft {
+		found = try(q) || found
+	}
+	if found {
+		return best, "point"
+	}
+	for _, pp := range e.partnerPoints() {
+		if !slices.Contains(skip, pp.of) {
+			found = try(pp.at) || found
+		}
+	}
+	for _, q := range e.draft {
+		if m, ok := e.partnerOf(q); ok {
+			found = try(m) || found
+		}
+	}
+	if found {
+		return best, "seam partner"
+	}
+	for _, q := range e.borderPts {
+		if dist2(q, uv) <= bd {
+			found = try(q) || found
+		}
+	}
+	if found {
+		return best, "border vertex"
+	}
+	for _, p := range e.pieces {
+		poly := p.out.Poly
+		for i := range poly {
+			if slices.Contains(skip, dragRef{p.id, i}) || slices.Contains(skip, dragRef{p.id, (i + 1) % len(poly)}) {
+				continue
+			}
+			found = try(closestOnSeg(poly[i], poly[(i+1)%len(poly)], uv)) || found
+		}
+	}
+	if found {
+		return best, "edge"
+	}
+	for _, s := range e.borders {
+		found = try(closestOnSeg(s.a, s.b, uv)) || found
+	}
+	if found {
+		return best, "border"
+	}
+	return uv, ""
+}
+
+// partnerOf finds the point matching uv across a UV seam, if uv is on an
+// island border edge that has a partner.
+func (e *editor) partnerOf(uv [2]float64) ([2]float64, bool) {
+	for _, s := range e.borders {
+		if s.partner < 0 {
+			continue
+		}
+		if segDist2(s.a, s.b, uv) > onBorderTol {
+			continue
+		}
+		ab := sub2(s.b, s.a)
+		t := dot2(sub2(uv, s.a), ab) / dot2(ab, ab)
+		o := e.borders[s.partner]
+		return lerp2v(o.a, o.b, t), true
+	}
+	return uv, false
+}
+
+// checkOverlaps flags pieces that overlap one another.
+func (e *editor) checkOverlaps() {
+	for _, p := range e.pieces {
+		p.overlap = false
+	}
+	n := 0
+	for i, p := range e.pieces {
+		for _, q := range e.pieces[i+1:] {
+			if piecesOverlap(p, q) {
+				p.overlap, q.overlap = true, true
+				n++
+			}
+		}
+	}
+	if n > 0 {
+		e.msg = fmt.Sprintf("%d overlapping pairs of pieces (red)", n)
+	}
+}
+
+// piecesOverlap reports whether some triangle of one piece has its centre
+// inside the other.
+func piecesOverlap(p, q *edPiece) bool {
+	for _, pair := range [2][2]*edPiece{{p, q}, {q, p}} {
+		a, b := pair[0], pair[1]
+		for ti := range a.pc.Tris {
+			c := triCentroid(a.pc, ti)
+			if insidePoly(b.out.Poly, c) && polyBoundaryDist(b.out.Poly, c) > 1e-7 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// --- Geometry helpers ---
+
+// outlinesOverlap reports whether two simple polygons overlap by more
+// than a touch: a vertex or the centre of either is inside the other, or
+// two edges cross.
+func outlinesOverlap(a, b [][2]float64) bool {
+	inside := func(p, q [][2]float64) bool {
+		var c [2]float64
+		for _, x := range p {
+			c[0] += x[0] / float64(len(p))
+			c[1] += x[1] / float64(len(p))
+			if insidePoly(q, x) && polyBoundaryDist(q, x) > 1e-6 {
+				return true
+			}
+		}
+		return insidePoly(q, c) && insidePoly(p, c)
+	}
+	if inside(a, b) || inside(b, a) {
+		return true
+	}
+	for i := range a {
+		for j := range b {
+			if properCross2(a[i], a[(i+1)%len(a)], b[j], b[(j+1)%len(b)]) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// properCross2 reports whether segments ab and cd cross at a point inside
+// both.
+func properCross2(a, b, c, d [2]float64) bool {
+	o := func(p, q, r [2]float64) float64 { return (q[0]-p[0])*(r[1]-p[1]) - (q[1]-p[1])*(r[0]-p[0]) }
+	d1, d2, d3, d4 := o(a, b, c), o(a, b, d), o(c, d, a), o(c, d, b)
+	return d1*d2 < 0 && d3*d4 < 0
+}
+
+// simplify drops outline points where the outline runs straight on and
+// both edges are stitched alike (a meshed piece's border has a point at
+// every triangle).
+func simplify(o clothing.Outline) clothing.Outline {
+	for changed := true; changed && len(o.Poly) > 3; {
+		changed = false
+		n := len(o.Poly)
+		for i := range n {
+			prev, next := (i+n-1)%n, (i+1)%n
+			a, p, b := o.Poly[prev], o.Poly[i], o.Poly[next]
+			ab := sub2(b, a)
+			l := math.Hypot(ab[0], ab[1])
+			cr := (p[0]-a[0])*ab[1] - (p[1]-a[1])*ab[0]
+			if l > 0 && math.Abs(cr)/l < 1e-9 && dot2(sub2(p, a), ab) > 0 && dot2(sub2(b, p), ab) > 0 && o.Stitched[prev] == o.Stitched[i] {
+				o.Poly = slices.Delete(o.Poly, i, i+1)
+				o.Stitched = slices.Delete(o.Stitched, i, i+1)
+				changed = true
+				break
+			}
+		}
+	}
+	return o
+}
+
+func triCentroid(pc *clothing.Piece, ti int) [2]float64 {
+	t := pc.Tris[ti]
+	a, b, c := pc.UV[t[0]], pc.UV[t[1]], pc.UV[t[2]]
+	return [2]float64{(a[0] + b[0] + c[0]) / 3, (a[1] + b[1] + c[1]) / 3}
+}
+
+// setTrisNear calls fn for each triangle of pc whose centre is within r of
+// uv.
+func setTrisNear(pc *clothing.Piece, uv [2]float64, r float64, fn func(ti int)) {
+	for ti := range pc.Tris {
+		if dist2(triCentroid(pc, ti), uv) <= r {
+			fn(ti)
+		}
+	}
+}
+
+func sub2(a, b [2]float64) [2]float64 { return [2]float64{a[0] - b[0], a[1] - b[1]} }
+func dot2(a, b [2]float64) float64    { return a[0]*b[0] + a[1]*b[1] }
+func dist2(a, b [2]float64) float64   { return math.Hypot(a[0]-b[0], a[1]-b[1]) }
+func lerp2v(a, b [2]float64, t float64) [2]float64 {
+	return [2]float64{a[0] + (b[0]-a[0])*t, a[1] + (b[1]-a[1])*t}
+}
+
+// closestOnSeg is the point of segment ab nearest p.
+func closestOnSeg(a, b, p [2]float64) [2]float64 {
+	ab := sub2(b, a)
+	l := dot2(ab, ab)
+	if l == 0 {
+		return a
+	}
+	t := min(max(dot2(sub2(p, a), ab)/l, 0), 1)
+	return lerp2v(a, b, t)
+}
+
+func segDist2(a, b, p [2]float64) float64 { return dist2(closestOnSeg(a, b, p), p) }
+
+// insidePoly reports whether p is inside poly (even-odd rule).
+func insidePoly(poly [][2]float64, p [2]float64) bool {
+	in := false
+	for i, j := 0, len(poly)-1; i < len(poly); j, i = i, i+1 {
+		a, b := poly[i], poly[j]
+		if (a[1] > p[1]) != (b[1] > p[1]) && p[0] < (b[0]-a[0])*(p[1]-a[1])/(b[1]-a[1])+a[0] {
+			in = !in
+		}
+	}
+	return in
+}
+
+func polyBoundaryDist(poly [][2]float64, p [2]float64) float64 {
+	d := math.Inf(1)
+	for i := range poly {
+		d = min(d, segDist2(poly[i], poly[(i+1)%len(poly)], p))
+	}
+	return d
+}
+
+// statusLines are the panel's info lines in construction mode.
+func (e *editor) statusLines(compile string) []string {
+	mod := ""
+	if e.modified {
+		mod = " (modified)"
+	}
+	tris := 0
+	for _, p := range e.pieces {
+		tris += len(p.pc.Tris)
+	}
+	sel := "none"
+	if p := e.piece(e.sel); p != nil {
+		sel = fmt.Sprintf("%d, %s, %d tris", p.id, e.materials[p.mat], len(p.pc.Tris))
+		if p.twin != 0 {
+			sel += fmt.Sprintf(", mirror %d", p.twin)
+		}
+	}
+	var hint string
+	switch e.tool {
+	case toolPiece:
+		hint = "click points; click the first or Enter closes"
+		if len(e.draft) > 0 {
+			hint = fmt.Sprintf("%d points; Bksp undo point, Esc cancel", len(e.draft))
+		}
+	case toolEdit:
+		hint = "drag points; ^click adds, Del removes"
+	case toolRelax:
+		hint = "L-drag sets relax, R-drag clears"
+	case toolMaterial:
+		hint = "L-drag paints " + e.materials[e.mat] + ", R-click picks"
+	case toolStitch:
+		hint = "click an edge to stitch or unstitch it"
+	case toolDecor:
+		hint = "click places a rivet, right-click removes"
+	}
+	return []string{
+		fmt.Sprintf("CONSTRUCTION %s%s  C exits", filepath.Base(e.path), mod),
+		"N piece E edit R relax A material S stitch D decor",
+		fmt.Sprintf("tool %s: %s", toolNames[e.tool], hint),
+		fmt.Sprintf("M %s  ,/. edge %.4f  [/] brush %.3f", e.materials[e.mat], e.edge, e.brush),
+		fmt.Sprintf("X mirror mode %s  Y mirror piece  ^Z ^Y ^S", onOff(e.mirror)),
+		fmt.Sprintf("%d pieces, %d tris; selected %s", len(e.pieces), tris, sel),
+		compile,
+		e.msg,
+		"wheel zoom, mid-drag pan; shift+click the body",
+	}
+}

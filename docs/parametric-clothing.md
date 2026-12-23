@@ -108,10 +108,12 @@ lib/clothing/          pure Go, no GPU; all the geometry, unit-tested
   dress.go             stitch strips, decoration instances
   garment.go           compiled Garment: embedding + offsets; Fit(rest), FitPosed(...)
   paint.go             rasterize paint pieces and strokes into UV layer maps
+  mesher.go            Outline (editable polygon) → meshed Piece: constrained Delaunay
 tools/mhviewer/
-  clothing.go          clothing construction mode: state, tools, undo
-  uvview.go            2D UV editor viewport (pan/zoom, picking, drawing)
-  gpu2d.go             a minimal 2D pipeline (flat triangles + thick lines) for the UV view
+  garments.go          the wardrobe: garments conformed to every skin, their GPU meshes
+  editor.go            clothing construction mode: pieces, tools, snapping, undo (no GPU)
+  uvview.go            the UV view: pan/zoom and a CPU rasterizer
+  construct.go         split layout, input, background conform, picking on the 3D body
   shader.wgsl          new material terms (leather, nylon sheen/translucency, stitch decal)
 ```
 
@@ -464,7 +466,64 @@ piece triangle simply means "rasterize this area".
 Material parameters live in a small Go table first. They move to data only
 if we find we want to tweak them often.
 
-### Viewer: clothing construction mode
+### Viewer: clothing construction mode — done (phase 3)
+
+As built:
+- **C** toggles construction mode on the `-edit` garment (default
+  `untitled.garment`, made on the first Ctrl+S); `-construct` starts in it.
+  The window splits into the 3D body (left), the UV view (middle) and the
+  slider panel (right), whose status lines become the editor's.
+- **UV view:** drawn on the CPU (`uvview.go`) into an image uploaded like
+  the panel, not a new GPU pipeline. The backdrop (dimmed skin texture,
+  island borders, and the body's triangles once zoomed in) is cached until
+  the view moves. Pieces are filled by material, relax triangles hatched,
+  stitched edges dashed green, overlapping pieces outlined red, rivets
+  drawn as rings. Wheel zooms, middle-drag (or right-drag in tools that
+  don't use the right button) pans, F fits.
+- **Pieces** are `clothing.Outline`s: a polygon, stitched flags per edge and
+  a triangle size. `Outline.Mesh` (`lib/clothing/mesher.go`) splits the
+  edges, puts points on a triangular grid inside, and makes a constrained
+  Delaunay triangulation. A remesh keeps triangle attributes (material,
+  relax) by triangle centre, so moving a point doesn't lose brush work. A
+  loaded piece's outline is recovered from its border loop and its
+  straight runs merged.
+- **Tools:** N piece (click points; click the first or Enter closes), E
+  edit (drag points, moving coincident points of other pieces with them;
+  Ctrl+click on an edge adds a point to every piece sharing that edge;
+  Delete removes a point or the piece; M sets the selected piece's
+  material), R relax brush, A material brush (right-click picks), S stitch
+  (toggles an edge on every piece sharing it), D decor (rivets). `,`/`.`
+  change the triangle size, `[`/`]` the brush. Ctrl+Z / Ctrl+Y undo and
+  redo (whole-state snapshots), Ctrl+S saves.
+- **Snapping,** within 9 px, in order: outline points, their seam partners,
+  island border vertices, outline edges, island borders. Alt turns it off.
+  Hovering a border shows the matching point on the partner island.
+- **Mirror:** Y gives the selected piece a mirrored twin, which is rebuilt
+  from it after every edit (either can be edited). X is mirror mode: new
+  pieces, brush strokes and rivets get mirrored too. A piece across the
+  centre line is refused, as its own mirror.
+- **3D drawing:** with Shift held, the pointer over the body acts in the
+  editor at the UV point it hits (a ray cast against the posed skin).
+- **Recompile:** each committed edit (mouse release, or a key) conforms the
+  garment to every skin on a worker goroutine (about 50–300 ms); the result
+  replaces the garment's meshes in the wardrobe. The wardrobe is guarded by
+  a lock and a version number, so the morpher never uploads garments packed
+  before a change into meshes made after it. Removed meshes are freed a few
+  frames later.
+- **`-capture` is headless:** it makes its own Vulkan device and needs no
+  window, so it works with the screen locked. With `-construct` it shows
+  the body, the UV view and the panel; `-uvfocus u,v,zoom` frames the UV
+  view.
+- **Example:** `data/garments/bodice.garment` (leather corset, nylon bust
+  band stitched to it, rivets, a relaxed patch over the cleavage) is
+  authored by `tools/mhviewer/examples_test.go` through the editor's own
+  operations, and checked against them (`-update` rewrites it).
+
+Not yet: the paint tool (phase 4); a file name prompt (the file is the
+`-edit` path); stage caching in the compile loop (there is one stage so
+far); other equipped garments are drawn normally rather than dimmed.
+
+#### Design
 
 - **Mode:** a new panel tab and a key (e.g. `C`) toggle construction mode.
   The window splits:
@@ -541,7 +600,7 @@ Each phase ends with tests passing and a `-capture` screenshot.
      (written by a small generator in a test, since the format is binary)
      with `-garment`, and draw it opaque on the skin with the coverage cull,
      following pose, ragdoll and jiggle, on both skins.
-3. **UV editor.**
+3. **UV editor.** (done)
    - Work: split view, 2D pipeline, Piece and Edit tools, material and relax
      brushes, snapping, seam partners, mirror, undo, save. Live recompile.
    - Exit criterion: the example garments can be authored in the viewer.

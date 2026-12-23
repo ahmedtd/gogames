@@ -25,9 +25,13 @@ type morphResult struct {
 	skins [][]byte
 	eyes  []byte
 	// garments holds, per skin, the packed garment parts (see
-	// wardrobe.pack).
-	garments [][][]byte
-	height   float64
+	// wardrobe.pack), of wardrobe version garmentsVersion.
+	garments        [][][]byte
+	garmentsVersion int
+	// posed holds every skin's vertices as drawn, less ground, for
+	// picking on the body.
+	posed  [][]mh.V3
+	height float64
 	// centerZ is the middle of the body's front-to-back extent in
 	// centerBins slices of its height, bottom to top: the camera pivots
 	// there.
@@ -169,18 +173,34 @@ func (m *morpher) run() {
 		}
 		// Every skin stands on the rest body's ground, so switching skins
 		// or lifting a foot doesn't make the body jump.
+		drawn := func(vs []mh.V3) []mh.V3 {
+			out := make([]mh.V3, len(vs))
+			for i, p := range vs {
+				out[i] = mh.V3{p[0], p[1] - lo, p[2]}
+			}
+			return out
+		}
 		r.skins = append(r.skins, body.pack(verts[:m.model.BodyVerts], lo))
+		r.posed = append(r.posed, drawn(verts[:m.model.BodyVerts]))
 		for i, p := range m.skins {
-			r.skins = append(r.skins, skinTopos[i].pack(fit(p), lo))
+			vs := fit(p)
+			r.skins = append(r.skins, skinTopos[i].pack(vs, lo))
+			r.posed = append(r.posed, drawn(vs))
 		}
 		if eyes != nil {
 			r.eyes = eyes.pack(fit(m.eyes), lo)
 		}
 		if m.wear != nil {
-			r.garments = append(r.garments, m.wear.pack(0, rest[:m.model.BodyVerts], xf, lo))
+			ver, packed := m.wear.pack(0, rest[:m.model.BodyVerts], xf, lo)
+			r.garments, r.garmentsVersion = append(r.garments, packed), ver
 			for i, p := range m.skins {
-				r.garments = append(r.garments, m.wear.pack(i+1, p.Fit(rest), xf, lo))
+				v, packed := m.wear.pack(i+1, p.Fit(rest), xf, lo)
+				if v != ver {
+					ver = -1 // changed while packing: stale
+				}
+				r.garments = append(r.garments, packed)
 			}
+			r.garmentsVersion = ver
 		}
 		m.mu.Lock()
 		m.latest = r

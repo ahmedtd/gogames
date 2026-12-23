@@ -1,12 +1,14 @@
 package main
 
 // Garments (see lib/clothing): -garment loads .garment files, which are
-// conformed to every skin at startup and then fitted, posed and drawn
-// with the body. W takes them off and puts them on.
+// conformed to every skin and then fitted, posed and drawn with the
+// body. W takes them off and puts them on. The construction mode
+// (editor.go) edits one of them and re-conforms it after each change.
 
 import (
 	"fmt"
 	"log"
+	"sync"
 
 	"github.com/ahmedtd/gogames/lib/clothing"
 	mh "github.com/ahmedtd/gogames/lib/makehuman"
@@ -17,55 +19,129 @@ import (
 const garmentLift = 0.0008
 
 // wardrobe is the worn garments, conformed to each skin.
+//
+// Only the main goroutine changes it, under mu; the morpher reads it (in
+// pack) under mu's read lock. version counts changes, so garments packed
+// before a change are not uploaded into the meshes made after it.
 type wardrobe struct {
-	names []string
-	// bySkin[s][i] is garment i conformed to skin s (in viewer.skins
-	// order), and parts[s][i] its meshes, one per material.
+	mu      sync.RWMutex
+	version int
+
+	surfaces []*clothing.Surface // by skin, in viewer.skins order
+	patterns []*clothing.Pattern
+	// bySkin[s][i] is garment i conformed to skin s, and parts[s][i] its
+	// meshes, one per material.
 	bySkin [][]*clothing.Garment
 	parts  [][][]*garmentPart
 	// covered[s] marks skin s's triangles under an opaque garment.
 	covered [][]bool
 	worn    bool
+
+	// stale are replaced parts whose meshes are still to be removed.
+	stale []*garmentPart
 }
 
 // garmentPart is one material of one garment on one skin.
 type garmentPart struct {
 	mat  clothing.MaterialSpec
 	topo *topology
-	mesh *gpuMesh
+	mesh *gpuMesh // nil until syncMeshes
+	// ready is set once the mesh has vertices; it is hidden until then.
+	ready bool
 }
 
-// loadWardrobe reads the garment files and conforms each to every skin.
-func loadWardrobe(paths []string, surfaces []*clothing.Surface) (*wardrobe, error) {
-	w := &wardrobe{worn: true}
+func newWardrobe(surfaces []*clothing.Surface) *wardrobe {
+	w := &wardrobe{worn: true, surfaces: surfaces}
 	w.bySkin = make([][]*clothing.Garment, len(surfaces))
 	w.parts = make([][][]*garmentPart, len(surfaces))
 	w.covered = make([][]bool, len(surfaces))
 	for s, surf := range surfaces {
 		w.covered[s] = make([]bool, len(surf.Tris))
 	}
+	return w
+}
+
+// loadWardrobe reads the garment files and conforms each to every skin.
+func loadWardrobe(paths []string, surfaces []*clothing.Surface) (*wardrobe, error) {
+	w := newWardrobe(surfaces)
 	for _, path := range paths {
 		p, err := clothing.LoadGarment(path)
 		if err != nil {
 			return nil, err
 		}
-		w.names = append(w.names, p.Name)
-		for s, surf := range surfaces {
-			g, err := clothing.Conform(p, surf)
-			if err != nil {
-				return nil, fmt.Errorf("%s on %s: %w", path, surf.Name, err)
-			}
-			if g.Stats.Dropped > 0 {
-				log.Printf("%s on %s: %d hard-edge pieces dropped (at UV folds)", path, surf.Name, g.Stats.Dropped)
-			}
-			w.bySkin[s] = append(w.bySkin[s], g)
-			w.parts[s] = append(w.parts[s], garmentParts(g))
+		gs, err := w.conform(p)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", path, err)
+		}
+		w.add(p, gs)
+	}
+	return w, nil
+}
+
+// conform fits p to every skin. It only reads the surfaces, so it can run
+// on any goroutine.
+func (w *wardrobe) conform(p *clothing.Pattern) ([]*clothing.Garment, error) {
+	gs := make([]*clothing.Garment, len(w.surfaces))
+	for s, surf := range w.surfaces {
+		g, err := clothing.Conform(p, surf)
+		if err != nil {
+			return nil, fmt.Errorf("on %s: %w", surf.Name, err)
+		}
+		if g.Stats.Dropped > 0 {
+			log.Printf("%s on %s: %d hard-edge pieces dropped (at UV folds)", p.Name, surf.Name, g.Stats.Dropped)
+		}
+		gs[s] = g
+	}
+	return gs, nil
+}
+
+// add wears another garment, outermost, conformed (by conform) to every
+// skin, and returns its index. Call syncMeshes after.
+func (w *wardrobe) add(p *clothing.Pattern, gs []*clothing.Garment) int {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.patterns = append(w.patterns, p)
+	for s, g := range gs {
+		w.bySkin[s] = append(w.bySkin[s], g)
+		w.parts[s] = append(w.parts[s], garmentParts(g))
+	}
+	w.changed()
+	return len(w.patterns) - 1
+}
+
+// set replaces garment i. Call syncMeshes after.
+func (w *wardrobe) set(i int, p *clothing.Pattern, gs []*clothing.Garment) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.patterns[i] = p
+	for s, g := range gs {
+		w.bySkin[s][i] = g
+		w.stale = append(w.stale, w.parts[s][i]...)
+		w.parts[s][i] = garmentParts(g)
+	}
+	w.changed()
+}
+
+// changed recomputes the covered skin and counts a change.
+func (w *wardrobe) changed() {
+	for s := range w.covered {
+		clear(w.covered[s])
+		for _, g := range w.bySkin[s] {
 			for ti, c := range g.Covered {
 				w.covered[s][ti] = w.covered[s][ti] || c
 			}
 		}
 	}
-	return w, nil
+	w.version++
+}
+
+// names lists the worn garments.
+func (w *wardrobe) names() []string {
+	var out []string
+	for _, p := range w.patterns {
+		out = append(out, p.Name)
+	}
+	return out
 }
 
 // garmentParts splits a garment by material.
@@ -102,11 +178,13 @@ func garmentMaterial(m clothing.MaterialSpec) material {
 	return mat
 }
 
-// pack fits, poses and lifts every garment on skin s and packs each part.
-// skin holds the rest-pose skin vertices; xf are the bone transforms, or
-// nil for the rest pose.
-func (w *wardrobe) pack(s int, skin []mh.V3, xf []mh.Affine, ground float64) [][]byte {
-	var out [][]byte
+// pack fits, poses and lifts every garment on skin s and packs each part,
+// for the morpher; version is the wardrobe's, for upload. skin holds the
+// rest-pose skin vertices; xf are the bone transforms, or nil for the
+// rest pose.
+func (w *wardrobe) pack(s int, skin []mh.V3, xf []mh.Affine, ground float64) (version int, out [][]byte) {
+	w.mu.RLock()
+	defer w.mu.RUnlock()
 	for i, g := range w.bySkin[s] {
 		var verts []mh.V3
 		if xf != nil {
@@ -119,37 +197,56 @@ func (w *wardrobe) pack(s int, skin []mh.V3, xf []mh.Affine, ground float64) [][
 			out = append(out, p.topo.pack(verts, ground))
 		}
 	}
-	return out
+	return w.version, out
 }
 
-// addMeshes makes the GPU meshes of every part.
-func (w *wardrobe) addMeshes(r *renderer) error {
+// syncMeshes removes the meshes of replaced parts and makes meshes for
+// new ones.
+func (w *wardrobe) syncMeshes(r *renderer) error {
+	for _, p := range w.stale {
+		if p.mesh != nil {
+			r.removeMesh(p.mesh)
+			p.mesh = nil
+		}
+	}
+	w.stale = nil
 	for s := range w.parts {
 		for i, parts := range w.parts[s] {
 			for _, p := range parts {
+				if p.mesh != nil {
+					continue
+				}
 				var err error
 				label := fmt.Sprintf("garment %d %s on skin %d", i, p.mat.Name, s)
 				if p.mesh, err = r.addMesh(label, len(p.topo.src), p.topo.indices, garmentMaterial(p.mat)); err != nil {
 					return err
 				}
+				p.mesh.visible = false
 			}
 		}
 	}
 	return nil
 }
 
-// upload writes packed parts (from pack) for skin s.
-func (w *wardrobe) upload(r *renderer, s int, packed [][]byte) error {
+// upload writes packed parts (from pack) for skin s. It reports whether
+// they were current (packed since the last change), and whether a part
+// got its first vertices, so show is due.
+func (w *wardrobe) upload(r *renderer, s, version int, packed [][]byte) (current, first bool, err error) {
+	if version != w.version {
+		return false, false, nil
+	}
 	k := 0
 	for _, parts := range w.parts[s] {
 		for _, p := range parts {
 			if err := r.uploadVertices(p.mesh, packed[k]); err != nil {
-				return err
+				return true, first, err
 			}
+			first = first || !p.ready
+			p.ready = true
 			k++
 		}
 	}
-	return nil
+	return true, first, nil
 }
 
 // show makes skin s's garments visible (if worn) and the others hidden,
@@ -158,7 +255,9 @@ func (w *wardrobe) show(r *renderer, s int, skinMesh *gpuMesh, skinTopo *topolog
 	for t := range w.parts {
 		for _, parts := range w.parts[t] {
 			for _, p := range parts {
-				p.mesh.visible = w.worn && t == s
+				if p.mesh != nil {
+					p.mesh.visible = w.worn && t == s && p.ready
+				}
 			}
 		}
 	}

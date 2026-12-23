@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"image"
 	"image/draw"
@@ -10,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	mh "github.com/ahmedtd/gogames/lib/makehuman"
 	"github.com/gogpu/gputypes"
@@ -96,7 +98,15 @@ func (r *renderer) capture(format gputypes.TextureFormat, w, h int, cam *orbitCa
 
 // saveCapture renders the view, puts the panel beside it, and writes a PNG.
 func (v *viewer) saveCapture(format gputypes.TextureFormat, fbH int) error {
-	const viewW = 900
+	viewW, uvW := 900, 0
+	if v.con.on && v.con.ed != nil {
+		// Construction mode: the body, then the UV view.
+		viewW, uvW = 600, 900
+		c := &v.con
+		c.view.resize(uvW, fbH)
+		c.ed.scale = c.view.scale
+		c.view.draw(c.ed)
+	}
 	img, err := v.gpu.capture(format, viewW, fbH, &v.cam)
 	if err != nil {
 		return fmt.Errorf("capture: %w", err)
@@ -104,9 +114,12 @@ func (v *viewer) saveCapture(format gputypes.TextureFormat, fbH int) error {
 	v.panel.dirty = true
 	v.panel.render(v.vals, v.baseline)
 	pw := v.panel.width()
-	out := image.NewRGBA(image.Rect(0, 0, viewW+pw, fbH))
+	out := image.NewRGBA(image.Rect(0, 0, viewW+uvW+pw, fbH))
 	draw.Draw(out, img.Bounds(), img, image.Point{}, draw.Src)
-	draw.Draw(out, image.Rect(viewW, 0, viewW+pw, fbH), v.panel.img, image.Point{}, draw.Src)
+	if uvW > 0 {
+		draw.Draw(out, image.Rect(viewW, 0, viewW+uvW, fbH), v.con.view.img, image.Point{}, draw.Src)
+	}
+	draw.Draw(out, image.Rect(viewW+uvW, 0, viewW+uvW+pw, fbH), v.panel.img, image.Point{}, draw.Src)
 	f, err := os.Create(v.captureTo)
 	if err != nil {
 		return err
@@ -139,4 +152,36 @@ func parseSettings(p *panel, vals mh.Values, s string) error {
 		p.set(vals, p.all()[i], x)
 	}
 	return nil
+}
+
+// runHeadless renders without a window for -capture: it makes its own GPU
+// device, runs frames until the capture is ready (saveCapture exits), and
+// gives up after a few minutes.
+func (v *viewer) runHeadless(width, height int) error {
+	instance, err := wgpu.CreateInstance(&wgpu.InstanceDescriptor{Backends: wgpu.BackendsVulkan})
+	if err != nil {
+		return fmt.Errorf("headless: %w", err)
+	}
+	defer instance.Release()
+	adapter, err := instance.RequestAdapter(nil)
+	if err != nil {
+		return fmt.Errorf("headless: %w", err)
+	}
+	defer adapter.Release()
+	device, err := adapter.RequestDevice(nil)
+	if err != nil {
+		return fmt.Errorf("headless: %w", err)
+	}
+	defer device.Release()
+	if err := v.initGPU(device, device.Queue(), gputypes.TextureFormatBGRA8UnormSrgb); err != nil {
+		return err
+	}
+	v.devScale = 1
+	const dt = 1.0 / 60
+	for start := time.Now(); time.Since(start) < 5*time.Minute; time.Sleep(5 * time.Millisecond) {
+		if _, err := v.update(width, height, dt, nil); err != nil {
+			return err
+		}
+	}
+	return errors.New("headless: the capture never became ready")
 }

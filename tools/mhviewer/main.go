@@ -16,7 +16,9 @@
 // buttocks swing after the body's motion; J turns that off and on, and H
 // hops in place to set them going (see jiggle.go). -garment wears
 // garments (lib/clothing .garment files, such as data/garments); W takes
-// them off and puts them on (see garments.go).
+// them off and puts them on (see garments.go). C enters the clothing
+// construction mode, which edits the -edit garment on the body's UV map
+// (see editor.go and construct.go).
 //
 // The default skin is the anatomically complete female replacement skin,
 // when it is present.
@@ -45,6 +47,7 @@ import (
 	"github.com/gogpu/gogpu"
 	"github.com/gogpu/gogpu/gpu/types"
 	"github.com/gogpu/gogpu/input"
+	"github.com/gogpu/gputypes"
 	"github.com/gogpu/wgpu"
 )
 
@@ -64,6 +67,9 @@ func main() {
 	flag.StringVar(&o.texture, "texture", "", "debug: a skin colour texture (PNG, MakeHuman UV layout) to draw the skin with")
 	flag.StringVar(&o.skin, "skin", "", "skin mesh: base, or a replacement skin's name in data/proxymeshes (default: "+clothing.DefaultSkin+" if present, else base)")
 	flag.StringVar(&o.garments, "garment", "", "garments to wear, as comma-separated .garment files, innermost first")
+	flag.StringVar(&o.edit, "edit", "untitled.garment", "the garment the construction mode (C) edits; created on first save")
+	flag.BoolVar(&o.construct, "construct", false, "start in construction mode")
+	flag.StringVar(&o.uvFocus, "uvfocus", "", "construction mode: centre the UV view on u,v at a zoom (e.g. 0.38,0.64,3)")
 	flag.StringVar(&o.eyes, "eyes", "high-poly", "eye mesh: high-poly, low-poly or none")
 	flag.Float64Var(&o.uiScale, "uiscale", 0, "panel scale (default: the window's device scale)")
 	flag.StringVar(&o.pose, "pose", "rest", "initial preset pose")
@@ -90,7 +96,10 @@ type viewer struct {
 	baseline mh.Values
 
 	eyes     *mh.Proxy
-	wear     *wardrobe // worn garments, or nil
+	wear     *wardrobe // worn garments
+	con      construction
+	editPath string
+	posed    [][]mh.V3 // each skin as last drawn, for picking
 	eyeTex   *image.RGBA
 	skinTex  *image.RGBA // debug -texture, or the first bake, or nil
 	baker    *baker      // nil without layer maps or with -texture
@@ -160,9 +169,9 @@ type viewer struct {
 
 type options struct {
 	set, tab, capture, eyes, skin, texture, pose    string
-	garments                                        string
+	garments, edit, uvFocus                         string
 	yaw, pitch, uiScale, dist, lookAt, ragdoll, hop float64
-	male, bones, noJiggle                           bool
+	male, bones, noJiggle, construct                bool
 }
 
 func run(dataDir string, width, height int, o options) error {
@@ -219,22 +228,24 @@ func run(dataDir string, width, height int, o options) error {
 		}
 		return fmt.Errorf("no skin %q; skins are %q", o.skin, all)
 	}
-	var wear *wardrobe
+	surfs := make([]*clothing.Surface, len(skins))
+	for i, s := range skins {
+		if s.proxy == nil {
+			surfs[i], err = clothing.BodySurface(model)
+		} else {
+			surfs[i], err = clothing.ProxySurface(model, s.proxy)
+		}
+		if err != nil {
+			return fmt.Errorf("skin %s: %w", s.name, err)
+		}
+	}
+	var paths []string
 	if o.garments != "" {
-		surfs := make([]*clothing.Surface, len(skins))
-		for i, s := range skins {
-			if s.proxy == nil {
-				surfs[i], err = clothing.BodySurface(model)
-			} else {
-				surfs[i], err = clothing.ProxySurface(model, s.proxy)
-			}
-			if err != nil {
-				return fmt.Errorf("skin %s: %w", s.name, err)
-			}
-		}
-		if wear, err = loadWardrobe(strings.Split(o.garments, ","), surfs); err != nil {
-			return err
-		}
+		paths = strings.Split(o.garments, ",")
+	}
+	wear, err := loadWardrobe(paths, surfs)
+	if err != nil {
+		return err
 	}
 	var layers *sk.Layers
 	var extra []mh.Modifier
@@ -255,6 +266,7 @@ func run(dataDir string, width, height int, o options) error {
 		skin:     skinIdx,
 		morph:    newMorpher(model, mods, eyes, proxies, wear),
 		wear:     wear,
+		editPath: o.edit,
 		panel:    newPanel(mods, extra),
 		baseline: femalePreset(),
 		cam:      defaultCamera(1.65),
@@ -311,9 +323,25 @@ func run(dataDir string, width, height int, o options) error {
 		v.pigments[0], v.pigments[1] = layers.Pigments(v.tone.app)
 		v.baker = newBaker(layers)
 	}
+	if o.construct || o.uvFocus != "" {
+		if err := v.openEditor(o.edit); err != nil {
+			return err
+		}
+		v.con.on = true
+		if o.uvFocus != "" {
+			var u, w, z float64
+			if _, err := fmt.Sscanf(o.uvFocus, "%g,%g,%g", &u, &w, &z); err != nil {
+				return fmt.Errorf("-uvfocus %q: want u,v,zoom", o.uvFocus)
+			}
+			v.con.view.focus = &[3]float64{u, w, z}
+		}
+	}
 	v.requestMorph()
 	go v.morph.preload()
 
+	if v.captureTo != "" {
+		return v.runHeadless(width, height)
+	}
 	app := gogpu.NewApp(gogpu.DefaultConfig().
 		WithTitle("MakeHuman modifiers").
 		WithSize(width, height).
@@ -351,7 +379,7 @@ func (v *viewer) frame(app *gogpu.App, dc *gogpu.Context) error {
 	if v.gpu == nil {
 		device := wgpu.DeviceFromHandle(app.GPUContextProvider().Device())
 		queue := wgpu.QueueFromHandle(app.GPUContextProvider().Queue())
-		if err := v.initGPU(device, queue, dc); err != nil {
+		if err := v.initGPU(device, queue, dc.Format()); err != nil {
 			return err
 		}
 	}
@@ -363,35 +391,99 @@ func (v *viewer) frame(app *gogpu.App, dc *gogpu.Context) error {
 	// Pointer positions are in window units; the framebuffer may be
 	// larger on a high-DPI screen.
 	v.devScale = float64(fbW) / float64(dc.Width())
+	if ok, err := v.update(fbW, fbH, dt, app.Input()); !ok || err != nil {
+		return err
+	}
+	pw := v.panel.width()
+
+	if v.haveMesh {
+		enc := dc.CommandEncoder()
+		if enc == nil {
+			return fmt.Errorf("no frame encoder")
+		}
+		vp, _, _ := v.layout(fbW, fbH)
+		if err := v.gpu.draw(enc, dc.SurfaceView(), fbW, fbH, vp, &v.cam); err != nil {
+			return err
+		}
+		dc.MarkPreserveContent()
+	} else {
+		dc.Clear(0.035, 0.04, 0.05, 1)
+	}
+
+	stale := v.panelTex != nil && (v.panelTex.Height() != fbH || v.panelTex.Width() != pw)
+	if v.panel.render(v.vals, v.baseline) || v.panelTex == nil || stale {
+		if stale {
+			v.panelTex.Destroy()
+			v.panelTex = nil
+		}
+		if v.panelTex == nil {
+			t, err := dc.Renderer().NewTextureFromRGBA(pw, fbH, v.panel.img.Pix)
+			if err != nil {
+				return err
+			}
+			v.panelTex = t
+		} else if err := v.panelTex.UpdateData(v.panel.img.Pix); err != nil {
+			return err
+		}
+	}
+	if err := dc.DrawTextureEx(v.panelTex, gogpu.DrawTextureOptions{X: float32(fbW - pw), Y: 0, Alpha: 1}); err != nil {
+		return err
+	}
+	if _, uvX, uvW := v.layout(fbW, fbH); uvW > 0 {
+		return v.drawUV(dc, uvX, uvW, fbH)
+	}
+	return nil
+}
+
+// update runs one frame's work short of drawing: input (in may be nil),
+// results from the workers, simulation, and the -capture exit. It reports
+// false when the framebuffer is too small to use.
+func (v *viewer) update(fbW, fbH int, dt float64, in *input.State) (bool, error) {
 	scale := v.uiScale
 	if scale <= 0 {
 		scale = v.devScale
 	}
 	if err := v.panel.resize(fbH, scale); err != nil {
-		return err
+		return false, err
 	}
 	pw := v.panel.width()
 	if fbW <= pw+16 {
-		return nil
+		return false, nil
 	}
-	v.handleInput(app.Input(), float32(v.devScale), fbW, dt)
+	v.gpu.collect()
+	if err := v.compileGarment(); err != nil {
+		return false, err
+	}
+	if in != nil {
+		v.handleInput(in, float32(v.devScale), fbW, dt)
+	}
 
 	if r := v.morph.take(); r != nil {
 		v.morphErr = r.err
 		if r.err == nil {
 			for i, b := range r.skins {
 				if err := v.gpu.uploadVertices(v.skins[i].mesh, b); err != nil {
-					return err
+					return false, err
 				}
 			}
 			if v.eyeMesh != nil {
 				if err := v.gpu.uploadVertices(v.eyeMesh, r.eyes); err != nil {
-					return err
+					return false, err
 				}
 			}
+			v.posed = r.posed
 			for s, packed := range r.garments {
-				if err := v.wear.upload(v.gpu, s, packed); err != nil {
-					return err
+				current, first, err := v.wear.upload(v.gpu, s, r.garmentsVersion, packed)
+				if err != nil {
+					return false, err
+				}
+				if !current {
+					// Packed before the garments changed: a newer
+					// morph is on its way (compileGarment asked).
+					break
+				}
+				if first && s == v.skin {
+					v.setSkin(v.skin)
 				}
 			}
 			if !v.haveMesh {
@@ -423,16 +515,17 @@ func (v *viewer) frame(app *gogpu.App, dc *gogpu.Context) error {
 		if img, t := v.baker.take(); img != nil {
 			for _, s := range v.skins {
 				if err := v.gpu.updateTexture(s.mesh, img); err != nil {
-					return err
+					return false, err
 				}
 			}
+			v.con.view.setTexture(img)
 			v.pigments[0], v.pigments[1] = v.baker.layers.Pigments(t.app)
 			v.baking = t != v.tone
 		}
 	}
 	if v.ragdollAt > 0 && v.joints != nil && v.pendingPreset < 0 && !v.pending {
 		if err := v.startRagdoll(); err != nil {
-			return err
+			return false, err
 		}
 		v.simulateRagdoll(v.ragdollAt)
 		v.ragdollAt = 0
@@ -445,51 +538,24 @@ func (v *viewer) frame(app *gogpu.App, dc *gogpu.Context) error {
 	v.stepJiggle(dt)
 	v.updatePivot()
 	if err := v.updateBones(); err != nil {
-		return err
+		return false, err
 	}
 	v.panel.setInfo(v.infoLines())
-	if v.captureTo != "" && v.haveMesh && !v.pending && !v.baking && v.pendingPreset < 0 && v.ragdollAt == 0 && v.hopAt == 0 {
-		if err := v.saveCapture(dc.Format(), fbH); err != nil {
+	if v.captureTo != "" && v.haveMesh && !v.pending && !v.baking && v.pendingPreset < 0 && v.ragdollAt == 0 && v.hopAt == 0 &&
+		(v.con.ed == nil || (!v.con.compiling && !v.con.ed.changed && v.con.slot >= 0)) {
+		if err := v.saveCapture(v.gpu.format, fbH); err != nil {
 			log.Fatal(err)
 		}
 		log.Printf("wrote %s", v.captureTo)
 		os.Exit(0)
 	}
-
-	if v.haveMesh {
-		enc := dc.CommandEncoder()
-		if enc == nil {
-			return fmt.Errorf("no frame encoder")
-		}
-		vp := viewport{0, 0, float32(fbW - pw), float32(fbH)}
-		if err := v.gpu.draw(enc, dc.SurfaceView(), fbW, fbH, vp, &v.cam); err != nil {
-			return err
-		}
-		dc.MarkPreserveContent()
-	} else {
-		dc.Clear(0.035, 0.04, 0.05, 1)
-	}
-
-	stale := v.panelTex != nil && (v.panelTex.Height() != fbH || v.panelTex.Width() != pw)
-	if v.panel.render(v.vals, v.baseline) || v.panelTex == nil || stale {
-		if stale {
-			v.panelTex.Destroy()
-			v.panelTex = nil
-		}
-		if v.panelTex == nil {
-			t, err := dc.Renderer().NewTextureFromRGBA(pw, fbH, v.panel.img.Pix)
-			if err != nil {
-				return err
-			}
-			v.panelTex = t
-		} else if err := v.panelTex.UpdateData(v.panel.img.Pix); err != nil {
-			return err
-		}
-	}
-	return dc.DrawTextureEx(v.panelTex, gogpu.DrawTextureOptions{X: float32(fbW - pw), Y: 0, Alpha: 1})
+	return true, nil
 }
 
 func (v *viewer) infoLines() []string {
+	if v.con.on && v.con.ed != nil {
+		return v.con.ed.statusLines(v.con.status)
+	}
 	status := fmt.Sprintf("%d targets active, morph %.0f ms", v.targets, v.morphDur.Seconds()*1000)
 	if v.pending {
 		status = "morphing..."
@@ -514,9 +580,11 @@ func (v *viewer) infoLines() []string {
 		v.skinLine(),
 		v.poseLine(),
 	}
-	if w := v.wear; w != nil {
-		lines = append(lines, fmt.Sprintf("W garments %s: %s (%d skin triangles hidden)",
-			onOff(w.worn), strings.Join(w.names, ", "), w.coveredCount(v.skin)))
+	if w := v.wear; len(w.patterns) > 0 {
+		lines = append(lines, fmt.Sprintf("W garments %s: %s (%d skin tris hidden)",
+			onOff(w.worn), strings.Join(w.names(), ", "), w.coveredCount(v.skin)))
+	} else {
+		lines = append(lines, "W garments (none)  C construction mode")
 	}
 	return lines
 }
@@ -583,6 +651,13 @@ func (v *viewer) handleInput(in *input.State, scale float32, fbW int, dt float64
 	_, wheel := ms.Scroll()
 	pw := v.panel.width()
 	inPanel := int(mx) >= fbW-pw
+	vp, uvX, uvW := v.layout(fbW, v.panel.h)
+	constructing := uvW > 0
+	edTook := false
+	if constructing && !inPanel && v.panel.drag == nil && v.dragView == 0 {
+		edTook = v.handleConstructInput(ms, kb, mx, my, wheel, vp, uvX, uvW)
+	}
+	inUV := constructing && int(mx) >= uvX && int(mx) < uvX+uvW
 
 	// Panel: a slider drag keeps going even if the mouse leaves the panel.
 	if inPanel || v.panel.drag != nil {
@@ -599,16 +674,17 @@ func (v *viewer) handleInput(in *input.State, scale float32, fbW int, dt float64
 			}
 		}
 	}
-	vp := viewport{0, 0, float32(fbW - pw), float32(v.panel.h)}
-	posing := false
-	if v.rag != nil {
+	posing := edTook
+	if posing || inUV {
+		// The editor has the pointer.
+	} else if v.rag != nil {
 		if (!inPanel && v.panel.drag == nil && v.dragView == 0) || v.rag.grab != nil {
 			posing = v.handleRagdollInput(ms, float64(mx), float64(my), vp)
 		}
 	} else if (v.showBones && !inPanel && v.panel.drag == nil && v.dragView == 0) || v.grab != nil {
 		posing = v.handlePoseInput(ms, kb, float64(mx), float64(my), vp)
 	}
-	if !inPanel && v.panel.drag == nil && !posing {
+	if !inPanel && !inUV && v.panel.drag == nil && !posing {
 		if ms.JustPressed(input.MouseButtonLeft) {
 			v.dragView = 1
 		} else if ms.JustPressed(input.MouseButtonRight) || ms.JustPressed(input.MouseButtonMiddle) {
@@ -631,7 +707,16 @@ func (v *viewer) handleInput(in *input.State, scale float32, fbW int, dt float64
 		v.cam.yaw += 0.6 * dt
 	}
 
+	if constructing && !slices.ContainsFunc(constructKeys, kb.JustPressed) {
+		v.editorKeys(kb)
+		return
+	}
+	if constructing && kb.Modifier(input.ModControl) {
+		return
+	}
 	switch {
+	case kb.JustPressed(input.KeyC):
+		v.toggleConstruct()
 	case kb.JustPressed(input.KeyR):
 		v.vals = copyValues(v.baseline)
 		v.requestMorph()
@@ -692,10 +777,8 @@ func (v *viewer) handleInput(in *input.State, scale float32, fbW int, dt float64
 			v.setPose(pose)
 		}
 	case kb.JustPressed(input.KeyW):
-		if v.wear != nil {
-			v.wear.worn = !v.wear.worn
-			v.setSkin(v.skin)
-		}
+		v.wear.worn = !v.wear.worn
+		v.setSkin(v.skin)
 	case kb.JustPressed(input.KeyE):
 		if v.eyeMesh != nil {
 			v.eyeMesh.visible = !v.eyeMesh.visible
@@ -735,8 +818,8 @@ var (
 	selectedBoneMaterial = material{tint: [4]float32{1.0, 0.55, 0.15, 1}, wrap: 0.6, spec: 0.2, shininess: 20}
 )
 
-func (v *viewer) initGPU(device *wgpu.Device, queue *wgpu.Queue, dc *gogpu.Context) error {
-	r, err := newRenderer(device, queue, dc.Format())
+func (v *viewer) initGPU(device *wgpu.Device, queue *wgpu.Queue, format gputypes.TextureFormat) error {
+	r, err := newRenderer(device, queue, format)
 	if err != nil {
 		return err
 	}
@@ -755,10 +838,8 @@ func (v *viewer) initGPU(device *wgpu.Device, queue *wgpu.Queue, dc *gogpu.Conte
 		}
 		s.topo = t
 	}
-	if v.wear != nil {
-		if err := v.wear.addMeshes(r); err != nil {
-			return err
-		}
+	if err := v.wear.syncMeshes(r); err != nil {
+		return err
 	}
 	if v.eyes != nil {
 		t := proxyTopology(v.eyes)
@@ -820,10 +901,11 @@ func (v *viewer) setSkin(i int) {
 			m.visible = j == i
 		}
 	}
-	if v.wear != nil {
-		if err := v.wear.show(v.gpu, i, v.skins[i].mesh, v.skins[i].topo); err != nil {
-			log.Printf("garments: %v", err)
-		}
+	if err := v.wear.show(v.gpu, i, v.skins[i].mesh, v.skins[i].topo); err != nil {
+		log.Printf("garments: %v", err)
+	}
+	if v.con.ed != nil && v.con.ed.surf != v.wear.surfaces[i] {
+		v.constructSkin()
 	}
 	v.panel.dirty = true
 }
