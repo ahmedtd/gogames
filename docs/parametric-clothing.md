@@ -113,6 +113,8 @@ tools/mhviewer/
   editor.go            clothing construction mode: pieces, tools, snapping, undo (no GPU)
   uvview.go            the UV view: pan/zoom and a CPU rasterizer
   construct.go         split layout, input, background conform, picking on the 3D body
+  painttool.go         the editor's paint tool (strokes, palettes)
+  paint.go             the painter: paint laid over the baked skin on a worker goroutine
   shader.wgsl          new material terms (leather, nylon sheen/translucency, stitch decal)
 ```
 
@@ -541,6 +543,43 @@ already in this UV layout). Paint has color, opacity and a gloss value, so it
 can change both the albedo and the specular strength. Paint applied to a
 piece triangle simply means "rasterize this area".
 
+**As built (phase 4) — done:**
+- **Layer:** `PaintLayer` is the skin texture's size (1024²). Each texel
+  holds premultiplied linear colour, coverage, and gloss times coverage.
+  Row 0 is at v = 1, as in the skin texture.
+- **Order:** `Add` lays each worn garment's paint in equip order: first its
+  body-paint triangles (in `MaterialSpec.Color` and `Gloss`, a satin red),
+  then its strokes in order. Each coat is composited "over" what is there.
+- **Strokes:** a stroke is a disc of its radius swept along its points,
+  with the edge antialiased over a texel. Its coverage is the maximum over
+  its segments, so a stroke that crosses itself is laid on once.
+- **Triangles:** a texel's coverage is the fraction of a 4×4 grid of
+  samples inside a piece's triangles. Triangles sharing an edge split the
+  texels along it. The first version summed edge-distance coverage, which
+  double-counts near shared vertices and left teeth along the edges.
+- **Composite:** `Composite(base)` returns the painted sRGB texture and a
+  linear surface image: red is coverage, green is gloss times coverage.
+- **Viewer:**
+  - A painter goroutine composites over the latest bake and builds both
+    mip chains, about 35 ms in all; like the baker, only the latest
+    request matters.
+  - The skin meshes get the painted texture and the surface texture, a
+    second material binding that every other mesh fills with 1×1 black.
+  - The edited garment's paint is taken live from the editor, so strokes
+    show as they are drawn.
+  - Without layer maps the skin is a plain texture of the skin tint, so
+    paint still has something to lie on.
+- **Shading:** under paint, coverage blends the skin's diffuse wrap toward
+  0.12, as the film scatters less. Gloss sets the highlight: strength
+  0.03–0.7 and shininess 8–90, from matte to wet. Glossy paint also
+  mirrors a sky gradient and the key light as a softbox, with Fresnel
+  (0.06 straight on, rising at a slant). The lights ride with the camera,
+  so on a flat belly seen straight on gloss shows little; it shows at the
+  body's turning edges.
+- **Not yet:** brush softness and per-piece paint colours (body-paint
+  pieces all take the material's colour); paint at more than the skin
+  texture's resolution; decorations on paint.
+
 ### Materials (`materials.go`)
 
 | | Body paint | Nylon | Leather |
@@ -549,7 +588,7 @@ piece triangle simply means "rasterize this area".
 | Thickness | 0 | none, a single surface | 2.5 mm (`MaterialSpec.Thickness`) |
 | Tension / bending | n/a | high / ~0 | medium / high |
 | Stretch limit | n/a | 1.3× | 1.05× |
-| Shading | over skin albedo + gloss | sheer, opacity 0.5 seen straight on (done, phase 7) | albedo + pebbled grain bump (done, phase 6) |
+| Shading | over skin albedo + gloss (done, phase 4) | sheer, opacity 0.5 seen straight on (done, phase 7) | albedo + pebbled grain bump (done, phase 6) |
 
 **Sheer nylon (phase 7) — done:**
 - Shading: opacity rises toward grazing angles, as real hosiery denier does,
@@ -690,9 +729,22 @@ As built:
 - **Example:** `data/garments/bodice.garment` (leather corset, nylon bust
   band stitched to it, rivets, a relaxed patch over the cleavage) is
   authored by `tools/mhviewer/examples_test.go` through the editor's own
-  operations, and checked against them (`-update` rewrites it).
+  operations, and checked against them (`-update` rewrites it). So is
+  `data/garments/bodypaint.garment`: a body-paint band round the hips and
+  mirrored strokes over the belly.
+- **Paint tool (P):**
+  - A left-drag paints a stroke, in the map or on the body with Shift.
+    Points are added every 0.3 radius. A move longer than 0.05 UV, such as
+    across a seam when painting on the body, starts another stroke.
+  - Right-click removes the last-painted stroke under the pointer.
+  - M, O and I step through the colour, gloss (satin, gloss, matte) and
+    opacity (100, 60, 30%) palettes. `[` and `]` set the width.
+  - In mirror mode a mirrored stroke follows. A stroke is one undo step.
+  - Paint edits don't conform the garment again.
+  - Body paint is also a material for pieces (M in the edit tool, or the
+    material brush).
 
-Not yet: the paint tool (phase 4); a file name prompt (the file is the
+Not yet: a file name prompt (the file is the
 `-edit` path); stage caching in the compile loop (there is one stage so
 far); other equipped garments are drawn normally rather than dimmed.
 
@@ -871,9 +923,15 @@ Each phase ends with tests passing and a `-capture` screenshot.
    - Work: split view, 2D pipeline, Piece and Edit tools, material and relax
      brushes, snapping, seam partners, mirror, undo, save. Live recompile.
    - Exit criterion: the example garments can be authored in the viewer.
-4. **Body paint.**
+4. **Body paint.** (done)
    - Work: paint layer rasterization and compositing, stroke tool, 3D
      painting.
+   - Tests:
+     - a stroke covers its swept discs once, corners included;
+     - paint over paint composites "over";
+     - a body-paint piece is solid across its shared edges, with its area;
+     - composite leaves unpainted texels alone;
+     - the paint tool's strokes, mirror, jumps, removal, undo and save.
 5. **Relaxation.** (done)
    - Work: `relax.go` with nylon parameters.
    - Tests:

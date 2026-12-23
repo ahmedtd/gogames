@@ -182,7 +182,7 @@ func (v *viewer) handleConstructInput(ms *input.MouseState, kb *input.KeyboardSt
 		alt:          kb.Modifier(input.ModAlt),
 	}
 	took := false
-	usesRight := e.tool == toolRelax || e.tool == toolMaterial || e.tool == toolDecor || e.tool == toolGuide
+	usesRight := e.tool == toolRelax || e.tool == toolMaterial || e.tool == toolDecor || e.tool == toolGuide || e.tool == toolPaint
 	switch {
 	case c.pan:
 		c.view.pan(float64(dx), float64(dy))
@@ -248,6 +248,14 @@ func (v *viewer) editorKeys(kb *input.KeyboardState) {
 		e.setTool(toolDecor)
 	case kb.JustPressed(input.KeyG):
 		e.setTool(toolGuide)
+	case kb.JustPressed(input.KeyP):
+		e.setTool(toolPaint)
+	case e.tool == toolPaint && kb.JustPressed(input.KeyM):
+		e.cyclePaintColor()
+	case e.tool == toolPaint && kb.JustPressed(input.KeyO):
+		e.cyclePaintGloss()
+	case e.tool == toolPaint && kb.JustPressed(input.KeyI):
+		e.cyclePaintOpacity()
 	case e.tool == toolGuide && kb.JustPressed(input.KeyL):
 		e.toggleParallel()
 	case e.tool == toolGuide && (kb.JustPressed(input.KeyUp) || kb.JustPressed(input.KeyDown)):

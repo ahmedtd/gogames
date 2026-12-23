@@ -20,6 +20,8 @@ struct Material {
 @group(1) @binding(0) var<uniform> mat: Material;
 @group(1) @binding(1) var albedo_tex: texture_2d<f32>;
 @group(1) @binding(2) var albedo_sampler: sampler;
+// Body paint (linear): r is its coverage, g its gloss times coverage.
+@group(1) @binding(3) var surface_tex: texture_2d<f32>;
 
 struct VSOut {
     @builtin(position) clip: vec4<f32>,
@@ -74,6 +76,7 @@ fn fs_main(in: VSOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     // Sample before any branch: implicit-derivative sampling must stay in
     // uniform control flow.
     let texel = textureSample(albedo_tex, albedo_sampler, in.uv);
+    let surf = textureSample(surface_tex, albedo_sampler, in.uv);
     // Leather grain, as a bump: the height's screen derivatives tilt the
     // normal (bump mapping without tangents). It fades where cells shrink
     // below a pixel, which would only shimmer. The branch reads a
@@ -112,17 +115,33 @@ fn fs_main(in: VSOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     let fill = normalize(u.fill_dir.xyz);
     let albedo = texel.rgb * mat.tint.rgb * crease;
 
+    // Body paint, already in the albedo, is a film on the skin: light
+    // scatters less under it, and its gloss sets the highlight, from a
+    // broad faint sheen (matte) to a tight bright one (wet).
+    let cover = surf.r;
+    let gloss = min(surf.g / max(surf.r, 0.004), 1.0);
+    let spec = mix(mat.params.z, mix(0.03, 0.7, gloss * gloss), cover);
+    let shininess = mix(mat.params.w, mix(8.0, 90.0, gloss), cover);
+
     // Wrapped diffuse softens the terminator, a cheap stand-in for
     // subsurface scattering.
-    let wrap = mat.params.y;
+    let wrap = mix(mat.params.y, 0.12, cover);
     let dk = max((dot(n, key) + wrap) / (1.0 + wrap), 0.0);
     let df = max((dot(n, fill) + wrap) / (1.0 + wrap), 0.0);
     let sky = mix(vec3<f32>(0.10, 0.09, 0.08), vec3<f32>(0.22, 0.24, 0.28), n.y * 0.5 + 0.5);
     let c = albedo * (sky + 0.95 * dk * vec3<f32>(1.0, 0.96, 0.90) + 0.30 * df * vec3<f32>(0.80, 0.88, 1.0));
 
     let h = normalize(key + v);
-    var shine = mat.params.z * pow(max(dot(n, h), 0.0), mat.params.w) * vec3<f32>(1.0, 0.97, 0.92);
+    var shine = spec * pow(max(dot(n, h), 0.0), shininess) * vec3<f32>(1.0, 0.97, 0.92);
     shine = shine + 0.10 * pow(1.0 - max(dot(n, v), 0.0), 3.0) * vec3<f32>(0.75, 0.80, 0.90);
+    // Glossy paint also mirrors its surroundings, most at a slant
+    // (Fresnel): the sky above, the floor's dimness below, and the key
+    // light as a broad softbox.
+    let ndv = max(dot(n, v), 0.0);
+    let refl = reflect(-v, n);
+    var env = mix(vec3<f32>(0.06, 0.055, 0.05), vec3<f32>(0.55, 0.58, 0.65), smoothstep(-0.3, 0.7, refl.y));
+    env = env + 2.5 * pow(max(dot(refl, key), 0.0), 6.0) * vec3<f32>(1.0, 0.97, 0.92);
+    shine = shine + cover * gloss * (0.06 + 0.6 * pow(1.0 - ndv, 5.0)) * env;
 
     // A sheer layer lets through (1 - a0) of the light seen straight on,
     // and that to the power 1/cos(angle) at a slant, as the path through

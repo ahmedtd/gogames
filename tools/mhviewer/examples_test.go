@@ -176,3 +176,83 @@ func TestExampleGarmentsAuthored(t *testing.T) {
 		t.Errorf("%s differs from what the editor authors; run with -update", path)
 	}
 }
+
+// bodyPaint authors the example body paint through the editor: a satin
+// red band painted round the hips as a body-paint piece, and mirrored
+// strokes over it, black chevrons up the belly and a gold stripe under
+// the bust.
+func bodyPaint(t *testing.T, s *clothing.Surface, path string) *editor {
+	e, err := newEditor(s, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.name = "bodypaint"
+	e.scale = 1e6
+	e.mat = uint16(slices.Index(e.materials, clothing.BodyPaint))
+	drawPiece(t, e, band(s, 0.47, 0.495)...)
+	e.setTool(toolPaint)
+	e.mirror = true
+	stroke := func(pts ...[2]float64) {
+		e.pointer(edPointer{uv: pts[0], ok: true, left: true, leftPressed: true})
+		for i := 1; i < len(pts); i++ {
+			for k := 1; k <= 8; k++ {
+				e.pointer(edPointer{uv: lerp2v(pts[i-1], pts[i], float64(k)/8), ok: true, left: true})
+			}
+		}
+		e.pointer(edPointer{uv: pts[len(pts)-1], ok: true, leftReleased: true})
+	}
+	u := frontCentre[0]
+	e.paintCol, e.paintGloss = 1, 1 // black gloss
+	e.brush = 0.004
+	for _, v := range []float64{0.505, 0.52, 0.535} {
+		stroke([2]float64{u - 0.004, v + 0.012}, [2]float64{u - 0.03, v}, [2]float64{u - 0.05, v + 0.008})
+	}
+	e.paintCol, e.paintGloss, e.paintOpac = 3, 2, 0 // gold, matte
+	e.brush = 0.003
+	stroke([2]float64{u - 0.004, 0.65}, [2]float64{u - 0.04, 0.645}, [2]float64{u - 0.07, 0.635})
+	return e
+}
+
+// TestExampleBodyPaint checks the example body paint against its file;
+// -update rewrites it.
+func TestExampleBodyPaint(t *testing.T) {
+	s := femaleSurface(t)
+	path := filepath.Join(garmentsDir, "bodypaint"+clothing.GarmentExt)
+	e := bodyPaint(t, s, filepath.Join(t.TempDir(), "bodypaint.garment"))
+	p := e.pattern()
+	if err := p.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Pieces) != 1 || len(p.Paint) != 8 {
+		t.Fatalf("%d pieces, %d strokes", len(p.Pieces), len(p.Paint))
+	}
+	g, err := clothing.Conform(p, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(g.Tris) != 0 || slices.Contains(g.Covered, true) {
+		t.Errorf("body paint made %d triangles of geometry", len(g.Tris))
+	}
+	l := clothing.NewPaintLayer(512)
+	l.Add(p)
+	if _, cover, _ := l.At([2]float64{frontCentre[0], 0.48}); cover != 1 {
+		t.Errorf("band coverage %v", cover)
+	}
+	var want bytes.Buffer
+	if err := clothing.WriteGarment(&want, p); err != nil {
+		t.Fatal(err)
+	}
+	if *update {
+		if err := os.WriteFile(path, want.Bytes(), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("%v (run with -update)", err)
+	}
+	if !bytes.Equal(got, want.Bytes()) {
+		t.Errorf("%s differs from what the editor authors; run with -update", path)
+	}
+}

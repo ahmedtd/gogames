@@ -32,10 +32,11 @@ const (
 	toolStitch                 // mark edges stitched
 	toolDecor                  // place rivets
 	toolGuide                  // place guides (guides.go)
+	toolPaint                  // paint strokes (painttool.go)
 	numTools
 )
 
-var toolNames = [numTools]string{"piece", "edit", "relax brush", "material brush", "stitch", "decor", "guide"}
+var toolNames = [numTools]string{"piece", "edit", "relax brush", "material brush", "stitch", "decor", "guide", "paint"}
 
 // Editor tunables.
 const (
@@ -82,6 +83,7 @@ type edSnapshot struct {
 	pieces []*edPiece
 	nextID int
 	guides []clothing.Guide
+	paint  []clothing.PaintStroke
 }
 
 // edPointer is the pointer over the UV view, or over the body (where a
@@ -152,6 +154,15 @@ type editor struct {
 	gdragMirror int
 	gdragFrom   clothing.Guide
 	loops       *borderLoops // island borders, for bands; nil until needed
+
+	// Body paint (painttool.go): the strokes; paintGen counts changes to
+	// them and to the pieces, for the viewer to paint the skin again;
+	// the palette choices; and the strokes being painted, this one and
+	// its mirror image (-1 for none), or nil.
+	paint                           []clothing.PaintStroke
+	paintGen                        int
+	paintCol, paintGloss, paintOpac int
+	painting                        []int
 
 	hover     [2]float64 // snapped pointer, in UV
 	hoverOK   bool
@@ -237,7 +248,7 @@ func newEditor(surf *clothing.Surface, path string) (*editor, error) {
 	e := &editor{path: path, edge: clothing.DefaultEdge, brush: defBrush, nextID: 1, scale: 900, redraw: true, gdrag: -1}
 	e.name = strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
 	e.setSurface(surf)
-	e.materials = []string{clothing.Nylon, clothing.Leather}
+	e.materials = []string{clothing.Nylon, clothing.Leather, clothing.BodyPaint}
 	p, err := clothing.LoadGarment(path)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
@@ -261,7 +272,8 @@ func (e *editor) load(p *clothing.Pattern) error {
 	e.name = p.Name
 	e.materials = slices.Clone(p.Materials)
 	e.guides = slices.Clone(p.Guides)
-	for _, m := range []string{clothing.Nylon, clothing.Leather} {
+	e.paint = clonePaint(p.Paint)
+	for _, m := range []string{clothing.Nylon, clothing.Leather, clothing.BodyPaint} {
 		if !slices.Contains(e.materials, m) {
 			e.materials = append(e.materials, m)
 		}
@@ -335,7 +347,7 @@ func (e *editor) setSurface(s *clothing.Surface) {
 
 // pattern is the garment as authored, for conforming and saving.
 func (e *editor) pattern() *clothing.Pattern {
-	p := &clothing.Pattern{Name: e.name, Skin: e.surf.Name, Materials: slices.Clone(e.materials), Guides: slices.Clone(e.guides)}
+	p := &clothing.Pattern{Name: e.name, Skin: e.surf.Name, Materials: slices.Clone(e.materials), Guides: slices.Clone(e.guides), Paint: clonePaint(e.paint)}
 	for i, ep := range e.pieces {
 		pc := *ep.clone().pc
 		if pc.Name == "" {
@@ -372,7 +384,7 @@ func (e *editor) piece(id int) *edPiece {
 
 // snapshot captures the state for undo.
 func (e *editor) snapshot() *edSnapshot {
-	s := &edSnapshot{nextID: e.nextID, guides: slices.Clone(e.guides)}
+	s := &edSnapshot{nextID: e.nextID, guides: slices.Clone(e.guides), paint: clonePaint(e.paint)}
 	for _, p := range e.pieces {
 		s.pieces = append(s.pieces, p.clone())
 	}
@@ -387,6 +399,8 @@ func (e *editor) restore(s *edSnapshot) {
 	e.nextID = s.nextID
 	e.partners = nil
 	e.guides = slices.Clone(s.guides)
+	e.paint = clonePaint(s.paint)
+	e.paintGen++
 	e.gsel = slices.DeleteFunc(e.gsel, func(i int) bool { return i >= len(e.guides) })
 	e.guidesChanged()
 	if e.piece(e.sel) == nil {
@@ -407,6 +421,7 @@ func (e *editor) pushUndo(s *edSnapshot) {
 func (e *editor) commit() {
 	e.checkOverlaps()
 	e.modified, e.changed, e.redraw = true, true, true
+	e.paintGen++ // body-paint pieces
 }
 
 func (e *editor) undoEdit() {
@@ -500,6 +515,12 @@ func (e *editor) setTool(t edTool) {
 		e.restore(e.dragFrom)
 		e.gdrag, e.dragFrom = -1, nil
 	}
+	if e.painting != nil {
+		e.painting = nil
+		e.pushUndo(e.dragFrom)
+		e.dragFrom = nil
+		e.paintCommit()
+	}
 	e.tool, e.drag, e.stroke, e.trace = t, nil, false, nil
 	e.redraw = true
 }
@@ -581,7 +602,7 @@ func (e *editor) pointer(p edPointer) {
 			skip = e.drag
 		}
 		e.hover, e.hoverKind = p.uv, ""
-		if !p.alt && e.tool != toolRelax && e.tool != toolMaterial && e.tool != toolDecor && e.tool != toolGuide {
+		if !p.alt && e.tool != toolRelax && e.tool != toolMaterial && e.tool != toolDecor && e.tool != toolGuide && e.tool != toolPaint {
 			e.hover, e.hoverKind = e.snap(p.uv, skip)
 		}
 		e.partner, e.partnerOK = e.partnerOf(e.hover)
@@ -602,6 +623,8 @@ func (e *editor) pointer(p edPointer) {
 		e.decorTool(p)
 	case toolGuide:
 		e.guideTool(p)
+	case toolPaint:
+		e.paintTool(p)
 	}
 }
 
@@ -1899,6 +1922,14 @@ func (e *editor) statusLines(compile string) []string {
 		if e.gbody == nil {
 			lines = append(lines, "  (waiting for the body)")
 		}
+	case toolPaint:
+		lines = append(lines,
+			"  Left-drag paints a stroke on the skin, in the map or on the body with Shift",
+			"  Right-click removes the stroke under the pointer",
+			"  M picks the next colour, O the gloss, I the opacity",
+			"  [ and ] set the stroke's width; in mirror mode a mirrored stroke follows",
+			"  Paint: "+e.paintLabel(),
+			fmt.Sprintf("  %d strokes", len(e.paint)))
 	}
 	lines = append(lines,
 		"Tools:",
@@ -1909,6 +1940,7 @@ func (e *editor) statusLines(compile string) []string {
 		"  S  stitch edges",
 		"  D  rivets and brads",
 		"  G  guides",
+		"  P  paint",
 		"  Tab  next tool",
 		"Settings (also on the Clothing tab):",
 		"  M  material: "+e.materials[e.mat],

@@ -101,18 +101,24 @@ type viewer struct {
 	editPath string
 	posed    [][]mh.V3 // each skin as last drawn, for picking
 	eyeTex   *image.RGBA
-	skinTex  *image.RGBA // debug -texture, or the first bake, or nil
+	skinTex  *image.RGBA // debug -texture, the first bake, or plain skin
 	baker    *baker      // nil without layer maps or with -texture
-	tone     skinTone    // last requested
-	baking   bool
-	pigments [2]float64 // melanin, hemoglobin of the shown bake
-	gpu      *renderer
-	skins    []skin
-	skin     int      // index into skins
-	eyeMesh  *gpuMesh // or nil
-	panelTex *gogpu.Texture
-	cam      orbitCamera
-	spin     bool
+	// Body paint (paint.go): the painter, nil for a texture that is not
+	// square; the skin it paints on, the latest bake; and what it was
+	// last asked for.
+	painter   *painter
+	paintBase *image.RGBA
+	paintKey  paintKey
+	tone      skinTone // last requested
+	baking    bool
+	pigments  [2]float64 // melanin, hemoglobin of the shown bake
+	gpu       *renderer
+	skins     []skin
+	skin      int      // index into skins
+	eyeMesh   *gpuMesh // or nil
+	panelTex  *gogpu.Texture
+	cam       orbitCamera
+	spin      bool
 
 	bodyHeight float64
 	centerZ    []float64
@@ -332,6 +338,13 @@ func run(dataDir string, width, height int, o options) error {
 		v.pigments[0], v.pigments[1] = layers.Pigments(v.tone.app)
 		v.baker = newBaker(layers)
 	}
+	if v.skinTex == nil {
+		v.skinTex = solidSkin(1024, skinMaterial.tint)
+	}
+	if b := v.skinTex.Bounds(); b.Dx() == b.Dy() {
+		v.painter = newPainter()
+		v.paintBase = v.skinTex
+	}
 	if o.construct || o.uvFocus != "" {
 		if err := v.openEditor(o.edit); err != nil {
 			return err
@@ -524,12 +537,7 @@ func (v *viewer) update(fbW, fbH int, dt float64, in *input.State) (bool, error)
 	}
 	if v.baker != nil {
 		if img, t := v.baker.take(); img != nil {
-			for _, s := range v.skins {
-				if err := v.gpu.updateTexture(s.mesh, img); err != nil {
-					return false, err
-				}
-			}
-			v.con.view.setTexture(img)
+			v.paintBase = img // the painter uploads it
 			v.pigments[0], v.pigments[1] = v.baker.layers.Pigments(t.app)
 			v.baking = t != v.tone
 		}
@@ -545,6 +553,10 @@ func (v *viewer) update(fbW, fbH int, dt float64, in *input.State) (bool, error)
 		v.simulateHop(v.hopAt)
 		v.hopAt = 0
 	}
+	v.requestPaint()
+	if err := v.takePaint(); err != nil {
+		return false, err
+	}
 	v.stepRagdoll(dt)
 	v.stepJiggle(dt)
 	v.updatePivot()
@@ -556,7 +568,7 @@ func (v *viewer) update(fbW, fbH int, dt float64, in *input.State) (bool, error)
 		return false, err
 	}
 	v.panel.setInfo(v.infoLines())
-	if v.captureTo != "" && v.haveMesh && !v.pending && !v.baking && v.pendingPreset < 0 && v.ragdollAt == 0 && v.hopAt == 0 &&
+	if v.captureTo != "" && v.haveMesh && !v.pending && !v.baking && (v.painter == nil || !v.painter.pending()) && v.pendingPreset < 0 && v.ragdollAt == 0 && v.hopAt == 0 &&
 		(v.con.ed == nil || (!v.con.compiling && !v.con.ed.changed && v.con.slot >= 0)) {
 		if err := v.saveCapture(v.gpu.format, fbH); err != nil {
 			log.Fatal(err)
@@ -846,8 +858,9 @@ func (v *viewer) initGPU(device *wgpu.Device, queue *wgpu.Queue, format gputypes
 			t = proxyTopology(s.proxy)
 		}
 		mat := skinMaterial
-		if v.skinTex != nil { // baked or debug
-			mat.texture, mat.tint = v.skinTex, [4]float32{1, 1, 1, 1}
+		mat.texture, mat.tint = v.skinTex, [4]float32{1, 1, 1, 1}
+		if v.painter != nil {
+			mat.surface = image.NewRGBA(v.skinTex.Bounds())
 		}
 		if s.mesh, err = r.addMesh("skin "+s.name, len(t.src), t.indices, mat); err != nil {
 			return err

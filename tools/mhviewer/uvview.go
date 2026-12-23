@@ -186,7 +186,7 @@ func (v *uvView) draw(e *editor) {
 			} else {
 				v.dot(e.hover, 2, uvSnap)
 			}
-		case e.tool == toolRelax || e.tool == toolMaterial:
+		case e.tool == toolRelax || e.tool == toolMaterial || e.tool == toolPaint:
 			v.ring(e.hover, e.brush*v.scale, uvBrushRing)
 		case e.hoverKind != "":
 			v.square(e.hover, 4, uvSnap)

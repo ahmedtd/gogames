@@ -13,8 +13,11 @@ type MaterialSpec struct {
 	// it rises toward grazing angles, as the light's path through the
 	// thin layer grows. Zero is opaque.
 	Sheer float64
-	// Color is a display colour, linear RGB.
+	// Color is a display colour, linear RGB; body paint's paint colour.
 	Color [3]float64
+	// Gloss, for body paint, is how glossy its pieces are: 0 is matte,
+	// 1 a wet shine.
+	Gloss float64
 	// Relax is how it lifts off the skin where the pattern allows.
 	Relax RelaxSpec
 	// Thickness, in meters, is how far Dress extrudes the material: it
@@ -45,7 +48,8 @@ type RidgeSpec struct {
 }
 
 var materials = map[string]MaterialSpec{
-	BodyPaint: {Name: BodyPaint, Color: [3]float64{0.6, 0.1, 0.1}},
+	// Body paint pieces are a satin red; strokes have their own colour.
+	BodyPaint: {Name: BodyPaint, Color: [3]float64{0.42, 0.025, 0.03}, Gloss: 0.4},
 	// Nylon is a taut membrane with no stiffness: a flat sheet across
 	// hollows. It is sheer, about 30 denier: skin shows through it, most
 	// where it faces the eye.

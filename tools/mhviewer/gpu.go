@@ -63,6 +63,9 @@ type material struct {
 	// blended over them.
 	sheer   float32
 	texture *image.RGBA // nil: white
+	// surface is linear: red is body paint's coverage, green its gloss
+	// times coverage (see clothing.PaintLayer). nil: no paint.
+	surface *image.RGBA
 }
 
 // gpuMesh is one mesh's buffers and material.
@@ -78,6 +81,9 @@ type gpuMesh struct {
 	texSize    image.Point
 	ubuf       *wgpu.Buffer
 	view       *wgpu.TextureView
+	surf       *wgpu.Texture // material.surface
+	surfSize   image.Point
+	surfView   *wgpu.TextureView
 }
 
 func newRenderer(device *wgpu.Device, queue *wgpu.Queue, format gputypes.TextureFormat) (*renderer, error) {
@@ -116,6 +122,14 @@ func newRenderer(device *wgpu.Device, queue *wgpu.Queue, format gputypes.Texture
 				Binding:    2,
 				Visibility: gputypes.ShaderStageFragment,
 				Sampler:    &gputypes.SamplerBindingLayout{Type: gputypes.SamplerBindingTypeFiltering},
+			},
+			{
+				Binding:    3,
+				Visibility: gputypes.ShaderStageFragment,
+				Texture: &gputypes.TextureBindingLayout{
+					SampleType:    gputypes.TextureSampleTypeFloat,
+					ViewDimension: gputypes.TextureViewDimension2D,
+				},
 			},
 		},
 	}); err != nil {
@@ -243,23 +257,24 @@ func (r *renderer) addMesh(label string, nverts int, indices []uint32, mat mater
 		copy(img.Pix, []byte{255, 255, 255, 255})
 	}
 	m.texSize = img.Bounds().Size()
-	if m.tex, err = r.createTexture(label, m.texSize); err != nil {
+	if m.tex, m.view, err = r.texture(label, img, gputypes.TextureFormatRGBA8UnormSrgb, true); err != nil {
 		return nil, fmt.Errorf("%s texture: %w", label, err)
 	}
-	if err := r.writeTexture(m.tex, img); err != nil {
-		return nil, fmt.Errorf("%s texture: %w", label, err)
+	surf := mat.surface
+	if surf == nil {
+		surf = image.NewRGBA(image.Rect(0, 0, 1, 1))
 	}
-	view, err := r.device.CreateTextureView(m.tex, nil)
-	if err != nil {
-		return nil, err
+	m.surfSize = surf.Bounds().Size()
+	if m.surf, m.surfView, err = r.texture(label+" surface", surf, gputypes.TextureFormatRGBA8Unorm, false); err != nil {
+		return nil, fmt.Errorf("%s surface: %w", label, err)
 	}
-	m.view = view
 	if m.bindGroup, err = r.device.CreateBindGroup(&wgpu.BindGroupDescriptor{
 		Layout: r.materialBGL,
 		Entries: []wgpu.BindGroupEntry{
 			{Binding: 0, Buffer: ubuf},
-			{Binding: 1, TextureView: view},
+			{Binding: 1, TextureView: m.view},
 			{Binding: 2, Sampler: r.sampler},
+			{Binding: 3, TextureView: m.surfView},
 		},
 	}); err != nil {
 		return nil, err
@@ -277,30 +292,53 @@ func mipLevels(size image.Point) int {
 	return n
 }
 
-// createTexture makes an sRGB texture with room for a full mip chain.
-func (r *renderer) createTexture(label string, size image.Point) (*wgpu.Texture, error) {
-	return r.device.CreateTexture(&wgpu.TextureDescriptor{
+// texture makes a texture of img and its mip chain, sRGB-encoded or
+// linear, and a view of it.
+func (r *renderer) texture(label string, img *image.RGBA, format gputypes.TextureFormat, srgb bool) (*wgpu.Texture, *wgpu.TextureView, error) {
+	size := img.Bounds().Size()
+	tex, err := r.device.CreateTexture(&wgpu.TextureDescriptor{
 		Label:         label,
 		Size:          wgpu.Extent3D{Width: uint32(size.X), Height: uint32(size.Y), DepthOrArrayLayers: 1},
 		MipLevelCount: uint32(mipLevels(size)),
 		SampleCount:   1,
 		Dimension:     gputypes.TextureDimension2D,
-		Format:        gputypes.TextureFormatRGBA8UnormSrgb,
+		Format:        format,
 		Usage:         gputypes.TextureUsageTextureBinding | gputypes.TextureUsageCopyDst,
 	})
-}
-
-// updateTexture replaces a mesh's texture image, which must keep its size.
-func (r *renderer) updateTexture(m *gpuMesh, img *image.RGBA) error {
-	if img.Bounds().Size() != m.texSize {
-		return fmt.Errorf("texture is %v, not %v", img.Bounds().Size(), m.texSize)
+	if err != nil {
+		return nil, nil, err
 	}
-	return r.writeTexture(m.tex, img)
+	if err := r.writeTexture(tex, mipChain(img, srgb)); err != nil {
+		return nil, nil, err
+	}
+	view, err := r.device.CreateTextureView(tex, nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	return tex, view, nil
 }
 
-// writeTexture uploads img and its mip chain.
-func (r *renderer) writeTexture(tex *wgpu.Texture, img *image.RGBA) error {
-	for l, m := range mipChain(img) {
+// updateTexture replaces a mesh's texture with an sRGB mip chain (from
+// mipChain), which must keep its size.
+func (r *renderer) updateTexture(m *gpuMesh, mips []*image.RGBA) error {
+	if mips[0].Bounds().Size() != m.texSize {
+		return fmt.Errorf("texture is %v, not %v", mips[0].Bounds().Size(), m.texSize)
+	}
+	return r.writeTexture(m.tex, mips)
+}
+
+// updateSurface replaces a mesh's surface texture with a linear mip
+// chain, which must keep its size.
+func (r *renderer) updateSurface(m *gpuMesh, mips []*image.RGBA) error {
+	if mips[0].Bounds().Size() != m.surfSize {
+		return fmt.Errorf("surface is %v, not %v", mips[0].Bounds().Size(), m.surfSize)
+	}
+	return r.writeTexture(m.surf, mips)
+}
+
+// writeTexture uploads a mip chain.
+func (r *renderer) writeTexture(tex *wgpu.Texture, mips []*image.RGBA) error {
+	for l, m := range mips {
 		w, h := m.Bounds().Dx(), m.Bounds().Dy()
 		if err := r.queue.WriteTexture(
 			&wgpu.ImageCopyTexture{Texture: tex, MipLevel: uint32(l), Aspect: gputypes.TextureAspectAll},
@@ -315,14 +353,29 @@ func (r *renderer) writeTexture(tex *wgpu.Texture, img *image.RGBA) error {
 }
 
 // mipChain returns img and its successive 2x box-filtered reductions down
-// to 1x1. Filtering happens in linear light, as the GPU will sample it.
-func mipChain(img *image.RGBA) []*image.RGBA {
+// to 1x1. Filtering of an sRGB image happens in linear light, as the GPU
+// will sample it.
+func mipChain(img *image.RGBA, srgb bool) []*image.RGBA {
 	b := img.Bounds()
 	base := image.NewRGBA(image.Rect(0, 0, b.Dx(), b.Dy()))
 	draw.Draw(base, base.Bounds(), img, b.Min, draw.Src)
 	var toLin [256]float64
 	for i := range toLin {
-		toLin[i] = srgbToLinear(float64(i) / 255)
+		toLin[i] = float64(i) / 255
+		if srgb {
+			toLin[i] = srgbToLinear(toLin[i])
+		}
+	}
+	// Encoding goes through a table fine enough that the darkest sRGB
+	// steps (about 1/3300 linear) stay apart.
+	const encN = 1 << 14
+	var encT [encN + 1]uint8
+	for i := range encT {
+		c := float64(i) / encN
+		if srgb {
+			c = linearToSRGB(c)
+		}
+		encT[i] = uint8(math.Round(255 * c))
 	}
 	levels := []*image.RGBA{base}
 	for cur := base; cur.Bounds().Dx() > 1 || cur.Bounds().Dy() > 1; {
@@ -343,7 +396,7 @@ func mipChain(img *image.RGBA) []*image.RGBA {
 				}
 				q := next.Pix[y*next.Stride+4*x:]
 				for c := range 3 {
-					q[c] = uint8(math.Round(255 * linearToSRGB(acc[c]/4)))
+					q[c] = encT[int(acc[c]/4*encN+0.5)]
 				}
 				q[3] = uint8(math.Round(255 * acc[3] / 4))
 			}
@@ -405,6 +458,8 @@ func (r *renderer) collect() {
 		m.bindGroup.Release()
 		m.view.Release()
 		m.tex.Release()
+		m.surfView.Release()
+		m.surf.Release()
 		m.ubuf.Release()
 		m.vbuf.Release()
 		m.ibuf.Release()
