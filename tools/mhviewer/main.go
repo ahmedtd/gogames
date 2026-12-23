@@ -308,6 +308,7 @@ func run(dataDir string, width, height int, o options) error {
 		v.baseline = malePreset()
 	}
 	v.vals = copyValues(v.baseline)
+	v.panel.addBar("Clothing", "Material of the selected region", "material")
 	if err := parseSettings(v.panel, v.vals, o.set); err != nil {
 		return err
 	}
@@ -480,6 +481,7 @@ func (v *viewer) update(fbW, fbH int, dt float64, in *input.State) (bool, error)
 		v.handleInput(in, float32(v.devScale), fbW, dt)
 	}
 	v.syncSliders()
+	v.syncMaterialBar()
 
 	if r := v.morph.take(); r != nil {
 		v.morphErr = r.err

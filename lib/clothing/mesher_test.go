@@ -131,31 +131,70 @@ func TestOutlineReversed(t *testing.T) {
 	}
 }
 
-// Remeshing keeps triangle attributes where the old piece covered.
+// Remeshing keeps triangle attributes where the old piece covered: the
+// relax flag per triangle, the material per region.
 func TestRemeshKeepsAttributes(t *testing.T) {
-	o := Outline{Poly: square([2]float64{0.4, 0.5}, 0.05), Stitched: make([]bool, 4), Edge: 0.01}
+	// A line down the middle parts the square in two regions.
+	o := Outline{Poly: [][2]float64{{0.35, 0.45}, {0.4, 0.45}, {0.45, 0.45}, {0.45, 0.55}, {0.4, 0.55}, {0.35, 0.55}}, Stitched: make([]bool, 6), Edge: 0.01,
+		Lines: []Line{{Pts: [][2]float64{{0.4, 0.45}, {0.4, 0.55}}, Stitched: []bool{false}}}}
 	pc, err := o.Mesh(nil, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
+	region, n := pc.Regions()
+	if n != 2 {
+		t.Fatalf("%d regions, want 2", n)
+	}
+	left := int32(-1)
 	for i, tr := range pc.Tris {
-		if pc.UV[tr[0]][0] < 0.4 && pc.UV[tr[1]][0] < 0.4 && pc.UV[tr[2]][0] < 0.4 {
-			pc.Relax[i], pc.TriMat[i] = true, 1
+		if c := (pc.UV[tr[0]][0] + pc.UV[tr[1]][0] + pc.UV[tr[2]][0]) / 3; c < 0.4 {
+			if left >= 0 && region[i] != left {
+				t.Fatal("left of the line is two regions")
+			}
+			left = region[i]
+			pc.Relax[i], pc.TriMat[i] = c < 0.39, 1
 		}
 	}
 	o.Edge = 0.007
-	o.Poly[1][0] += 0.02 // stretch the right side
+	o.Poly[2][0] += 0.02 // stretch the right side, and tilt the line
+	o.Poly[1][0] += 0.005
+	o.Lines[0].Pts[0][0] += 0.005
 	np, err := o.Mesh(pc, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for i, tr := range np.Tris {
 		c := (np.UV[tr[0]][0] + np.UV[tr[1]][0] + np.UV[tr[2]][0]) / 3
-		if c < 0.39 && (!np.Relax[i] || np.TriMat[i] != 1) {
-			t.Fatalf("triangle at u=%.3f lost its attributes", c)
+		left := cross2(o.Lines[0].Pts[0], o.Lines[0].Pts[1], [2]float64{c, (np.UV[tr[0]][1] + np.UV[tr[1]][1] + np.UV[tr[2]][1]) / 3}) > 0
+		if left != (np.TriMat[i] == 1) {
+			t.Fatalf("triangle at u=%.3f, left %v, is material %d", c, left, np.TriMat[i])
 		}
-		if c > 0.41 && (np.Relax[i] || np.TriMat[i] != 0) {
-			t.Fatalf("triangle at u=%.3f gained attributes", c)
+		if c < 0.385 && !np.Relax[i] {
+			t.Fatalf("triangle at u=%.3f lost its relax flag", c)
+		}
+		if c > 0.41 && np.Relax[i] {
+			t.Fatalf("triangle at u=%.3f gained the relax flag", c)
+		}
+	}
+}
+
+// A material painted on single triangles evens out to its regions; a
+// dangling line splits nothing.
+func TestEvenMaterials(t *testing.T) {
+	o := Outline{Poly: square([2]float64{0.4, 0.5}, 0.05), Stitched: make([]bool, 4), Edge: 0.01,
+		Lines: []Line{{Pts: [][2]float64{{0.37, 0.5}, {0.4, 0.5}}, Stitched: []bool{false}}}}
+	pc, err := o.Mesh(nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, n := pc.Regions(); n != 1 {
+		t.Fatalf("a dangling line made %d regions", n)
+	}
+	pc.TriMat[0] = 1
+	pc.EvenMaterials()
+	for i, m := range pc.TriMat {
+		if m != 0 {
+			t.Fatalf("triangle %d kept material %d", i, m)
 		}
 	}
 }

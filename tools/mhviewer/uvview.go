@@ -135,6 +135,13 @@ func (v *uvView) draw(e *editor) {
 	for _, p := range e.pieces {
 		v.drawPiece(e, p)
 	}
+	if e.tool == toolMaterial {
+		if p, tris := e.selectedRegion(); p != nil {
+			for _, s := range regionBorder(p.pc, tris) {
+				v.line(s[0], s[1], 3, uvSelected, 0)
+			}
+		}
+	}
 	for gi, cs := range e.curves() {
 		col, width := uvGuide, 1.5
 		if slices.Contains(e.gsel, gi) {
@@ -177,7 +184,16 @@ func (v *uvView) draw(e *editor) {
 	}
 	if e.hoverOK {
 		switch {
-		case (e.tool == toolRelax || e.tool == toolMaterial) && e.single:
+		case e.tool == toolMaterial:
+			if r, ok := e.regionAt(e.hover); ok {
+				if p, tris := e.regionTris(r); p != nil {
+					for _, s := range regionBorder(p.pc, tris) {
+						v.line(s[0], s[1], 1.5, uvBrushRing, 0)
+					}
+				}
+			}
+			v.dot(e.hover, 2, uvSnap)
+		case e.tool == toolRelax && e.single:
 			if p, ti := e.hoverTri(); p != nil {
 				t := p.pc.Tris[ti]
 				for k := range 3 {
@@ -186,7 +202,7 @@ func (v *uvView) draw(e *editor) {
 			} else {
 				v.dot(e.hover, 2, uvSnap)
 			}
-		case e.tool == toolRelax || e.tool == toolMaterial || e.tool == toolPaint:
+		case e.tool == toolRelax || e.tool == toolPaint:
 			v.ring(e.hover, e.brush*v.scale, uvBrushRing)
 		case e.hoverKind != "":
 			v.square(e.hover, 4, uvSnap)

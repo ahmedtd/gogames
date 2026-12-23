@@ -6,7 +6,7 @@ Status: draft, branch `parametric-clothing`.
 
 An artist builds garments in mhviewer by laying flat pattern pieces on the
 body's UV map. Each piece is a 2D triangle mesh with a physical material per
-triangle. They mark stitched edges and place decorations such as rivets. The
+region, an area its outline and interior lines enclose. They mark stitched edges and place decorations such as rivets. The
 system compiles the pattern into a garment that takes on the body's shape:
 
 1. **Conform.** Cut the body surface along the pattern's hard edges, so the
@@ -136,7 +136,7 @@ type Piece struct {
     Name     string
     UV       [][2]float64  // vertices, in the shared body-UV layout
     Tris     [][3]int32
-    TriMat   []uint16      // material per triangle, an index into the file's material list
+    TriMat   []uint16      // material per triangle, an index into the file's material list; one per region
     Relax    []bool        // per triangle: allowed to lift off the skin
     Stitched [][2]int32    // edges (vertex pairs) marked stitched
     Bare     [][2]int32    // stitched edges with no thread on this piece's side
@@ -646,7 +646,8 @@ As built:
   a triangle size. `Outline.Mesh` (`lib/clothing/mesher.go`) splits the
   edges, puts points on a triangular grid inside, and makes a constrained
   Delaunay triangulation. A remesh keeps triangle attributes (material,
-  relax) by triangle centre, so moving a point doesn't lose brush work. A
+  relax) by triangle centre, so moving a point doesn't lose brush work;
+  then each region takes the material covering most of it. A
   loaded piece's outline is recovered from its border loop and its
   straight runs merged.
 - **Tools:** N piece (click points; click the first or Enter closes), E
@@ -654,11 +655,11 @@ As built:
   Ctrl+click starts new edges (below), Ctrl+click twice on an edge adds a
   point to every piece sharing that edge;
   Delete removes a point or the piece; M sets the selected piece's
-  material), R relax brush, A material brush (right-click picks), S stitch
+  material), R relax brush, A materials (below), S stitch
   (toggles an edge on every piece sharing it), D decor (rivets). `,`/`.`
   change the triangle size, `[`/`]` the brush radius, and both are also
   sliders on the panel's Clothing tab (they never morph the body). T makes
-  the brushes paint single triangles, highlighting the one under the
+  the relax brush paint single triangles, highlighting the one under the
   pointer. Ctrl+Z / Ctrl+Y undo and redo (whole-state snapshots), Ctrl+S
   saves.
 - **Help:** the panel lists every key on its own line and wraps long lines;
@@ -690,7 +691,7 @@ As built:
     `Piece.Lines` and chained back on load, split where lines meet. The
     stitch tool stitches a line segment like a seam (both sides, the
     clicked side, the other side, off): thread along a line of one piece,
-    detail across it, or a clean edge for the material brush.
+    detail across it, or the boundary between two materials.
   - Outside every piece, from one point of a piece's outline to another,
     the path **extends the piece** with the panel between it and the
     outline; of the two arcs of the outline, the one giving a panel that
@@ -742,7 +743,27 @@ As built:
   - In mirror mode a mirrored stroke follows. A stroke is one undo step.
   - Paint edits don't conform the garment again.
   - Body paint is also a material for pieces (M in the edit tool, or the
-    material brush).
+    material tool).
+- **Materials by region (A):**
+  - A material covers a whole region of a piece: an area its outline and
+    interior lines enclose (`Piece.Regions`, triangles joined across every
+    edge not on a line; a dangling line splits nothing). Triangulation
+    edges line up with nothing on the body, so a material boundary is a
+    line the artist draws (Ctrl+click in the edit tool).
+  - A click inside a region, or on the outline or line around it within
+    the snapping radius, selects it. The selection is outlined in the UV
+    view, and the region under the pointer is traced as it moves.
+  - The panel's Clothing tab, which the tool brings up, has a button per
+    material, the region's lit. M picks the next. Right-click or Esc
+    deselects. In mirror mode the region at the mirror image follows.
+  - The selection is a piece and a point in the region, so it survives a
+    remesh. Setting a material is one undo step.
+  - `Outline.Mesh` and loading even out materials per region (by area),
+    so older files painted per triangle come in one material per region.
+  - A mirrored twin takes the materials of the regions at its mirror
+    image, not the material for new pieces.
+  - The material's parameters (leather thickness, grain, colour) are to
+    join the buttons as controls for the selected region.
 
 Not yet: a file name prompt (the file is the
 `-edit` path); stage caching in the compile loop (there is one stage so
@@ -769,7 +790,8 @@ far); other equipped garments are drawn normally rather than dimmed.
   - **Piece:** click points to draw a polygon, which is then triangulated
     (constrained Delaunay with a target edge length).
   - **Edit:** move vertices, split edges, delete.
-  - **Material brush:** set the material per triangle.
+  - **Material:** select a region (an area the outline and lines
+    enclose) and set its material.
   - **Relax brush:** turn the relax flag on or off per triangle.
   - **Stitch:** click edges to mark them stitched.
   - **Decor:** click to place a rivet or brad.

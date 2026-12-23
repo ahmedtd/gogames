@@ -466,12 +466,11 @@ func TestEditorBrushesAndSave(t *testing.T) {
 	if n == 0 {
 		t.Fatal("relax brush set nothing")
 	}
-	e.mat = 1
 	e.setTool(toolMaterial)
-	e.pointer(edPointer{uv: [2]float64{0.37, 0.63}, ok: true, left: true, leftPressed: true})
-	e.pointer(edPointer{uv: [2]float64{0.37, 0.63}, ok: true, leftReleased: true})
-	if !slices.Contains(e.piece(p.id).pc.TriMat, 1) {
-		t.Fatal("material brush set nothing")
+	click(e, [2]float64{0.37, 0.63}, false)
+	e.setRegionMaterial(1)
+	if slices.Contains(e.piece(p.id).pc.TriMat, 0) {
+		t.Fatal("the piece's region is not all leather")
 	}
 	// Relax survives a remesh that moves a far corner.
 	e.setTool(toolEdit)

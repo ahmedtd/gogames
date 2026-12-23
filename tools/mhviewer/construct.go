@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"math"
+	"slices"
 	"strings"
 	"time"
 
@@ -39,6 +40,8 @@ type construction struct {
 	// fromBody is set while the pointer drives the editor from the 3D
 	// view (shift held).
 	fromBody bool
+	// lastTool is the editor's tool as last synced (syncMaterialBar).
+	lastTool edTool
 }
 
 type compileResult struct {
@@ -278,6 +281,8 @@ func (v *viewer) editorKeys(kb *input.KeyboardState) {
 		e.tiltGuides(mh.V3{0, 0, 1}, a)
 	case kb.JustPressed(input.KeyTab):
 		e.setTool((e.tool + 1) % numTools)
+	case e.tool == toolMaterial && kb.JustPressed(input.KeyM):
+		e.cycleRegionMaterial()
 	case kb.JustPressed(input.KeyM):
 		e.cycleMaterial()
 	case kb.JustPressed(input.KeyX):
@@ -304,6 +309,47 @@ func (v *viewer) editorKeys(kb *input.KeyboardState) {
 		v.con.view.fit()
 		e.redraw = true
 	}
+}
+
+// syncMaterialBar keeps the Clothing tab's material buttons in step with
+// the region selected with the material tool, and applies a press. The
+// panel shows the Clothing tab when the material tool is picked.
+func (v *viewer) syncMaterialBar() {
+	e := v.con.ed
+	if e == nil {
+		v.panel.setBar("material", nil, "Open the construction mode (C)")
+		return
+	}
+	if e.tool == toolMaterial && v.con.lastTool != toolMaterial {
+		if i := slices.Index(v.panel.tabs, "Clothing"); i >= 0 && v.panel.tab != i {
+			v.panel.tab, v.panel.scroll, v.panel.dirty = i, 0, true
+		}
+	}
+	v.con.lastTool = e.tool
+	if id, i, ok := v.panel.takeClick(); ok && id == "material" && e.tool == toolMaterial {
+		e.setRegionMaterial(uint16(i))
+	}
+	cur := -1
+	if e.tool == toolMaterial {
+		cur = e.regionMaterial()
+	}
+	if cur < 0 {
+		v.panel.setBar("material", nil, "Click a region with the material tool (A)")
+		return
+	}
+	var bs []panelButton
+	for i, m := range e.materials {
+		bs = append(bs, panelButton{label: materialLabel(m), on: i == cur})
+	}
+	v.panel.setBar("material", bs, "")
+}
+
+// materialLabel is a material's name for buttons.
+func materialLabel(m string) string {
+	if m == clothing.BodyPaint {
+		return "Body paint"
+	}
+	return capitalize(m)
 }
 
 // clothingSliders are the construction mode's settings on the panel's

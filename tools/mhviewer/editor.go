@@ -28,7 +28,7 @@ const (
 	toolPiece    edTool = iota // draw a new piece
 	toolEdit                   // select, move and split
 	toolRelax                  // brush the relax flag
-	toolMaterial               // brush the material
+	toolMaterial               // pick a region's material (regions.go)
 	toolStitch                 // mark edges stitched
 	toolDecor                  // place rivets
 	toolGuide                  // place guides (guides.go)
@@ -36,7 +36,7 @@ const (
 	numTools
 )
 
-var toolNames = [numTools]string{"piece", "edit", "relax brush", "material brush", "stitch", "decor", "guide", "paint"}
+var toolNames = [numTools]string{"piece", "edit", "relax brush", "material", "stitch", "decor", "guide", "paint"}
 
 // Editor tunables.
 const (
@@ -124,7 +124,9 @@ type editor struct {
 	edge   float64
 	brush  float64
 	mirror bool // mirror mode: new pieces get a mirrored twin
-	single bool // the brushes paint one triangle, not a disc
+	single bool // the relax brush paints one triangle, not a disc
+	// region is the region selected with the material tool, or nil.
+	region *regionRef
 
 	draft [][2]float64 // the piece being drawn
 
@@ -280,6 +282,8 @@ func (e *editor) load(p *clothing.Pattern) error {
 	}
 	for i := range p.Pieces {
 		pc := p.Pieces[i]
+		pc.TriMat = slices.Clone(pc.TriMat)
+		pc.EvenMaterials() // files from before materials went by region
 		o, err := clothing.PieceOutline(&pc)
 		if err != nil {
 			return fmt.Errorf("piece %d: %w", i, err)
@@ -579,9 +583,9 @@ func (e *editor) scaleBrush(f float64) {
 func (e *editor) toggleSingle() {
 	e.single = !e.single
 	if e.single {
-		e.msg = "brushes paint single triangles"
+		e.msg = "the relax brush paints single triangles"
 	} else {
-		e.msg = "brushes paint a disc"
+		e.msg = "the relax brush paints a disc"
 	}
 	e.redraw = true
 }
@@ -602,7 +606,7 @@ func (e *editor) pointer(p edPointer) {
 			skip = e.drag
 		}
 		e.hover, e.hoverKind = p.uv, ""
-		if !p.alt && e.tool != toolRelax && e.tool != toolMaterial && e.tool != toolDecor && e.tool != toolGuide && e.tool != toolPaint {
+		if !p.alt && e.tool != toolRelax && e.tool != toolDecor && e.tool != toolGuide && e.tool != toolPaint {
 			e.hover, e.hoverKind = e.snap(p.uv, skip)
 		}
 		e.partner, e.partnerOK = e.partnerOf(e.hover)
@@ -615,8 +619,10 @@ func (e *editor) pointer(p edPointer) {
 		e.pieceTool(p)
 	case toolEdit:
 		e.editTool(p)
-	case toolRelax, toolMaterial:
+	case toolRelax:
 		e.brushTool(p)
+	case toolMaterial:
+		e.materialTool(p)
 	case toolStitch:
 		e.stitchTool(p)
 	case toolDecor:
@@ -703,6 +709,16 @@ func (e *editor) addTwin(p *edPiece) error {
 		return err
 	}
 	t.mat = p.mat
+	// Each region takes the material of p's at its mirror image.
+	for ti := range t.pc.Tris {
+		t.pc.TriMat[ti] = p.mat
+		if q, ok := e.surf.MirrorUV(triCentroid(t.pc, ti)); ok {
+			if pt := triAt(p.pc, q); pt >= 0 {
+				t.pc.TriMat[ti] = p.pc.TriMat[pt]
+			}
+		}
+	}
+	t.pc.EvenMaterials()
 	for i := range t.pc.Decor {
 		t.pc.Decor[i].UV, _ = e.surf.MirrorUV(t.pc.Decor[i].UV)
 	}
@@ -1055,8 +1071,7 @@ func (e *editor) brushTool(p edPointer) {
 	}
 }
 
-// dab applies the brush at uv: on sets relax (or the material); off
-// clears relax (or, for the material brush, picks the material there).
+// dab applies the relax brush at uv: on sets relax, off clears it.
 func (e *editor) dab(uv [2]float64, on bool) {
 	for _, p := range e.pieces {
 		near := func(fn func(ti int)) { setTrisNear(p.pc, uv, e.brush, fn) }
@@ -1068,32 +1083,18 @@ func (e *editor) dab(uv [2]float64, on bool) {
 			}
 		}
 		near(func(ti int) {
-			switch {
-			case e.tool == toolRelax:
-				if p.pc.Relax[ti] != on {
-					p.pc.Relax[ti] = on
-					e.redraw = true
-				}
-			case on:
-				if p.pc.TriMat[ti] != e.mat {
-					p.pc.TriMat[ti] = e.mat
-					e.redraw = true
-				}
-			default:
-				if m := p.pc.TriMat[ti]; m != e.mat {
-					e.mat = m
-					e.msg = "material " + e.materials[m]
-					e.redraw = true
-				}
+			if p.pc.Relax[ti] != on {
+				p.pc.Relax[ti] = on
+				e.redraw = true
 			}
 		})
 	}
 }
 
-// sameAttrs reports whether every triangle attribute is as in s.
+// sameAttrs reports whether every relax flag is as in s.
 func (e *editor) sameAttrs(s *edSnapshot) bool {
 	for i, p := range e.pieces {
-		if !slices.Equal(p.pc.Relax, s.pieces[i].pc.Relax) || !slices.Equal(p.pc.TriMat, s.pieces[i].pc.TriMat) {
+		if !slices.Equal(p.pc.Relax, s.pieces[i].pc.Relax) {
 			return false
 		}
 	}
@@ -1465,6 +1466,8 @@ func (e *editor) escape() {
 	case e.tool == toolGuide && len(e.gsel) > 0:
 		e.gsel = nil
 		e.guideGen++
+	case e.tool == toolMaterial && e.region != nil:
+		e.region = nil
 	default:
 		e.sel = 0
 	}
@@ -1892,8 +1895,14 @@ func (e *editor) statusLines(compile string) []string {
 			"  The cloth lifts across hollows once the garment is conformed again; nylon spans flat, leather curves")
 	case toolMaterial:
 		lines = append(lines,
-			"  Left-drag paints "+e.materials[e.mat],
-			"  Right-click picks the material under the pointer")
+			"  Click a region of a piece (inside it, or on the outline or line around it) to select it",
+			"  Then pick its material with the buttons on the Clothing tab, or M for the next one",
+			"  A region is an area the outline and lines enclose: to give part of a piece another material, draw a line across it (Ctrl+click in the edit tool)",
+			"  In mirror mode the mirror image's region follows",
+			"  Esc or right-click deselects")
+		if p, tris := e.selectedRegion(); p != nil {
+			lines = append(lines, fmt.Sprintf("  Selected: a region of piece %d, %s, %d triangles", p.id, e.materials[p.pc.TriMat[tris[0]]], len(tris)))
+		}
 	case toolStitch:
 		lines = append(lines,
 			"  Click an edge or a line to stitch it; on a seam between two pieces, or a line, click again for thread only on the side you clicked, again for the other side only, again to unstitch",
@@ -1936,7 +1945,7 @@ func (e *editor) statusLines(compile string) []string {
 		"  N  draw a piece",
 		"  E  edit pieces",
 		"  R  relax brush",
-		"  A  material brush",
+		"  A  materials",
 		"  S  stitch edges",
 		"  D  rivets and brads",
 		"  G  guides",
@@ -1946,7 +1955,7 @@ func (e *editor) statusLines(compile string) []string {
 		"  M  material: "+e.materials[e.mat],
 		"  , and .  triangle size: "+cm(e.edge),
 		"  [ and ]  brush size: "+brush,
-		"  T  brush paints single triangles: "+onOff(e.single),
+		"  T  relax brush paints single triangles: "+onOff(e.single),
 		"  X  mirror mode: "+onOff(e.mirror),
 		"  Y  mirror the selected piece",
 		"Keys:",

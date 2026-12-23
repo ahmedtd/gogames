@@ -265,7 +265,8 @@ func segmentsTouch(a, b, c, d [2]float64) bool {
 // Edge long, points on a triangular grid inside, and a constrained
 // Delaunay triangulation of them all. Triangle attributes (material,
 // relax) come from old where it covers a triangle's centre, and are mat
-// and not relaxed elsewhere; old may be nil.
+// and not relaxed elsewhere; old may be nil. Each region (Regions) then
+// takes the material covering most of it.
 func (o Outline) Mesh(old *Piece, mat uint16) (*Piece, error) {
 	if err := o.Check(); err != nil {
 		return nil, err
@@ -421,6 +422,8 @@ func (o Outline) Mesh(old *Piece, mat uint16) (*Piece, error) {
 	if old != nil {
 		pc.Name, pc.Decor = old.Name, slices.Clone(old.Decor)
 	}
+	// A region whose lines moved may have taken in triangles of others.
+	pc.EvenMaterials()
 	return pc, nil
 }
 

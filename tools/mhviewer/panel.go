@@ -6,6 +6,7 @@ import (
 	"image/color"
 	"image/draw"
 	"math"
+	"slices"
 	"strings"
 	"sync"
 
@@ -103,7 +104,27 @@ var (
 
 type row struct {
 	header string
-	mod    *mh.Modifier // nil for a header
+	mod    *mh.Modifier // nil for a header or a bar
+	bar    string       // a button bar's id, or ""
+}
+
+// panelButton is a button of a bar; on marks the chosen one.
+type panelButton struct {
+	label string
+	on    bool
+}
+
+// buttonBar is a row of buttons the viewer sets each frame (setBar), or a
+// note in their place when there are none.
+type buttonBar struct {
+	buttons []panelButton
+	note    string
+}
+
+// barClick is a pressed button: the bar's id and the button's index.
+type barClick struct {
+	id string
+	i  int
 }
 
 type rect struct{ x0, y0, x1, y1 int }
@@ -130,13 +151,15 @@ type panel struct {
 	h        int
 
 	drag  *mh.Modifier // slider being dragged, or nil
+	bars  map[string]*buttonBar
+	click *barClick // pressed since the last takeClick, or nil
 	dirty bool
 	img   *image.RGBA
 	info  []string
 }
 
 func newPanel(mods *mh.Modifiers, extra []mh.Modifier) *panel {
-	p := &panel{mods: mods, extra: extra, rows: map[string][]row{}, dirty: true}
+	p := &panel{mods: mods, extra: extra, rows: map[string][]row{}, bars: map[string]*buttonBar{}, dirty: true}
 	lastSection := map[string]string{}
 	for _, m := range p.all() {
 		if _, ok := p.rows[m.Tab]; !ok {
@@ -149,6 +172,55 @@ func newPanel(mods *mh.Modifiers, extra []mh.Modifier) *panel {
 		p.rows[m.Tab] = append(p.rows[m.Tab], row{mod: m})
 	}
 	return p
+}
+
+// addBar adds a button bar under a header at the top of a tab.
+func (p *panel) addBar(tab, header, id string) {
+	if _, ok := p.rows[tab]; !ok {
+		p.tabs = append(p.tabs, tab)
+	}
+	p.rows[tab] = append([]row{{header: header}, {bar: id}}, p.rows[tab]...)
+	p.bars[id] = &buttonBar{}
+}
+
+// setBar sets a bar's buttons, or the note shown when there are none.
+func (p *panel) setBar(id string, buttons []panelButton, note string) {
+	b := p.bars[id]
+	if b == nil || (slices.Equal(b.buttons, buttons) && b.note == note) {
+		return
+	}
+	b.buttons, b.note = slices.Clone(buttons), note
+	p.dirty = true
+	if p.m != nil {
+		p.clampScroll()
+	}
+}
+
+// takeClick returns the button pressed since the last call, if any.
+func (p *panel) takeClick() (id string, i int, ok bool) {
+	c := p.click
+	p.click = nil
+	if c == nil {
+		return "", 0, false
+	}
+	return c.id, c.i, true
+}
+
+// barRects places a bar's buttons from top, wrapping them to the panel
+// width.
+func (p *panel) barRects(id string, top int) []rect {
+	m := p.m
+	var out []rect
+	x, y := m.pad, top+m.gap
+	for _, b := range p.bars[id].buttons {
+		w := font.MeasureString(m.face, b.label).Ceil() + 2*m.tabPadX
+		if x+w > m.w-m.pad && x > m.pad {
+			x, y = m.pad, y+m.tabH+m.gap
+		}
+		out = append(out, rect{x, y, x + w, y + m.tabH})
+		x += w + m.gap
+	}
+	return out
 }
 
 // all returns every slider: the modifiers, then the extras.
@@ -232,7 +304,14 @@ func (p *panel) clampScroll() {
 }
 
 func (p *panel) rowHeight(r row) int {
-	if r.mod == nil {
+	switch {
+	case r.bar != "":
+		rs := p.barRects(r.bar, 0)
+		if len(rs) == 0 {
+			return p.m.rowH
+		}
+		return rs[len(rs)-1].y1 + p.m.gap
+	case r.mod == nil:
 		return p.m.headerH
 	}
 	return p.m.rowH
@@ -318,8 +397,15 @@ func (p *panel) mouse(x, y int, leftDown, leftPressed, rightPressed bool, scroll
 				return false
 			}
 		}
-		if r, _, ok := p.rowAt(y); ok && y >= p.listY && r.mod != nil && x >= p.m.trackX0-p.m.knobW && x <= p.m.trackX1+p.m.knobW {
+		if r, top, ok := p.rowAt(y); ok && y >= p.listY && r.mod != nil && x >= p.m.trackX0-p.m.knobW && x <= p.m.trackX1+p.m.knobW {
 			p.drag = r.mod
+		} else if ok && y >= p.listY && r.bar != "" {
+			for i, br := range p.barRects(r.bar, top) {
+				if br.contains(x, y) {
+					p.click = &barClick{r.bar, i}
+					p.dirty = true
+				}
+			}
 		}
 	}
 	if rightPressed && y >= p.listY {
@@ -448,9 +534,12 @@ func (p *panel) render(vals mh.Values, baseline mh.Values) bool {
 	for _, r := range p.rows[p.tabs[p.tab]] {
 		h := p.rowHeight(r)
 		if top+h > p.listY && top < p.h {
-			if r.mod == nil {
+			switch {
+			case r.bar != "":
+				p.drawBar(r.bar, top)
+			case r.mod == nil:
 				p.text(m.pad, m.baseline(top+(h-m.rowH), m.rowH), r.header, colHeader)
-			} else {
+			default:
 				p.drawSlider(r.mod, r.mod == p.drag, isModified(r.mod), top, vals)
 			}
 		}
@@ -465,6 +554,23 @@ func (p *panel) render(vals mh.Values, baseline mh.Values) bool {
 		p.fill(rect{m.w - m.scrollW - 1, y0, m.w - 1, y1}, colTrack)
 	}
 	return true
+}
+
+func (p *panel) drawBar(id string, top int) {
+	m := p.m
+	b := p.bars[id]
+	if len(b.buttons) == 0 {
+		p.text(m.pad, m.baseline(top, m.rowH), truncate(b.note, (m.w-2*m.pad)/m.glyphW), colDim)
+		return
+	}
+	for i, r := range p.barRects(id, top) {
+		c := colTab
+		if b.buttons[i].on {
+			c = colTabSel
+		}
+		p.fill(r, c)
+		p.text(r.x0+m.tabPadX, m.baseline(r.y0, m.tabH), b.buttons[i].label, colText)
+	}
 }
 
 func (p *panel) drawSlider(d *mh.Modifier, hot, modified bool, top int, vals mh.Values) {
