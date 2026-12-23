@@ -22,9 +22,12 @@ const vertexStride = 32
 type morphResult struct {
 	// skins holds the packed vertices of every skin choice: the base
 	// skin, then each replacement skin. eyes is nil without eyes.
-	skins  [][]byte
-	eyes   []byte
-	height float64
+	skins [][]byte
+	eyes  []byte
+	// garments holds, per skin, the packed garment parts (see
+	// wardrobe.pack).
+	garments [][][]byte
+	height   float64
 	// centerZ is the middle of the body's front-to-back extent in
 	// centerBins slices of its height, bottom to top: the camera pivots
 	// there.
@@ -56,6 +59,7 @@ type morpher struct {
 	mods  *mh.Modifiers
 	eyes  *mh.Proxy   // or nil
 	skins []*mh.Proxy // replacement skins
+	wear  *wardrobe   // or nil
 	req   chan morphRequest
 
 	mu     sync.Mutex
@@ -65,8 +69,8 @@ type morpher struct {
 	loaded, total atomic.Int64
 }
 
-func newMorpher(model *mh.Model, mods *mh.Modifiers, eyes *mh.Proxy, skins []*mh.Proxy) *morpher {
-	m := &morpher{model: model, mods: mods, eyes: eyes, skins: skins, req: make(chan morphRequest, 1)}
+func newMorpher(model *mh.Model, mods *mh.Modifiers, eyes *mh.Proxy, skins []*mh.Proxy, wear *wardrobe) *morpher {
+	m := &morpher{model: model, mods: mods, eyes: eyes, skins: skins, wear: wear, req: make(chan morphRequest, 1)}
 	go m.run()
 	return m
 }
@@ -151,11 +155,13 @@ func (m *morpher) run() {
 		r.rest = rest[:m.model.BodyVerts]
 		verts := rest
 		fit := func(p *mh.Proxy) []mh.V3 { return p.Fit(rest) }
+		var xf []mh.Affine // nil: the rest pose
 		if req.g != nil || len(req.pose) > 0 {
 			g := req.g
 			if g == nil {
 				g = skel.Solve(joints, req.pose)
 			}
+			xf = g
 			posed = slices.Grow(posed[:0], m.model.BodyVerts)[:m.model.BodyVerts]
 			skel.Skin(rest, m.model.BodyVerts, g, posed, nil)
 			verts = posed
@@ -169,6 +175,12 @@ func (m *morpher) run() {
 		}
 		if eyes != nil {
 			r.eyes = eyes.pack(fit(m.eyes), lo)
+		}
+		if m.wear != nil {
+			r.garments = append(r.garments, m.wear.pack(0, rest[:m.model.BodyVerts], xf, lo))
+			for i, p := range m.skins {
+				r.garments = append(r.garments, m.wear.pack(i+1, p.Fit(rest), xf, lo))
+			}
 		}
 		m.mu.Lock()
 		m.latest = r

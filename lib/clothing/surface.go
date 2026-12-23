@@ -67,6 +67,7 @@ type Surface struct {
 
 	proxy     *mh.Proxy // nil: the hm08 body, whose vertex i is base vertex i
 	vertFaces [][]int32
+	vertTris  [][]int32
 	seamOf    map[[2]int32]int // directed UV edge -> index into Seams
 	grid      uvGrid
 }
@@ -78,6 +79,10 @@ type Seam struct {
 	Verts [2]int32
 	A, B  [2]int32
 }
+
+// DefaultSkin is the replacement skin (in data/proxymeshes) garments are
+// fitted to by default: the anatomically complete female skin.
+const DefaultSkin = "female_generic_with_simplified_genitals_fixed"
 
 // mirrorTolerance is how far, in meters, a vertex's reflection may land
 // from the vertex it mirrors to.
@@ -165,6 +170,12 @@ func newSurface(name string, rest []mh.V3, faces, faceUVs [][]int32, uvs [][2]fl
 		a, b, c := s.UVs[t[0]], s.UVs[t[1]], s.UVs[t[2]]
 		if (b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0]) < 0 {
 			s.Folds = append(s.Folds, int32(ti))
+		}
+	}
+	s.vertTris = make([][]int32, len(rest))
+	for ti, t := range s.Tris {
+		for _, v := range t {
+			s.vertTris[v] = append(s.vertTris[v], int32(ti))
 		}
 	}
 	s.vertFaces = make([][]int32, len(rest))
@@ -472,6 +483,20 @@ func newUVGrid(uvs [][2]float64, tris [][3]int32) uvGrid {
 		}
 	}
 	return g
+}
+
+// query calls fn for every triangle in the cells the box lo-hi overlaps;
+// a triangle can come more than once.
+func (g *uvGrid) query(lo, hi [2]float64, fn func(ti int32)) {
+	x0, y0 := g.cell(lo)
+	x1, y1 := g.cell(hi)
+	for y := y0; y <= y1; y++ {
+		for x := x0; x <= x1; x++ {
+			for _, ti := range g.cells[y*g.n+x] {
+				fn(ti)
+			}
+		}
+	}
 }
 
 func (g *uvGrid) cell(uv [2]float64) (x, y int) {

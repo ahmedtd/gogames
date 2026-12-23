@@ -102,7 +102,7 @@ lib/clothing/          pure Go, no GPU; all the geometry, unit-tested
   materials.go         material table (body paint, nylon, leather) and their parameters
   surface.go           the skin as a fitting surface: hm08 body or a replacement skin;
                        triangles, UV weld, seam pairing, mirror map, locator, influences
-  overlay.go           conform step: cut body triangles by hard edges → Garment topology
+  conform.go           conform step: cut body triangles by hard edges → Garment topology
   relax.go             quasi-static relaxation with the body as an obstacle
   thicken.go           extrusion, rims, seam ridges
   dress.go             stitch strips, decoration instances
@@ -251,7 +251,43 @@ Further surface parts:
 - **3D picking:** turn a ray hit on the body triangle (bary) into a UV point.
   The viewer already raycasts for bone grabbing.
 
-### Conform step (`overlay.go`)
+### Conform step (`conform.go`) — done
+
+**As built.** The design below holds, with these specifics:
+- **Flattening.** All of a garment's geometry pieces are welded into one
+  planar mesh before cutting: vertices are welded by position, and
+  T-junctions are split. Pieces that touch therefore share their edges, and
+  a join between same-material pieces disappears unless it is stitched.
+  Body paint triangles are left out of the geometry.
+- **Triangulation.** Each cut surface triangle is re-triangulated by a
+  brute-force constrained triangulation: accept the constraints, then the
+  shortest edges that cross nothing, then read off the empty triangles.
+  The point sets are small, so this is cheap and has no special cases.
+- **Seams.** Crossings are keyed by the 3D body edge, not the UV edge, so
+  both sides of a UV seam always share the same vertices there and the
+  garment is watertight across seams. Hems drawn on the two sides that cross
+  the same edge within 3e-3 UV are merged into one vertex.
+- **UV folds.** On the female skin, hard-edge pieces that can't be placed
+  are dropped and recorded in `Stats.DropTris`. Tests require none on hm08,
+  and on the female skin only within 2 cm of a fold.
+- **Tests:**
+  - the tube top is a closed band (Euler characteristic 0, two border
+    loops) on both skins, with every border edge on a hem or an island
+    border;
+  - garment UV area matches an independent polygon-clipping computation;
+  - the T-junction and two-material cases weld;
+  - 1,000-patch random stress runs pass (`CLOTHING_TRIALS=1000`).
+
+**Finding: "straight in UV" on the back.** The back halves are turned in
+the UV layout, so a horizontal UV line slopes towards the spine on the body.
+The tube top's hems meet in a shallow V at the spine, and near the armpits
+the band reaches the seam to the underside of the arm and stops there. This
+is the agreed semantics, but the editor should help with it:
+- show the hem on the 3D body as it is drawn;
+- perhaps offer a "level line" or geodesic edge tool later.
+
+#### Design
+
 
 This is the core algorithm, and it is exact rather than a simulation.
 
@@ -296,7 +332,18 @@ Result: a `Garment` topology (triangles, embeddings, material per face, hard
 edge list, relax flags), plus the set of surface triangles the garment's
 opaque materials fully cover.
 
-### Fitting and posing (`garment.go`)
+### Fitting and posing (`garment.go`) — done
+
+In the viewer (phase 2):
+- `-garment a.garment,b.garment` conforms each garment to every skin at
+  startup, then fits and skins it in the morpher alongside the eyes.
+- Garment *i* is lifted (i+1)×0.8 mm along its normals.
+- Covered skin triangles are hidden by rewriting the skin's index buffer.
+- W takes the garments off and puts them on.
+- The default skin is now the female skin.
+
+#### Design
+
 
 - `Fit(skin []V3)` takes the fitted rest-pose skin vertices and places each
   garment vertex as the blend of its embedding's surface vertices, plus its
@@ -483,8 +530,8 @@ Each phase ends with tests passing and a `-capture` screenshot.
      - locator round-trips UV → bary → UV;
      - garment file round-trips;
      - a corrupt garment file gives an error, not a panic.
-2. **Conform.**
-   - Work: `overlay.go` and `garment.go` `Fit`/`FitPosed`.
+2. **Conform.** (done)
+   - Work: `conform.go` and `garment.go` `Fit`/`FitPosed`.
    - Tests:
      - watertight: every non-hard edge has exactly two faces;
      - UV area of the garment equals the pattern area clipped to the

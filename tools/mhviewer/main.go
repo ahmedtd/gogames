@@ -14,7 +14,12 @@
 // drag a bone to pose it (see bones.go). G drops the body as a ragdoll
 // from its pose; drag a part to pull it (see ragdoll.go). The breasts and
 // buttocks swing after the body's motion; J turns that off and on, and H
-// hops in place to set them going (see jiggle.go).
+// hops in place to set them going (see jiggle.go). -garment wears
+// garments (lib/clothing .garment files, such as data/garments); W takes
+// them off and puts them on (see garments.go).
+//
+// The default skin is the anatomically complete female replacement skin,
+// when it is present.
 //
 // The skin is coloured by lib/skin's spectral model from the layer maps in
 // third_party/makehuman/data/skinlayers: gender, age and ethnicity come
@@ -34,6 +39,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ahmedtd/gogames/lib/clothing"
 	mh "github.com/ahmedtd/gogames/lib/makehuman"
 	sk "github.com/ahmedtd/gogames/lib/skin"
 	"github.com/gogpu/gogpu"
@@ -56,7 +62,8 @@ func main() {
 	flag.Float64Var(&o.dist, "dist", 0, "initial camera distance in meters (0: whole body)")
 	flag.Float64Var(&o.lookAt, "lookat", 0, "initial camera target height as a fraction of body height (0: middle)")
 	flag.StringVar(&o.texture, "texture", "", "debug: a skin colour texture (PNG, MakeHuman UV layout) to draw the skin with")
-	flag.StringVar(&o.skin, "skin", "base", "skin mesh: base, or a replacement skin's name in data/proxymeshes")
+	flag.StringVar(&o.skin, "skin", "", "skin mesh: base, or a replacement skin's name in data/proxymeshes (default: "+clothing.DefaultSkin+" if present, else base)")
+	flag.StringVar(&o.garments, "garment", "", "garments to wear, as comma-separated .garment files, innermost first")
 	flag.StringVar(&o.eyes, "eyes", "high-poly", "eye mesh: high-poly, low-poly or none")
 	flag.Float64Var(&o.uiScale, "uiscale", 0, "panel scale (default: the window's device scale)")
 	flag.StringVar(&o.pose, "pose", "rest", "initial preset pose")
@@ -83,6 +90,7 @@ type viewer struct {
 	baseline mh.Values
 
 	eyes     *mh.Proxy
+	wear     *wardrobe // worn garments, or nil
 	eyeTex   *image.RGBA
 	skinTex  *image.RGBA // debug -texture, or the first bake, or nil
 	baker    *baker      // nil without layer maps or with -texture
@@ -152,6 +160,7 @@ type viewer struct {
 
 type options struct {
 	set, tab, capture, eyes, skin, texture, pose    string
+	garments                                        string
 	yaw, pitch, uiScale, dist, lookAt, ragdoll, hop float64
 	male, bones, noJiggle                           bool
 }
@@ -196,6 +205,12 @@ func run(dataDir string, width, height int, o options) error {
 		proxies = append(proxies, p)
 		skins = append(skins, skin{name: n, label: strings.ReplaceAll(n, "_", " "), proxy: p})
 	}
+	if o.skin == "" {
+		o.skin = "base"
+		if slices.Contains(names, clothing.DefaultSkin) {
+			o.skin = clothing.DefaultSkin
+		}
+	}
 	skinIdx := slices.IndexFunc(skins, func(s skin) bool { return s.name == o.skin })
 	if skinIdx < 0 {
 		var all []string
@@ -203,6 +218,23 @@ func run(dataDir string, width, height int, o options) error {
 			all = append(all, s.name)
 		}
 		return fmt.Errorf("no skin %q; skins are %q", o.skin, all)
+	}
+	var wear *wardrobe
+	if o.garments != "" {
+		surfs := make([]*clothing.Surface, len(skins))
+		for i, s := range skins {
+			if s.proxy == nil {
+				surfs[i], err = clothing.BodySurface(model)
+			} else {
+				surfs[i], err = clothing.ProxySurface(model, s.proxy)
+			}
+			if err != nil {
+				return fmt.Errorf("skin %s: %w", s.name, err)
+			}
+		}
+		if wear, err = loadWardrobe(strings.Split(o.garments, ","), surfs); err != nil {
+			return err
+		}
 	}
 	var layers *sk.Layers
 	var extra []mh.Modifier
@@ -221,7 +253,8 @@ func run(dataDir string, width, height int, o options) error {
 		eyeTex:   eyeTex,
 		skins:    skins,
 		skin:     skinIdx,
-		morph:    newMorpher(model, mods, eyes, proxies),
+		morph:    newMorpher(model, mods, eyes, proxies, wear),
+		wear:     wear,
 		panel:    newPanel(mods, extra),
 		baseline: femalePreset(),
 		cam:      defaultCamera(1.65),
@@ -356,6 +389,11 @@ func (v *viewer) frame(app *gogpu.App, dc *gogpu.Context) error {
 					return err
 				}
 			}
+			for s, packed := range r.garments {
+				if err := v.wear.upload(v.gpu, s, packed); err != nil {
+					return err
+				}
+			}
 			if !v.haveMesh {
 				v.cam = defaultCamera(r.height)
 				v.cam.yaw = v.yaw0
@@ -466,7 +504,7 @@ func (v *viewer) infoLines() []string {
 	if v.baseline["macrodetails/Gender"] == 1 {
 		preset = "male"
 	}
-	return []string{
+	lines := []string{
 		fmt.Sprintf("Height %.1f cm  %s preset  UI x%.2g", 100*v.bodyHeight, preset, v.panel.m.scale),
 		status,
 		"L-drag orbit  R-drag up/down  wheel zoom",
@@ -476,6 +514,11 @@ func (v *viewer) infoLines() []string {
 		v.skinLine(),
 		v.poseLine(),
 	}
+	if w := v.wear; w != nil {
+		lines = append(lines, fmt.Sprintf("W garments %s: %s (%d skin triangles hidden)",
+			onOff(w.worn), strings.Join(w.names, ", "), w.coveredCount(v.skin)))
+	}
+	return lines
 }
 
 func (v *viewer) poseLine() string {
@@ -648,6 +691,11 @@ func (v *viewer) handleInput(in *input.State, scale float32, fbW int, dt float64
 			v.limits.ClampAll(pose)
 			v.setPose(pose)
 		}
+	case kb.JustPressed(input.KeyW):
+		if v.wear != nil {
+			v.wear.worn = !v.wear.worn
+			v.setSkin(v.skin)
+		}
 	case kb.JustPressed(input.KeyE):
 		if v.eyeMesh != nil {
 			v.eyeMesh.visible = !v.eyeMesh.visible
@@ -705,6 +753,12 @@ func (v *viewer) initGPU(device *wgpu.Device, queue *wgpu.Queue, dc *gogpu.Conte
 		if s.mesh, err = r.addMesh("skin "+s.name, len(t.src), t.indices, mat); err != nil {
 			return err
 		}
+		s.topo = t
+	}
+	if v.wear != nil {
+		if err := v.wear.addMeshes(r); err != nil {
+			return err
+		}
 	}
 	if v.eyes != nil {
 		t := proxyTopology(v.eyes)
@@ -756,6 +810,7 @@ type skin struct {
 	name, label string
 	proxy       *mh.Proxy // nil for the base skin
 	mesh        *gpuMesh
+	topo        *topology
 }
 
 func (v *viewer) setSkin(i int) {
@@ -763,6 +818,11 @@ func (v *viewer) setSkin(i int) {
 	for j := range v.skins {
 		if m := v.skins[j].mesh; m != nil {
 			m.visible = j == i
+		}
+	}
+	if v.wear != nil {
+		if err := v.wear.show(v.gpu, i, v.skins[i].mesh, v.skins[i].topo); err != nil {
+			log.Printf("garments: %v", err)
 		}
 	}
 	v.panel.dirty = true

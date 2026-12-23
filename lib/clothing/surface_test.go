@@ -11,7 +11,7 @@ import (
 )
 
 // FemaleSkin is the default skin garments are fitted to.
-const FemaleSkin = "female_generic_with_simplified_genitals_fixed"
+const FemaleSkin = DefaultSkin
 
 var (
 	testOnce  sync.Once

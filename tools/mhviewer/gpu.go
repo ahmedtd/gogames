@@ -55,6 +55,7 @@ type material struct {
 type gpuMesh struct {
 	vbuf, ibuf *wgpu.Buffer
 	nindex     uint32
+	icap       uint64 // index buffer size in bytes
 	bindGroup  *wgpu.BindGroup
 	visible    bool
 	overlay    bool // drawn after everything, through it
@@ -194,6 +195,7 @@ func (r *renderer) addMesh(label string, nverts int, indices []uint32, mat mater
 	}); err != nil {
 		return nil, err
 	}
+	m.icap = uint64(len(ib))
 	if err := r.queue.WriteBuffer(m.ibuf, 0, ib); err != nil {
 		return nil, err
 	}
@@ -339,6 +341,25 @@ func linearToSRGB(c float64) float64 {
 		return 12.92 * c
 	}
 	return 1.055*math.Pow(c, 1/2.4) - 0.055
+}
+
+// writeIndices replaces a mesh's triangles with no more than it was made
+// with.
+func (r *renderer) writeIndices(m *gpuMesh, indices []uint32) error {
+	ib := make([]byte, 0, 4*len(indices))
+	for _, i := range indices {
+		ib = binary.LittleEndian.AppendUint32(ib, i)
+	}
+	if uint64(len(ib)) > m.icap {
+		return fmt.Errorf("%d indices do not fit a buffer of %d", len(indices), m.icap/4)
+	}
+	if len(ib) > 0 {
+		if err := r.queue.WriteBuffer(m.ibuf, 0, ib); err != nil {
+			return err
+		}
+	}
+	m.nindex = uint32(len(indices))
+	return nil
 }
 
 func (r *renderer) uploadVertices(m *gpuMesh, b []byte) error {
