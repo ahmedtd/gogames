@@ -71,6 +71,7 @@ type garmentMeta struct {
 	Materials []string     `json:"materials"`
 	Pieces    []pieceMeta  `json:"pieces"`
 	Paint     []strokeMeta `json:"paint,omitempty"`
+	Guides    []Guide      `json:"guides,omitempty"`
 }
 
 type pieceMeta struct {
@@ -112,7 +113,7 @@ func WriteGarment(w io.Writer, p *Pattern) error {
 	if err := p.Validate(); err != nil {
 		return err
 	}
-	meta := garmentMeta{Name: p.Name, Skin: p.Skin, Materials: p.Materials}
+	meta := garmentMeta{Name: p.Name, Skin: p.Skin, Materials: p.Materials, Guides: p.Guides}
 	if meta.Materials == nil {
 		meta.Materials = []string{}
 	}
@@ -167,7 +168,7 @@ func ReadGarment(r io.Reader) (*Pattern, error) {
 	if err := json.Unmarshal([]byte(meta["garment"]), &gm); err != nil {
 		return nil, fmt.Errorf("garment metadata: %w", err)
 	}
-	p := &Pattern{Name: gm.Name, Skin: gm.Skin, Materials: gm.Materials}
+	p := &Pattern{Name: gm.Name, Skin: gm.Skin, Materials: gm.Materials, Guides: gm.Guides}
 	used := map[string]bool{}
 	get := func(name, dtype string, cols int64) (tensor, error) {
 		t, ok := ts[name]

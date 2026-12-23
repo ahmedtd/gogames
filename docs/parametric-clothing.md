@@ -166,7 +166,8 @@ holds:
 - `"format": "gogames-garment"` and `"version": "1"`;
 - `"garment"`: a JSON document with everything that isn't an array: the
   name, the authoring skin, the material list, piece names, decorations
-  (kind, UV point, size) and paint stroke settings.
+  (kind, UV point, size), paint stroke settings and guides (kind, bone, how
+  far along it, offset, normal).
 
 Tensors, for piece *i* and paint stroke *j*:
 
@@ -725,7 +726,7 @@ is built from it. When you switch skins, the garment is recompiled against
 the new surface. The shared UV layout makes the pattern carry over, with
 small differences where the two meshes' seams differ.
 
-### Guides: 3D placement aids (phase 8)
+### Guides: 3D placement aids (`guide.go`, editor `guides.go`) — done (phase 8)
 
 Some garments are easiest to place in 3D: a collar sits where a plane
 through the neck meets the skin, a bracelet where one cuts the wrist, a
@@ -764,6 +765,54 @@ Design:
 - **Saving:** guides go in the garment's JSON header as optional entries
   (kind, bone, offset, normal). They are an authoring aid only: conform
   and dressing ignore them.
+
+As built:
+- **Guide** (`lib/clothing/guide.go`): a plane through the point `T` of
+  the way along a bone, moved by `Offset` (meters, rest pose), facing
+  `Normal`. `Plane` gives the centre and normal on a body's `Bones` (its
+  rest-pose bone ends), so a guide follows the body's shape: the centre
+  rides on its bone. `Across` makes one through a skin point facing along
+  the nearest bone; `Moved` and `Mirrored` (.L and .R swapped) move it.
+  Guides are held only to the body's large bones (`BodyBones`): the face
+  rig, the fingers and the toes would be nearer the skin at the neck or
+  the wrist than the bone that matters there.
+- **Cut** (`Surface.CutPlane`): every skin triangle with vertices on both
+  sides gives a segment between the two edges it crosses, its ends kept
+  as barycentric points (`SurfacePoint`), so each maps to UV through that
+  triangle's UVs. A plane cuts the body in several places (at the waist
+  it also cuts both arms), so only the connected cut nearest the centre
+  is kept; segments join into one body-wide cut through shared vertex
+  edges, then into `GuideCurve`s per island through shared UV edges. Open
+  curves end on island borders, matching across seams. Each curve has its
+  length on the body.
+- **Editor** (G): a click on the skin, in the map or on the body with
+  Shift, places a guide across the nearest bone. A click on a guide's line
+  selects it (Ctrl adds a second), a drag moves it along its normal to the
+  body point under the pointer, a right-click or Delete removes it. Up and
+  Down move the selected guides 5 mm along their normals, Left/Right tilt
+  them 5° about the body's left-right axis and Page Up/Down about its
+  front-back axis. In mirror mode a new guide gets its mirror image, and
+  moves of either go to both. Guides are cut against the current body
+  shape's rest-pose skin (the viewer's morpher hands it over, fitted to
+  each skin), so their lines move on the map when the body changes shape;
+  pieces don't. Every edit is an undo step. The status lines give each
+  selected guide's bone and cut length (the neck about 31 cm, the waist
+  about 68 cm on the unmorphed body).
+- **UV view:** guide lines in magenta (selected ones pale), in every tool.
+  Snapping gains a guide's ends on island borders (after seam partners)
+  and its lines (after outline edges and lines).
+- **Bands:** Enter, with two guides selected, makes a piece on each island
+  that both cross from border to border: the two curves (thinned to
+  2e-5 UV), joined along the island's border loop between their ends. An
+  island one guide goes all round (a closed curve, which would make a
+  ring) or crosses twice is skipped, with a message.
+- **3D view:** each guide's cut is a thin tube on the posed body, 1.2 mm
+  off the skin, and its plane a 24 cm square frame with a 4 cm arrow
+  along its normal, both held to the bone so they follow the pose. They
+  are drawn with depth, as there is no translucent pass yet (phase 7):
+  the frame shows where it is outside the body.
+- **Not yet:** other shapes (cylinders, spheres), handles in the 3D view,
+  and a ring band where a guide goes all round one island.
 
 ## Phases
 
@@ -819,7 +868,7 @@ Each phase ends with tests passing and a `-capture` screenshot.
      - deterministic.
 7. **Sheer nylon.**
    - Work: translucent pass and grazing-angle opacity.
-8. **Guides.**
+8. **Guides.** (done)
    - Work: guide planes placed in the 3D view, held to bones, cut against
      the rest skin, drawn and snapped to in the UV view; curve length;
      band from two guides; saved in the garment header.

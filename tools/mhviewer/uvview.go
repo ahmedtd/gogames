@@ -9,6 +9,7 @@ import (
 	"image"
 	"image/color"
 	"math"
+	"slices"
 
 	"github.com/ahmedtd/gogames/lib/clothing"
 )
@@ -98,6 +99,8 @@ var (
 	uvTriWire   = color.RGBA{255, 255, 255, 40}
 	uvHatch     = color.RGBA{120, 200, 255, 150}
 	uvDraft     = color.RGBA{140, 200, 255, 255}
+	uvGuide     = color.RGBA{255, 90, 210, 255}
+	uvGuideSel  = color.RGBA{255, 200, 245, 255}
 	uvSnap      = color.RGBA{255, 255, 255, 255}
 	uvPartner   = color.RGBA{80, 230, 230, 255}
 	uvRivet     = color.RGBA{200, 205, 215, 255}
@@ -131,6 +134,21 @@ func (v *uvView) draw(e *editor) {
 
 	for _, p := range e.pieces {
 		v.drawPiece(e, p)
+	}
+	for gi, cs := range e.curves() {
+		col, width := uvGuide, 1.5
+		if slices.Contains(e.gsel, gi) {
+			col, width = uvGuideSel, 2.5
+		}
+		for _, cv := range cs {
+			n := len(cv.UV)
+			for i := 1; i < n; i++ {
+				v.line(cv.UV[i-1], cv.UV[i], width, col, 0)
+			}
+			if cv.Closed {
+				v.line(cv.UV[n-1], cv.UV[0], width, col, 0)
+			}
+		}
 	}
 	if e.sewing && e.hoverOK {
 		v.line(e.sewFrom, e.hover, 2, uvStitch, 5)

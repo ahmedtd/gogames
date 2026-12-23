@@ -182,7 +182,7 @@ func (v *viewer) handleConstructInput(ms *input.MouseState, kb *input.KeyboardSt
 		alt:          kb.Modifier(input.ModAlt),
 	}
 	took := false
-	usesRight := e.tool == toolRelax || e.tool == toolMaterial || e.tool == toolDecor
+	usesRight := e.tool == toolRelax || e.tool == toolMaterial || e.tool == toolDecor || e.tool == toolGuide
 	switch {
 	case c.pan:
 		c.view.pan(float64(dx), float64(dy))
@@ -246,6 +246,26 @@ func (v *viewer) editorKeys(kb *input.KeyboardState) {
 		e.setTool(toolStitch)
 	case kb.JustPressed(input.KeyD):
 		e.setTool(toolDecor)
+	case kb.JustPressed(input.KeyG):
+		e.setTool(toolGuide)
+	case e.tool == toolGuide && (kb.JustPressed(input.KeyUp) || kb.JustPressed(input.KeyDown)):
+		d := guideStep
+		if kb.JustPressed(input.KeyDown) {
+			d = -d
+		}
+		e.moveGuides(d)
+	case e.tool == toolGuide && (kb.JustPressed(input.KeyLeft) || kb.JustPressed(input.KeyRight)):
+		a := guideTilt
+		if kb.JustPressed(input.KeyLeft) {
+			a = -a
+		}
+		e.tiltGuides(mh.V3{1, 0, 0}, a)
+	case e.tool == toolGuide && (kb.JustPressed(input.KeyPageUp) || kb.JustPressed(input.KeyPageDown)):
+		a := guideTilt
+		if kb.JustPressed(input.KeyPageDown) {
+			a = -a
+		}
+		e.tiltGuides(mh.V3{0, 0, 1}, a)
 	case kb.JustPressed(input.KeyTab):
 		e.setTool((e.tool + 1) % numTools)
 	case kb.JustPressed(input.KeyM):

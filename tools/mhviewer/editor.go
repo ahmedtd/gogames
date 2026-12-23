@@ -31,10 +31,11 @@ const (
 	toolMaterial               // brush the material
 	toolStitch                 // mark edges stitched
 	toolDecor                  // place rivets
+	toolGuide                  // place guides (guides.go)
 	numTools
 )
 
-var toolNames = [numTools]string{"piece", "edit", "relax brush", "material brush", "stitch", "decor"}
+var toolNames = [numTools]string{"piece", "edit", "relax brush", "material brush", "stitch", "decor", "guide"}
 
 // Editor tunables.
 const (
@@ -80,6 +81,7 @@ func (p *edPiece) clone() *edPiece {
 type edSnapshot struct {
 	pieces []*edPiece
 	nextID int
+	guides []clothing.Guide
 }
 
 // edPointer is the pointer over the UV view, or over the body (where a
@@ -137,6 +139,19 @@ type editor struct {
 	// A decoration being dragged, and where it started.
 	decorDrag  *decorRef
 	decorStart [2]float64
+
+	// Guides (guides.go): the guides, the selected ones, the cut of each
+	// (nil when stale) against gbody, and a guide being dragged (-1 for
+	// none) with its mirror image (or -1) and where it was.
+	guides      []clothing.Guide
+	gsel        []int
+	gbody       *guideBody
+	gcurves     [][]clothing.GuideCurve
+	guideGen    int // counts changes to guides, their cuts and selection
+	gdrag       int
+	gdragMirror int
+	gdragFrom   clothing.Guide
+	loops       *borderLoops // island borders, for bands; nil until needed
 
 	hover     [2]float64 // snapped pointer, in UV
 	hoverOK   bool
@@ -219,7 +234,7 @@ func (e *editor) partnerPoints() []partnerPt {
 }
 
 func newEditor(surf *clothing.Surface, path string) (*editor, error) {
-	e := &editor{path: path, edge: clothing.DefaultEdge, brush: defBrush, nextID: 1, scale: 900, redraw: true}
+	e := &editor{path: path, edge: clothing.DefaultEdge, brush: defBrush, nextID: 1, scale: 900, redraw: true, gdrag: -1}
 	e.name = strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
 	e.setSurface(surf)
 	e.materials = []string{clothing.Nylon, clothing.Leather}
@@ -245,6 +260,7 @@ func newEditor(surf *clothing.Surface, path string) (*editor, error) {
 func (e *editor) load(p *clothing.Pattern) error {
 	e.name = p.Name
 	e.materials = slices.Clone(p.Materials)
+	e.guides = slices.Clone(p.Guides)
 	for _, m := range []string{clothing.Nylon, clothing.Leather} {
 		if !slices.Contains(e.materials, m) {
 			e.materials = append(e.materials, m)
@@ -292,6 +308,7 @@ func meanEdge(pc *clothing.Piece) float64 {
 func (e *editor) setSurface(s *clothing.Surface) {
 	e.surf = s
 	e.borders, e.borderPts = nil, nil
+	e.loops, e.gbody, e.gcurves = nil, nil, nil // the viewer gives the new skin's body
 	seen := map[int32]bool{}
 	pt := func(i int32) {
 		if !seen[i] {
@@ -318,7 +335,7 @@ func (e *editor) setSurface(s *clothing.Surface) {
 
 // pattern is the garment as authored, for conforming and saving.
 func (e *editor) pattern() *clothing.Pattern {
-	p := &clothing.Pattern{Name: e.name, Skin: e.surf.Name, Materials: slices.Clone(e.materials)}
+	p := &clothing.Pattern{Name: e.name, Skin: e.surf.Name, Materials: slices.Clone(e.materials), Guides: slices.Clone(e.guides)}
 	for i, ep := range e.pieces {
 		pc := *ep.clone().pc
 		if pc.Name == "" {
@@ -355,7 +372,7 @@ func (e *editor) piece(id int) *edPiece {
 
 // snapshot captures the state for undo.
 func (e *editor) snapshot() *edSnapshot {
-	s := &edSnapshot{nextID: e.nextID}
+	s := &edSnapshot{nextID: e.nextID, guides: slices.Clone(e.guides)}
 	for _, p := range e.pieces {
 		s.pieces = append(s.pieces, p.clone())
 	}
@@ -369,6 +386,9 @@ func (e *editor) restore(s *edSnapshot) {
 	}
 	e.nextID = s.nextID
 	e.partners = nil
+	e.guides = slices.Clone(s.guides)
+	e.gsel = slices.DeleteFunc(e.gsel, func(i int) bool { return i >= len(e.guides) })
+	e.guidesChanged()
 	if e.piece(e.sel) == nil {
 		e.sel = 0
 	}
@@ -476,6 +496,10 @@ func (e *editor) setTool(t edTool) {
 		e.restore(e.dragFrom)
 		e.decorDrag, e.dragFrom = nil, nil
 	}
+	if e.gdrag >= 0 {
+		e.restore(e.dragFrom)
+		e.gdrag, e.dragFrom = -1, nil
+	}
 	e.tool, e.drag, e.stroke, e.trace = t, nil, false, nil
 	e.redraw = true
 }
@@ -557,7 +581,7 @@ func (e *editor) pointer(p edPointer) {
 			skip = e.drag
 		}
 		e.hover, e.hoverKind = p.uv, ""
-		if !p.alt && e.tool != toolRelax && e.tool != toolMaterial && e.tool != toolDecor {
+		if !p.alt && e.tool != toolRelax && e.tool != toolMaterial && e.tool != toolDecor && e.tool != toolGuide {
 			e.hover, e.hoverKind = e.snap(p.uv, skip)
 		}
 		e.partner, e.partnerOK = e.partnerOf(e.hover)
@@ -576,6 +600,8 @@ func (e *editor) pointer(p edPointer) {
 		e.stitchTool(p)
 	case toolDecor:
 		e.decorTool(p)
+	case toolGuide:
+		e.guideTool(p)
 	}
 }
 
@@ -1377,6 +1403,8 @@ func (e *editor) enter() {
 		e.closeDraft()
 	case len(e.trace) > 0:
 		e.finishTrace(false)
+	case e.tool == toolGuide:
+		e.bandFromGuides()
 	}
 }
 
@@ -1394,6 +1422,9 @@ func (e *editor) backspace() {
 	if e.tool == toolEdit {
 		e.deleteAtHover()
 	}
+	if e.tool == toolGuide {
+		e.deleteGuides(e.gsel)
+	}
 }
 
 func (e *editor) escape() {
@@ -1408,6 +1439,9 @@ func (e *editor) escape() {
 		e.restore(e.dragFrom)
 		e.drag, e.dragFrom = nil, nil
 		e.msg = "move cancelled"
+	case e.tool == toolGuide && len(e.gsel) > 0:
+		e.gsel = nil
+		e.guideGen++
 	default:
 		e.sel = 0
 	}
@@ -1418,8 +1452,9 @@ func (e *editor) escape() {
 
 // snap moves uv to what is near it, within snapPx: in order, an outline or
 // line point (except those in skip) or a draft or trace point, a seam
-// partner of one, an island border vertex, an outline edge or line
-// segment, an island border edge.
+// partner of one, a guide's end on an island border, an island border
+// vertex, an outline edge or line segment, a guide's line, an island
+// border edge.
 func (e *editor) snap(uv [2]float64, skip []dragRef) ([2]float64, string) {
 	r := snapPx / e.scale
 	best, bd := uv, r
@@ -1460,6 +1495,18 @@ func (e *editor) snap(uv [2]float64, skip []dragRef) ([2]float64, string) {
 	if found {
 		return best, "seam partner"
 	}
+	// Where guides meet island borders.
+	for _, cs := range e.curves() {
+		for _, cv := range cs {
+			if !cv.Closed {
+				found = try(cv.UV[0]) || found
+				found = try(cv.UV[len(cv.UV)-1]) || found
+			}
+		}
+	}
+	if found {
+		return best, "guide end"
+	}
 	for _, q := range e.borderPts {
 		if dist2(q, uv) <= bd {
 			found = try(q) || found
@@ -1477,6 +1524,21 @@ func (e *editor) snap(uv [2]float64, skip []dragRef) ([2]float64, string) {
 	}
 	if found {
 		return best, "edge"
+	}
+	for _, cs := range e.curves() {
+		for _, cv := range cs {
+			n := len(cv.UV)
+			segs := n - 1
+			if cv.Closed {
+				segs = n
+			}
+			for i := range segs {
+				found = try(closestOnSeg(cv.UV[i], cv.UV[(i+1)%n], uv)) || found
+			}
+		}
+	}
+	if found {
+		return best, "guide"
 	}
 	for _, s := range e.borders {
 		found = try(closestOnSeg(s.a, s.b, uv)) || found
@@ -1821,6 +1883,21 @@ func (e *editor) statusLines(compile string) []string {
 			"  Drag one to move it",
 			"  Right-click removes one",
 			"  In mirror mode, the mirror image follows")
+	case toolGuide:
+		lines = append(lines,
+			"  Click on the skin (in the map, or on the body with Shift) to place a guide: a plane across the nearest bone, whose cut through the skin shows on the map for drawing against",
+			"  Click a guide's line to select it, Ctrl+click to select a second; drag a line to move its guide there",
+			"  Up and Down move the selected guides 5 mm along their normals",
+			"  Left and Right tilt them about the body's left-right axis, Page Up and Page Down about its front-back axis",
+			"  Enter makes a band: a piece between two selected guides on each island they cross",
+			"  Delete or right-click removes guides, Esc deselects",
+			"  In mirror mode, new guides and their moves are mirrored")
+		for _, gi := range e.gsel {
+			lines = append(lines, fmt.Sprintf("  Guide %d: %s", gi+1, e.guideInfo(gi)))
+		}
+		if e.gbody == nil {
+			lines = append(lines, "  (waiting for the body)")
+		}
 	}
 	lines = append(lines,
 		"Tools:",
@@ -1830,6 +1907,7 @@ func (e *editor) statusLines(compile string) []string {
 		"  A  material brush",
 		"  S  stitch edges",
 		"  D  rivets and brads",
+		"  G  guides",
 		"  Tab  next tool",
 		"Settings (also on the Clothing tab):",
 		"  M  material: "+e.materials[e.mat],

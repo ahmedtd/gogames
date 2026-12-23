@@ -16,6 +16,7 @@ import (
 var (
 	edSurfOnce sync.Once
 	edSurf     *clothing.Surface
+	edBones    *clothing.Bones
 	edSurfSkip string
 	edSurfErr  error
 )
@@ -45,6 +46,7 @@ func femaleSurface(t *testing.T) *clothing.Surface {
 			return
 		}
 		edSurf, edSurfErr = clothing.ProxySurface(m, p)
+		edBones = clothing.BodyBones(m.Skeleton, m.Skeleton.JointPositions(m.Base.Verts))
 	})
 	if edSurfSkip != "" {
 		t.Skip(edSurfSkip)

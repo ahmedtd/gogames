@@ -159,6 +159,15 @@ type viewer struct {
 	jig         jiggleState
 	floorMesh   *gpuMesh
 	capsuleMesh *gpuMesh
+	// The guides in 3D (guides3d.go), and what they were built for.
+	guideMesh, guideSelMesh *gpuMesh
+	guideKey                guideKey
+	// restSkins holds every skin in the rest pose of the body shape,
+	// counted by restGen, for cutting guides; guideBodyKey is the shape
+	// and skin the editor last got.
+	restSkins    [][]mh.V3
+	restGen      int
+	guideBodyKey [2]int
 	// ragdollAt, if set, drops the ragdoll and simulates it this many
 	// seconds once the body is ready (for -ragdoll captures).
 	ragdollAt float64
@@ -504,6 +513,7 @@ func (v *viewer) update(fbW, fbH int, dt float64, in *input.State) (bool, error)
 			v.bodyHeight, v.targets = r.height, r.targets
 			v.centerZ = r.centerZ
 			v.joints, v.ground, v.rest = r.joints, r.ground, r.rest
+			v.restSkins, v.restGen = r.restSkins, r.restGen
 			v.limits = v.model.Skeleton.Limits(r.joints)
 		}
 		v.pending = false
@@ -538,6 +548,10 @@ func (v *viewer) update(fbW, fbH int, dt float64, in *input.State) (bool, error)
 	v.stepRagdoll(dt)
 	v.stepJiggle(dt)
 	v.updatePivot()
+	v.syncGuideBody()
+	if err := v.updateGuides(); err != nil {
+		return false, err
+	}
 	if err := v.updateBones(); err != nil {
 		return false, err
 	}
@@ -871,6 +885,17 @@ func (v *viewer) initGPU(device *wgpu.Device, queue *wgpu.Queue, format gputypes
 		return err
 	}
 	v.capsuleMesh.overlay, v.capsuleMesh.visible = true, false
+	gidx := make([]uint32, guideCap)
+	for i := range gidx {
+		gidx[i] = uint32(i)
+	}
+	if v.guideMesh, err = r.addMesh("guides", guideCap, gidx, guideMaterial); err != nil {
+		return err
+	}
+	if v.guideSelMesh, err = r.addMesh("selected guides", guideCap, gidx, guideSelMaterial); err != nil {
+		return err
+	}
+	v.guideMesh.visible, v.guideSelMesh.visible = false, false
 	fv, fi := floorVertices()
 	if v.floorMesh, err = r.addMesh("floor", 4, fi, material{tint: [4]float32{1, 1, 1, 1}, wrap: 0.1, texture: floorTexture()}); err != nil {
 		return err

@@ -30,6 +30,8 @@ type Pattern struct {
 	Materials []string
 	Pieces    []Piece
 	Paint     []PaintStroke
+	// Guides are authoring aids (guide.go); conform ignores them.
+	Guides []Guide
 }
 
 // Piece is one flat pattern piece in body-UV space.
@@ -92,6 +94,11 @@ func (p *Pattern) Validate() error {
 				errs = append(errs, fmt.Errorf("paint stroke %d: non-finite point", si))
 				break
 			}
+		}
+	}
+	for gi, g := range p.Guides {
+		if err := g.validate(); err != nil {
+			errs = append(errs, fmt.Errorf("guide %d: %w", gi, err))
 		}
 	}
 	return errors.Join(errs...)

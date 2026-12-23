@@ -42,9 +42,13 @@ type morphResult struct {
 	ground float64
 	// rest is the rest-pose body (the base mesh's body vertices), for
 	// fitting the ragdoll.
-	rest    []mh.V3
-	targets int
-	err     error
+	rest []mh.V3
+	// restSkins holds every skin's vertices in the rest pose (not less
+	// ground), for cutting guides; restGen counts body shapes.
+	restSkins [][]mh.V3
+	restGen   int
+	targets   int
+	err       error
 }
 
 // morphRequest is a body to make: modifier values and a pose, or bone
@@ -129,6 +133,7 @@ func (m *morpher) run() {
 		skel         = m.model.Skeleton
 		posed        = make([]mh.V3, 0)
 		restGen      int // counts body shapes, for the garments' relaxation
+		restSkins    [][]mh.V3
 	)
 	for req := range m.req {
 		r := &morphResult{}
@@ -150,6 +155,10 @@ func (m *morpher) run() {
 			}
 			centerZ = depthCenters(rest[:m.model.BodyVerts], lo, hi)
 			joints = skel.JointPositions(rest)
+			restSkins = [][]mh.V3{rest[:m.model.BodyVerts]}
+			for _, p := range m.skins {
+				restSkins = append(restSkins, p.Fit(rest))
+			}
 			targets = 0
 			for _, x := range w {
 				if x != 0 {
@@ -159,6 +168,7 @@ func (m *morpher) run() {
 		}
 		r.targets, r.height, r.centerZ, r.joints, r.ground = targets, hi-lo, centerZ, joints, lo
 		r.rest = rest[:m.model.BodyVerts]
+		r.restSkins, r.restGen = restSkins, restGen
 		verts := rest
 		fit := func(p *mh.Proxy) []mh.V3 { return p.Fit(rest) }
 		var xf []mh.Affine // nil: the rest pose
@@ -195,8 +205,8 @@ func (m *morpher) run() {
 		if m.wear != nil {
 			ver, packed := m.wear.pack(0, rest[:m.model.BodyVerts], restGen, xf, lo)
 			r.garments, r.garmentsVersion = append(r.garments, packed), ver
-			for i, p := range m.skins {
-				v, packed := m.wear.pack(i+1, p.Fit(rest), restGen, xf, lo)
+			for i := range m.skins {
+				v, packed := m.wear.pack(i+1, restSkins[i+1], restGen, xf, lo)
 				if v != ver {
 					ver = -1 // changed while packing: stale
 				}
