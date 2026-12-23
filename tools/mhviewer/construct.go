@@ -12,9 +12,11 @@ import (
 	"time"
 
 	"github.com/ahmedtd/gogames/lib/clothing"
+	"github.com/ahmedtd/gogames/lib/imui"
 	mh "github.com/ahmedtd/gogames/lib/makehuman"
-	"github.com/gogpu/gogpu"
 	"github.com/gogpu/gogpu/input"
+	"github.com/gogpu/gputypes"
+	"github.com/gogpu/wgpu"
 )
 
 // construction is the viewer's construction mode state.
@@ -22,7 +24,10 @@ type construction struct {
 	on   bool
 	ed   *editor
 	view uvView
-	tex  *gogpu.Texture
+	// The UV view's texture, and its ID for the UI to draw it by.
+	uvTex          *wgpu.Texture
+	uvTexW, uvTexH int
+	uvID           imui.TextureID
 	// slot is the edited garment's index in the wardrobe, or -1 before
 	// its first conform.
 	slot int
@@ -40,7 +45,7 @@ type construction struct {
 	// fromBody is set while the pointer drives the editor from the 3D
 	// view (shift held).
 	fromBody bool
-	// lastTool is the editor's tool as last synced (syncMaterialBar).
+	// lastTool is the editor's tool as last synced (syncMaterialTab).
 	lastTool edTool
 }
 
@@ -69,7 +74,7 @@ func (v *viewer) openEditor(path string) error {
 // layout returns the 3D viewport and the UV view's left edge and width (0
 // outside construction mode).
 func (v *viewer) layout(fbW, fbH int) (vp viewport, uvX, uvW int) {
-	w := fbW - v.panel.width()
+	w := fbW - v.panelW
 	if !v.con.on || v.con.ed == nil {
 		return viewport{0, 0, float32(w), float32(fbH)}, w, 0
 	}
@@ -133,33 +138,66 @@ func (v *viewer) compileGarment() error {
 	return nil
 }
 
-// drawUV renders the UV view and draws it at x.
-func (v *viewer) drawUV(dc *gogpu.Context, x, w, h int) error {
+// syncUV redraws the UV view when it changed and uploads it, for
+// buildUI to draw.
+func (v *viewer) syncUV(fbW, fbH int) error {
 	c := &v.con
+	_, _, w := v.layout(fbW, fbH)
 	if c.ed == nil || w <= 0 {
 		return nil
 	}
+	h := fbH
 	sized := c.view.w != w || c.view.h != h
 	c.view.resize(w, h)
 	c.ed.scale = c.view.scale
-	if sized || c.ed.redraw || c.tex == nil || c.view.backGen != c.view.texGen {
-		c.view.draw(c.ed)
-		c.ed.redraw = false
-		if c.tex != nil && (c.tex.Width() != w || c.tex.Height() != h) {
-			c.tex.Destroy()
-			c.tex = nil
-		}
-		if c.tex == nil {
-			t, err := dc.Renderer().NewTextureFromRGBA(w, h, c.view.img.Pix)
-			if err != nil {
-				return err
-			}
-			c.tex = t
-		} else if err := c.tex.UpdateData(c.view.img.Pix); err != nil {
+	if !sized && !c.ed.redraw && c.uvTex != nil && c.view.backGen == c.view.texGen {
+		return nil
+	}
+	c.view.draw(c.ed)
+	c.ed.redraw = false
+	if c.uvTex != nil && (c.uvTexW != w || c.uvTexH != h) {
+		c.uvTex.Release()
+		c.uvTex = nil
+	}
+	dev := v.gpu.device
+	if c.uvTex == nil {
+		// RGBA8Unorm: the UI's renderer takes textures' bytes as sRGB.
+		t, err := dev.CreateTexture(&wgpu.TextureDescriptor{
+			Label:         "uv view",
+			Size:          wgpu.Extent3D{Width: uint32(w), Height: uint32(h), DepthOrArrayLayers: 1},
+			MipLevelCount: 1,
+			SampleCount:   1,
+			Dimension:     gputypes.TextureDimension2D,
+			Format:        gputypes.TextureFormatRGBA8Unorm,
+			Usage:         gputypes.TextureUsageTextureBinding | gputypes.TextureUsageCopyDst,
+		})
+		if err != nil {
 			return err
 		}
+		view, err := dev.CreateTextureView(t, nil)
+		if err != nil {
+			t.Release()
+			return err
+		}
+		if c.uvID == 0 {
+			c.uvID, err = v.uiR.RegisterTexture(view)
+		} else {
+			err = v.uiR.SetTexture(c.uvID, view)
+		}
+		view.Release() // the renderer's bind group holds it
+		if err != nil {
+			t.Release()
+			return err
+		}
+		c.uvTex, c.uvTexW, c.uvTexH = t, w, h
 	}
-	return dc.DrawTextureEx(c.tex, gogpu.DrawTextureOptions{X: float32(x), Y: 0, Alpha: 1})
+	img := c.view.img
+	return v.gpu.queue.WriteTexture(
+		&wgpu.ImageCopyTexture{Texture: c.uvTex, Aspect: gputypes.TextureAspectAll},
+		img.Pix,
+		&wgpu.ImageDataLayout{BytesPerRow: uint32(img.Stride), RowsPerImage: uint32(h)},
+		&wgpu.Extent3D{Width: uint32(w), Height: uint32(h), DepthOrArrayLayers: 1},
+	)
 }
 
 // handleConstructInput feeds the editor: the pointer over the UV view, or
@@ -311,37 +349,47 @@ func (v *viewer) editorKeys(kb *input.KeyboardState) {
 	}
 }
 
-// syncMaterialBar keeps the Clothing tab's material buttons in step with
-// the region selected with the material tool, and applies a press. The
-// panel shows the Clothing tab when the material tool is picked.
-func (v *viewer) syncMaterialBar() {
+// syncMaterialTab shows the Clothing tab, with its material buttons,
+// when the material tool is picked.
+func (v *viewer) syncMaterialTab() {
 	e := v.con.ed
 	if e == nil {
-		v.panel.setBar("material", nil, "Open the construction mode (C)")
 		return
 	}
 	if e.tool == toolMaterial && v.con.lastTool != toolMaterial {
-		if i := slices.Index(v.panel.tabs, "Clothing"); i >= 0 && v.panel.tab != i {
-			v.panel.tab, v.panel.scroll, v.panel.dirty = i, 0, true
+		if i := slices.Index(v.panel.tabs, "Clothing"); i >= 0 {
+			v.panel.tab = i
 		}
 	}
 	v.con.lastTool = e.tool
-	if id, i, ok := v.panel.takeClick(); ok && id == "material" && e.tool == toolMaterial {
-		e.setRegionMaterial(uint16(i))
+}
+
+// materialBar is the top of the Clothing tab: buttons choosing the
+// material of the region selected with the material tool.
+func (v *viewer) materialBar(ui *imui.Context) {
+	ui.SeparatorText("Material of the selected region")
+	e := v.con.ed
+	if e == nil {
+		ui.TextWrappedColored(ui.Style.Colors.TextDim, "Open the construction mode (C)")
+		return
 	}
 	cur := -1
 	if e.tool == toolMaterial {
 		cur = e.regionMaterial()
 	}
 	if cur < 0 {
-		v.panel.setBar("material", nil, "Click a region with the material tool (A)")
+		ui.TextWrappedColored(ui.Style.Colors.TextDim, "Click a region with the material tool (A)")
 		return
 	}
-	var bs []panelButton
+	ui.PushID("material")
+	ui.BeginFlow()
 	for i, m := range e.materials {
-		bs = append(bs, panelButton{label: materialLabel(m), on: i == cur})
+		if ui.ToggleButton(materialLabel(m), i == cur) {
+			e.setRegionMaterial(uint16(i))
+		}
 	}
-	v.panel.setBar("material", bs, "")
+	ui.EndFlow()
+	ui.PopID()
 }
 
 // materialLabel is a material's name for buttons.
@@ -399,11 +447,10 @@ func (v *viewer) syncSliders() {
 			e.redraw = true
 		case *cur != val:
 			v.vals[m.ID] = *cur
-			v.panel.dirty = true
 		}
 		*last = v.vals[m.ID]
 	}
-	if c.edgePending && v.panel.drag == nil {
+	if c.edgePending && !v.ui.AnyActive() {
 		c.edgePending = false
 		e.setEdge(e.edge)
 	}
@@ -469,7 +516,6 @@ func (v *viewer) toggleConstruct() {
 	}
 	v.con.on = !v.con.on
 	v.con.ed.redraw = true
-	v.panel.dirty = true
 }
 
 // constructSkin follows a skin change.

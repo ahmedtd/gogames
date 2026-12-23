@@ -3,6 +3,9 @@ package main
 import (
 	"slices"
 	"testing"
+
+	"github.com/ahmedtd/gogames/lib/imui"
+	mh "github.com/ahmedtd/gogames/lib/makehuman"
 )
 
 // TestMaterialRegions: a line across a piece parts it in two regions; a
@@ -86,28 +89,86 @@ func TestMaterialRegions(t *testing.T) {
 	}
 }
 
-func TestPanelBar(t *testing.T) {
-	p := &panel{rows: map[string][]row{}, bars: map[string]*buttonBar{}}
-	p.addBar("Clothing", "Material", "material")
-	m, err := newMetrics(1)
+// panelFrame runs one frame of the panel, 400 px wide on a 1000 px
+// display.
+func panelFrame(v *viewer, in imui.Input) {
+	v.ui.NewFrame(in, 1000, 800)
+	v.panel.draw(v.ui, imui.Rect{X0: 600, Y0: 0, X1: 1000, Y1: 800}, []string{"status"}, v.vals, v.baseline)
+	v.ui.EndFrame()
+}
+
+// clickItem presses and releases the left button on the item showing
+// label, which the last frame laid out.
+func clickItem(t *testing.T, v *viewer, label string) {
+	t.Helper()
+	it, ok := v.ui.FindItem(label)
+	if !ok {
+		t.Fatalf("no %q in the panel", label)
+	}
+	in := imui.Input{MouseX: (it.Rect.X0 + it.Rect.X1) / 2, MouseY: (it.Rect.Y0 + it.Rect.Y1) / 2}
+	in.Down[imui.MouseLeft] = true
+	panelFrame(v, in)
+	in.Down[imui.MouseLeft] = false
+	panelFrame(v, in)
+}
+
+// TestPanelMaterials: the Clothing tab's buttons set the selected
+// region's material, and its sliders set the editor's values.
+func TestPanelMaterials(t *testing.T) {
+	e := testEditor(t)
+	e.scale = 1e6
+	p := drawPiece(t, e, uvRect(0.40, 0.62, 0.43, 0.65)...)
+	e.setTool(toolEdit)
+	click(e, [2]float64{0.415, 0.62}, true)
+	click(e, [2]float64{0.415, 0.65}, false)
+
+	ui, err := newUI()
 	if err != nil {
 		t.Fatal(err)
 	}
-	p.m = m
-	p.h = 800
-	p.layout()
-	p.setBar("material", []panelButton{{label: "Nylon"}, {label: "Leather", on: true}}, "")
-	_, top, _ := p.rowAt(p.listY + m.headerH + 1)
-	rs := p.barRects("material", top)
-	if len(rs) != 2 {
-		t.Fatalf("%d buttons", len(rs))
+	v := &viewer{panel: newPanel(&mh.Modifiers{}, clothingSliders), ui: ui, vals: mh.Values{}, baseline: mh.Values{}}
+	v.con.ed = e
+	v.panel.addTop("Clothing", v.materialBar)
+	v.panel.tab = slices.Index(v.panel.tabs, "Clothing")
+
+	panelFrame(v, imui.Input{})
+	if _, ok := v.ui.FindItem("Leather"); ok {
+		t.Fatal("material buttons without a region selected")
 	}
-	r := rs[1]
-	p.mouse((r.x0+r.x1)/2, (r.y0+r.y1)/2, true, true, false, 0, nil, nil)
-	if id, i, ok := p.takeClick(); !ok || id != "material" || i != 1 {
-		t.Fatalf("click %q %d %v", id, i, ok)
+	e.setTool(toolMaterial)
+	e.scale = 1000
+	click(e, [2]float64{0.405, 0.635}, false)
+	panelFrame(v, imui.Input{})
+	clickItem(t, v, "Leather")
+	leather := slices.Index(e.materials, "leather")
+	if got := e.regionMaterial(); got != leather {
+		t.Fatalf("region material %d after clicking Leather (%d)", got, leather)
 	}
-	if _, _, ok := p.takeClick(); ok {
-		t.Fatal("click taken twice")
+	if n := slices.Index(e.piece(p.id).pc.TriMat, uint16(leather)); n < 0 {
+		t.Error("no leather triangle")
+	}
+
+	// Drag the brush slider to its right end; a right-click resets it.
+	it, ok := v.ui.FindItem("Brush radius")
+	if !ok {
+		t.Fatal("no brush slider")
+	}
+	y := (it.Rect.Y0 + it.Rect.Y1) / 2
+	g := geom(v.ui)
+	in := imui.Input{MouseX: it.Rect.X0 + g.label + 2*v.ui.Px(v.ui.Style.SliderGap), MouseY: y}
+	in.Down[imui.MouseLeft] = true
+	panelFrame(v, in)
+	in.MouseX += 1000 // off the panel: the drag goes on
+	panelFrame(v, in)
+	in.Down[imui.MouseLeft] = false
+	panelFrame(v, in)
+	if got := v.vals["clothing/brush"]; got != maxBrush {
+		t.Errorf("brush %v after dragging right, want %v", got, maxBrush)
+	}
+	in = imui.Input{MouseX: it.Rect.X0 + 1, MouseY: y}
+	in.Down[imui.MouseRight] = true
+	panelFrame(v, in)
+	if got := v.vals["clothing/brush"]; got != defBrush {
+		t.Errorf("brush %v after a right-click, want %v", got, defBrush)
 	}
 }

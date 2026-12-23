@@ -571,24 +571,23 @@ func TestDecorKinds(t *testing.T) {
 
 func TestStatusLinesFit(t *testing.T) {
 	e := testEditor(t)
+	ui, err := newUI()
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := ui.Font()
 	for tool := range numTools {
 		e.setTool(tool)
-		for _, l := range wrapLines(e.statusLines("conformed"), 40) {
-			if len(l) > 40 {
-				t.Errorf("%s: %q is longer than 40", toolNames[tool], l)
-			}
-			if strings.Contains(l, "^") {
-				t.Errorf("%q abbreviates Ctrl", l)
+		for _, s := range e.statusLines("conformed") {
+			for _, l := range f.Wrap(s, 40*f.Measure("0")) {
+				if len(l) > 40 {
+					t.Errorf("%s: %q is longer than 40", toolNames[tool], l)
+				}
+				if strings.Contains(l, "^") {
+					t.Errorf("%q abbreviates Ctrl", l)
+				}
 			}
 		}
-	}
-}
-
-func TestWrapLines(t *testing.T) {
-	got := wrapLines([]string{"  Left-drag marks triangles that may lift off the skin", "short"}, 24)
-	want := []string{"  Left-drag marks", "    triangles that may", "    lift off the skin", "short"}
-	if !slices.Equal(got, want) {
-		t.Errorf("got %q, want %q", got, want)
 	}
 }
 
@@ -602,18 +601,6 @@ func TestClothingSlidersDontMorph(t *testing.T) {
 	b["macrodetails/Age"] = 0.7
 	if !bodyChanged(a, b) {
 		t.Error("an age change is missed")
-	}
-}
-
-func TestWrapLongWords(t *testing.T) {
-	got := wrapLines([]string{"  aa " + strings.Repeat("x", 50)}, 20)
-	for _, l := range got {
-		if len(l) > 20 {
-			t.Errorf("%q is longer than 20", l)
-		}
-	}
-	if len(got) > 6 {
-		t.Errorf("%d lines: %q", len(got), got)
 	}
 }
 

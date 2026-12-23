@@ -32,6 +32,7 @@ import (
 	"flag"
 	"fmt"
 	"image"
+	"image/color"
 	"image/draw"
 	_ "image/png"
 	"log"
@@ -42,6 +43,8 @@ import (
 	"time"
 
 	"github.com/ahmedtd/gogames/lib/clothing"
+	"github.com/ahmedtd/gogames/lib/imui"
+	"github.com/ahmedtd/gogames/lib/imui/wgpuimui"
 	mh "github.com/ahmedtd/gogames/lib/makehuman"
 	sk "github.com/ahmedtd/gogames/lib/skin"
 	"github.com/gogpu/gogpu"
@@ -92,6 +95,10 @@ type viewer struct {
 	mods     *mh.Modifiers
 	morph    *morpher
 	panel    *panel
+	ui       *imui.Context
+	uiR      *wgpuimui.Renderer
+	uiList   *imui.DrawList // the frame's UI, from buildUI
+	panelW   int            // the panel's width at the UI's scale
 	vals     mh.Values
 	baseline mh.Values
 
@@ -116,7 +123,6 @@ type viewer struct {
 	skins     []skin
 	skin      int      // index into skins
 	eyeMesh   *gpuMesh // or nil
-	panelTex  *gogpu.Texture
 	cam       orbitCamera
 	spin      bool
 
@@ -308,7 +314,10 @@ func run(dataDir string, width, height int, o options) error {
 		v.baseline = malePreset()
 	}
 	v.vals = copyValues(v.baseline)
-	v.panel.addBar("Clothing", "Material of the selected region", "material")
+	if v.ui, err = newUI(); err != nil {
+		return err
+	}
+	v.panel.addTop("Clothing", v.materialBar)
 	if err := parseSettings(v.panel, v.vals, o.set); err != nil {
 		return err
 	}
@@ -363,7 +372,7 @@ func run(dataDir string, width, height int, o options) error {
 	go v.morph.preload()
 
 	if v.captureTo != "" {
-		return v.runHeadless(width, height)
+		return v.runHeadless(height)
 	}
 	app := gogpu.NewApp(gogpu.DefaultConfig().
 		WithTitle("MakeHuman modifiers").
@@ -417,45 +426,56 @@ func (v *viewer) frame(app *gogpu.App, dc *gogpu.Context) error {
 	if ok, err := v.update(fbW, fbH, dt, app.Input()); !ok || err != nil {
 		return err
 	}
-	pw := v.panel.width()
-
-	if v.haveMesh {
-		enc := dc.CommandEncoder()
-		if enc == nil {
-			return fmt.Errorf("no frame encoder")
-		}
-		vp, _, _ := v.layout(fbW, fbH)
-		if err := v.gpu.draw(enc, dc.SurfaceView(), fbW, fbH, vp, &v.cam); err != nil {
-			return err
-		}
-		dc.MarkPreserveContent()
-	} else {
-		dc.Clear(0.035, 0.04, 0.05, 1)
+	enc := dc.CommandEncoder()
+	if enc == nil {
+		return fmt.Errorf("no frame encoder")
 	}
-
-	stale := v.panelTex != nil && (v.panelTex.Height() != fbH || v.panelTex.Width() != pw)
-	if v.panel.render(v.vals, v.baseline) || v.panelTex == nil || stale {
-		if stale {
-			v.panelTex.Destroy()
-			v.panelTex = nil
-		}
-		if v.panelTex == nil {
-			t, err := dc.Renderer().NewTextureFromRGBA(pw, fbH, v.panel.img.Pix)
-			if err != nil {
-				return err
-			}
-			v.panelTex = t
-		} else if err := v.panelTex.UpdateData(v.panel.img.Pix); err != nil {
-			return err
-		}
-	}
-	if err := dc.DrawTextureEx(v.panelTex, gogpu.DrawTextureOptions{X: float32(fbW - pw), Y: 0, Alpha: 1}); err != nil {
+	if err := v.drawFrame(enc, dc.SurfaceView(), fbW, fbH); err != nil {
 		return err
 	}
-	if _, uvX, uvW := v.layout(fbW, fbH); uvW > 0 {
-		return v.drawUV(dc, uvX, uvW, fbH)
-	}
+	dc.MarkPreserveContent()
 	return nil
+}
+
+// drawFrame draws the 3D view (or clears, before there is a body) and
+// the UI over it.
+func (v *viewer) drawFrame(enc *wgpu.CommandEncoder, target *wgpu.TextureView, fbW, fbH int) error {
+	var clear *gputypes.Color
+	if v.haveMesh {
+		vp, _, _ := v.layout(fbW, fbH)
+		if err := v.gpu.draw(enc, target, fbW, fbH, vp, &v.cam); err != nil {
+			return err
+		}
+	} else {
+		clear = &gputypes.Color{R: 0.035, G: 0.04, B: 0.05, A: 1}
+	}
+	return v.uiR.Render(enc, target, fbW, fbH, v.uiList, v.ui.Font(), clear)
+}
+
+// buildUI lays out the frame's UI, with in's pointer (in may be nil):
+// the UV view in construction mode, and the panel.
+func (v *viewer) buildUI(fbW, fbH int, in *input.State) {
+	ui := imui.Input{MouseX: -1, MouseY: -1}
+	if in != nil {
+		ms := in.Mouse()
+		x, y := ms.Position()
+		s := float32(v.devScale)
+		ui.MouseX, ui.MouseY = x*s, y*s
+		ui.Down = [3]bool{ms.Pressed(input.MouseButtonLeft), ms.Pressed(input.MouseButtonRight), ms.Pressed(input.MouseButtonMiddle)}
+		_, ui.Wheel = ms.Scroll()
+	}
+	v.ui.NewFrame(ui, float32(fbW), float32(fbH))
+	if _, uvX, uvW := v.layout(fbW, fbH); uvW > 0 && v.con.uvID != 0 {
+		r := imui.Rect{X0: float32(uvX), Y0: 0, X1: float32(uvX + uvW), Y1: float32(fbH)}
+		v.ui.DrawList().Image(v.con.uvID, r, 0, 0, r.W(), r.H(), color.RGBA{255, 255, 255, 255})
+	}
+	pw := float32(v.panelW)
+	before := copyValues(v.vals)
+	if v.panel.draw(v.ui, imui.Rect{X0: float32(fbW) - pw, Y0: 0, X1: float32(fbW), Y1: float32(fbH)}, v.infoLines(), v.vals, v.baseline) &&
+		bodyChanged(before, v.vals) {
+		v.requestMorph()
+	}
+	v.uiList = v.ui.EndFrame()
 }
 
 // update runs one frame's work short of drawing: input (in may be nil),
@@ -466,22 +486,27 @@ func (v *viewer) update(fbW, fbH int, dt float64, in *input.State) (bool, error)
 	if scale <= 0 {
 		scale = v.devScale
 	}
-	if err := v.panel.resize(fbH, scale); err != nil {
+	if err := v.ui.SetScale(float32(scale)); err != nil {
 		return false, err
 	}
-	pw := v.panel.width()
-	if fbW <= pw+16 {
+	v.panelW = v.panel.width(v.ui)
+	if fbW <= v.panelW+16 {
 		return false, nil
 	}
 	v.gpu.collect()
 	if err := v.compileGarment(); err != nil {
 		return false, err
 	}
+	v.syncMaterialTab()
+	if err := v.syncUV(fbW, fbH); err != nil {
+		return false, err
+	}
+	// The UI goes first: it takes the pointer when it is over the panel.
+	v.buildUI(fbW, fbH, in)
 	if in != nil {
-		v.handleInput(in, float32(v.devScale), fbW, dt)
+		v.handleInput(in, float32(v.devScale), fbW, fbH, dt)
 	}
 	v.syncSliders()
-	v.syncMaterialBar()
 
 	if r := v.morph.take(); r != nil {
 		v.morphErr = r.err
@@ -569,10 +594,9 @@ func (v *viewer) update(fbW, fbH int, dt float64, in *input.State) (bool, error)
 	if err := v.updateBones(); err != nil {
 		return false, err
 	}
-	v.panel.setInfo(v.infoLines())
 	if v.captureTo != "" && v.haveMesh && !v.pending && !v.baking && (v.painter == nil || !v.painter.pending()) && v.pendingPreset < 0 && v.ragdollAt == 0 && v.hopAt == 0 &&
 		(v.con.ed == nil || (!v.con.compiling && !v.con.ed.changed && v.con.slot >= 0)) {
-		if err := v.saveCapture(v.gpu.format, fbH); err != nil {
+		if err := v.saveCapture(fbW, fbH); err != nil {
 			log.Fatal(err)
 		}
 		log.Printf("wrote %s", v.captureTo)
@@ -600,7 +624,7 @@ func (v *viewer) infoLines() []string {
 		preset = "male"
 	}
 	lines := []string{
-		fmt.Sprintf("Height %.1f cm  %s preset  UI x%.2g", 100*v.bodyHeight, preset, v.panel.m.scale),
+		fmt.Sprintf("Height %.1f cm  %s preset  UI x%.2g", 100*v.bodyHeight, preset, v.ui.Scale()),
 		status,
 		"L-drag orbit  R-drag up/down  wheel zoom",
 		"R reset  F/M preset  1/3/7 views",
@@ -671,50 +695,35 @@ func (v *viewer) skinLine() string {
 	return s
 }
 
-func (v *viewer) handleInput(in *input.State, scale float32, fbW int, dt float64) {
+func (v *viewer) handleInput(in *input.State, scale float32, fbW, fbH int, dt float64) {
 	ms, kb := in.Mouse(), in.Keyboard()
 	mx, my := ms.Position()
 	mx, my = mx*scale, my*scale
 	dx, dy := mx-v.lastX, my-v.lastY
 	v.lastX, v.lastY = mx, my
 	_, wheel := ms.Scroll()
-	pw := v.panel.width()
-	inPanel := int(mx) >= fbW-pw
-	vp, uvX, uvW := v.layout(fbW, v.panel.h)
+	// The UI has the pointer over the panel, and while it drags a slider
+	// (wherever the pointer goes).
+	inPanel := v.ui.WantMouse()
+	vp, uvX, uvW := v.layout(fbW, fbH)
 	constructing := uvW > 0
 	edTook := false
-	if constructing && !inPanel && v.panel.drag == nil && v.dragView == 0 {
+	if constructing && !inPanel && v.dragView == 0 {
 		edTook = v.handleConstructInput(ms, kb, mx, my, wheel, vp, uvX, uvW)
 	}
 	inUV := constructing && int(mx) >= uvX && int(mx) < uvX+uvW
 
-	// Panel: a slider drag keeps going even if the mouse leaves the panel.
-	if inPanel || v.panel.drag != nil {
-		if v.dragView == 0 {
-			px, py := int(mx)-(fbW-pw), int(my)
-			w := wheel
-			if !inPanel {
-				w = 0
-			}
-			before := copyValues(v.vals)
-			if v.panel.mouse(px, py, ms.Pressed(input.MouseButtonLeft),
-				inPanel && ms.JustPressed(input.MouseButtonLeft),
-				inPanel && ms.JustPressed(input.MouseButtonRight), w, v.vals, v.baseline) && bodyChanged(before, v.vals) {
-				v.requestMorph()
-			}
-		}
-	}
 	posing := edTook
 	if posing || inUV {
 		// The editor has the pointer.
 	} else if v.rag != nil {
-		if (!inPanel && v.panel.drag == nil && v.dragView == 0) || v.rag.grab != nil {
+		if (!inPanel && v.dragView == 0) || v.rag.grab != nil {
 			posing = v.handleRagdollInput(ms, float64(mx), float64(my), vp)
 		}
-	} else if (v.showBones && !inPanel && v.panel.drag == nil && v.dragView == 0) || v.grab != nil {
+	} else if (v.showBones && !inPanel && v.dragView == 0) || v.grab != nil {
 		posing = v.handlePoseInput(ms, kb, float64(mx), float64(my), vp)
 	}
-	if !inPanel && !inUV && v.panel.drag == nil && !posing {
+	if !inPanel && !inUV && !posing {
 		if ms.JustPressed(input.MouseButtonLeft) {
 			v.dragView = 1
 		} else if ms.JustPressed(input.MouseButtonRight) || ms.JustPressed(input.MouseButtonMiddle) {
@@ -750,17 +759,14 @@ func (v *viewer) handleInput(in *input.State, scale float32, fbW int, dt float64
 	case kb.JustPressed(input.KeyR):
 		v.vals = copyValues(v.baseline)
 		v.requestMorph()
-		v.panel.dirty = true
 	case kb.JustPressed(input.KeyF):
 		v.baseline = femalePreset()
 		v.vals = copyValues(v.baseline)
 		v.requestMorph()
-		v.panel.dirty = true
 	case kb.JustPressed(input.KeyM):
 		v.baseline = malePreset()
 		v.vals = copyValues(v.baseline)
 		v.requestMorph()
-		v.panel.dirty = true
 	case kb.JustPressed(input.Key1):
 		v.cam.yaw, v.cam.pitch = 0, 0.08
 	case kb.JustPressed(input.Key3):
@@ -851,6 +857,9 @@ var (
 func (v *viewer) initGPU(device *wgpu.Device, queue *wgpu.Queue, format gputypes.TextureFormat) error {
 	r, err := newRenderer(device, queue, format)
 	if err != nil {
+		return err
+	}
+	if v.uiR, err = wgpuimui.New(device, queue, format); err != nil {
 		return err
 	}
 	for i := range v.skins {
@@ -949,7 +958,6 @@ func (v *viewer) setSkin(i int) {
 	if v.con.ed != nil && v.con.ed.surf != v.wear.surfaces[i] {
 		v.constructSkin()
 	}
-	v.panel.dirty = true
 }
 
 func loadImage(path string) (*image.RGBA, error) {

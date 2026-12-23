@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"image"
-	"image/draw"
 	"image/png"
 	"os"
 	"slices"
@@ -18,9 +17,9 @@ import (
 	"github.com/gogpu/wgpu"
 )
 
-// capture renders the body offscreen at w x h (the 3D view only) and reads
-// it back.
-func (r *renderer) capture(format gputypes.TextureFormat, w, h int, cam *orbitCamera) (*image.RGBA, error) {
+// capture renders a w x h frame offscreen with draw and reads it back.
+func (r *renderer) capture(w, h int, draw func(*wgpu.CommandEncoder, *wgpu.TextureView) error) (*image.RGBA, error) {
+	format := r.format
 	tex, err := r.device.CreateTexture(&wgpu.TextureDescriptor{
 		Label:         "capture",
 		Size:          wgpu.Extent3D{Width: uint32(w), Height: uint32(h), DepthOrArrayLayers: 1},
@@ -54,7 +53,7 @@ func (r *renderer) capture(format gputypes.TextureFormat, w, h int, cam *orbitCa
 	if err != nil {
 		return nil, err
 	}
-	if err := r.draw(enc, view, w, h, viewport{0, 0, float32(w), float32(h)}, cam); err != nil {
+	if err := draw(enc, view); err != nil {
 		return nil, err
 	}
 	enc.CopyTextureToBuffer(tex, buf, []wgpu.BufferTextureCopy{{
@@ -96,30 +95,34 @@ func (r *renderer) capture(format gputypes.TextureFormat, w, h int, cam *orbitCa
 	return img, nil
 }
 
-// saveCapture renders the view, puts the panel beside it, and writes a PNG.
-func (v *viewer) saveCapture(format gputypes.TextureFormat, fbH int) error {
-	viewW, uvW := 900, 0
-	if v.con.on && v.con.ed != nil {
-		// Construction mode: the body, then the UV view.
-		viewW, uvW = 600, 900
-		c := &v.con
-		c.view.resize(uvW, fbH)
-		c.ed.scale = c.view.scale
-		c.view.draw(c.ed)
+// captureWidth is a -capture frame's width: 900 pixels of body beside
+// the panel, or in construction mode 1500 (the layout gives the body
+// 2/5 of them, the UV view the rest).
+func (v *viewer) captureWidth() (int, error) {
+	scale := v.uiScale
+	if scale <= 0 {
+		scale = 1
 	}
-	img, err := v.gpu.capture(format, viewW, fbH, &v.cam)
+	if err := v.ui.SetScale(float32(scale)); err != nil {
+		return 0, err
+	}
+	w := 900
+	if v.con.on && v.con.ed != nil {
+		w = 1500
+	}
+	return w + v.panel.width(v.ui), nil
+}
+
+// saveCapture renders a frame and writes a PNG.
+func (v *viewer) saveCapture(fbW, fbH int) error {
+	// Again, for status lines that tell of this frame's results.
+	v.buildUI(fbW, fbH, nil)
+	out, err := v.gpu.capture(fbW, fbH, func(enc *wgpu.CommandEncoder, view *wgpu.TextureView) error {
+		return v.drawFrame(enc, view, fbW, fbH)
+	})
 	if err != nil {
 		return fmt.Errorf("capture: %w", err)
 	}
-	v.panel.dirty = true
-	v.panel.render(v.vals, v.baseline)
-	pw := v.panel.width()
-	out := image.NewRGBA(image.Rect(0, 0, viewW+uvW+pw, fbH))
-	draw.Draw(out, img.Bounds(), img, image.Point{}, draw.Src)
-	if uvW > 0 {
-		draw.Draw(out, image.Rect(viewW, 0, viewW+uvW, fbH), v.con.view.img, image.Point{}, draw.Src)
-	}
-	draw.Draw(out, image.Rect(viewW+uvW, 0, viewW+uvW+pw, fbH), v.panel.img, image.Point{}, draw.Src)
 	f, err := os.Create(v.captureTo)
 	if err != nil {
 		return err
@@ -157,7 +160,7 @@ func parseSettings(p *panel, vals mh.Values, s string) error {
 // runHeadless renders without a window for -capture: it makes its own GPU
 // device, runs frames until the capture is ready (saveCapture exits), and
 // gives up after a few minutes.
-func (v *viewer) runHeadless(width, height int) error {
+func (v *viewer) runHeadless(height int) error {
 	instance, err := wgpu.CreateInstance(&wgpu.InstanceDescriptor{Backends: wgpu.BackendsVulkan})
 	if err != nil {
 		return fmt.Errorf("headless: %w", err)
@@ -179,7 +182,11 @@ func (v *viewer) runHeadless(width, height int) error {
 	v.devScale = 1
 	const dt = 1.0 / 60
 	for start := time.Now(); time.Since(start) < 5*time.Minute; time.Sleep(5 * time.Millisecond) {
-		if _, err := v.update(width, height, dt, nil); err != nil {
+		w, err := v.captureWidth()
+		if err != nil {
+			return err
+		}
+		if _, err := v.update(w, height, dt, nil); err != nil {
 			return err
 		}
 	}
