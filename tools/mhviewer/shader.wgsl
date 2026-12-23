@@ -11,6 +11,8 @@ struct Material {
     tint: vec4<f32>,
     // x: alpha cutoff, y: diffuse wrap, z: specular strength, w: shininess.
     params: vec4<f32>,
+    // x: leather grain strength (0: smooth), y: grain cells per UV unit.
+    grain: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
@@ -35,22 +37,79 @@ fn vs_main(@location(0) pos: vec3<f32>, @location(1) normal: vec3<f32>, @locatio
     return o;
 }
 
+// hash2 is a random number in [0, 1) for a lattice cell.
+fn hash2(p: vec2<i32>, k: u32) -> f32 {
+    var h = bitcast<u32>(p.x) * 374761393u + bitcast<u32>(p.y) * 668265263u + k * 2246822519u;
+    h = (h ^ (h >> 13u)) * 1274126177u;
+    h = h ^ (h >> 16u);
+    return f32(h & 0xffffffu) / 16777216.0;
+}
+
+// pebbles is leather's grain as a height in [0, 1]: rounded cells
+// (cellular noise) parted by creases.
+fn pebbles(p: vec2<f32>) -> f32 {
+    let i = vec2<i32>(floor(p));
+    let f = fract(p);
+    var f1 = 8.0;
+    var f2 = 8.0;
+    for (var y = -1; y <= 1; y++) {
+        for (var x = -1; x <= 1; x++) {
+            let c = i + vec2<i32>(x, y);
+            let q = vec2<f32>(f32(x), f32(y)) + vec2<f32>(hash2(c, 0u), hash2(c, 1u)) - f;
+            let d = dot(q, q);
+            if (d < f1) {
+                f2 = f1;
+                f1 = d;
+            } else if (d < f2) {
+                f2 = d;
+            }
+        }
+    }
+    return smoothstep(0.0, 0.5, sqrt(f2) - sqrt(f1));
+}
+
 @fragment
 fn fs_main(in: VSOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
     // Sample before any branch: implicit-derivative sampling must stay in
     // uniform control flow.
     let texel = textureSample(albedo_tex, albedo_sampler, in.uv);
+    // Leather grain, as a bump: the height's screen derivatives tilt the
+    // normal (bump mapping without tangents). It fades where cells shrink
+    // below a pixel, which would only shimmer. The branch reads a
+    // uniform, so the derivatives stay in uniform control flow.
+    var bump = vec3<f32>(0.0);
+    var bumpDet = 1.0;
+    var crease = 1.0;
+    if (mat.grain.x > 0.0) {
+        let g = in.uv * mat.grain.y;
+        let fw = fwidth(g);
+        let fade = 1.0 - smoothstep(0.25, 0.7, max(fw.x, fw.y));
+        let h = pebbles(g);
+        // Heights in meters: the grain is a fraction of a millimeter deep.
+        let hm = h * mat.grain.x * 0.0004 * fade;
+        let dpx = dpdx(in.world);
+        let dpy = dpdy(in.world);
+        let nn = normalize(in.normal);
+        let r1 = cross(dpy, nn);
+        let r2 = cross(nn, dpx);
+        bumpDet = dot(dpx, r1);
+        bump = sign(bumpDet) * (dpdx(hm) * r1 + dpdy(hm) * r2);
+        crease = mix(1.0, 0.75 + 0.25 * h, fade);
+    }
     if (texel.a < mat.params.x) {
         discard;
     }
     var n = normalize(in.normal);
+    if (mat.grain.x > 0.0) {
+        n = normalize(abs(bumpDet) * n - bump);
+    }
     if (!front) {
         n = -n;
     }
     let v = normalize(u.eye.xyz - in.world);
     let key = normalize(u.key_dir.xyz);
     let fill = normalize(u.fill_dir.xyz);
-    let albedo = texel.rgb * mat.tint.rgb;
+    let albedo = texel.rgb * mat.tint.rgb * crease;
 
     // Wrapped diffuse softens the terminator, a cheap stand-in for
     // subsurface scattering.

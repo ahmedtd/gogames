@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"flag"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -63,8 +64,9 @@ func band(s *clothing.Surface, v0, v1 float64) [][2]float64 {
 }
 
 // bodice authors the example bodice through the editor, as a user would:
-// a leather corset, a nylon bust band stitched to its top edge, rivets
-// down the front, and the band relaxed over the cleavage.
+// a leather corset, a nylon bust band stitched to its top edge, both hems
+// stitched, rivets down the front with a brad at each corner of them, and
+// the band relaxed over the cleavage.
 func bodice(t *testing.T, s *clothing.Surface, path string) *editor {
 	e, err := newEditor(s, path)
 	if err != nil {
@@ -80,15 +82,23 @@ func bodice(t *testing.T, s *clothing.Surface, path string) *editor {
 	if corset.overlap {
 		t.Fatal("corset overlaps the bust band")
 	}
-	// Stitch the join.
+	// Stitch the join and the hems.
 	e.setTool(toolStitch)
-	lo, hi := islandEdges(s, underBust, 0.004)
-	click(e, [2]float64{(lo + hi) / 2, underBust}, false)
-	// Rivets down the front of the corset.
+	for _, v := range []float64{waist, underBust, top} {
+		lo, hi := islandEdges(s, v, 0.004)
+		click(e, [2]float64{(lo + hi) / 2, v}, false)
+	}
+	// Rivets down the front of the corset, and brads (Ctrl+click) beside
+	// them.
 	e.setTool(toolDecor)
 	for v := waist + 0.012; v < underBust-0.005; v += 0.02 {
 		for _, du := range []float64{-0.012, 0.012} {
 			click(e, [2]float64{frontCentre[0] + du, v}, false)
+		}
+	}
+	for _, v := range []float64{waist + 0.012, underBust - 0.018} {
+		for _, du := range []float64{-0.036, 0.036} {
+			click(e, [2]float64{frontCentre[0] + du, v}, true)
 		}
 	}
 	// Let the nylon lift across the cleavage (phase 5 uses this).
@@ -120,9 +130,14 @@ func TestExampleGarmentsAuthored(t *testing.T) {
 			t.Errorf("piece %d has no stitches", i)
 		}
 	}
-	if len(p.Pieces[0].Decor) != 10 {
-		t.Errorf("%d rivets, want 10", len(p.Pieces[0].Decor))
+	kinds := map[string]int{}
+	for _, d := range p.Pieces[0].Decor {
+		kinds[d.Kind]++
 	}
+	if kinds["rivet"] != 10 || kinds["brad"] != 4 {
+		t.Errorf("decorations %v, want 10 rivets and 4 brads", kinds)
+	}
+
 	if !slices.Contains(p.Pieces[1].Relax, true) {
 		t.Error("no relaxed triangles")
 	}
@@ -132,6 +147,16 @@ func TestExampleGarmentsAuthored(t *testing.T) {
 	}
 	if g.Stats.Dropped > 0 {
 		t.Errorf("%d hard-edge pieces dropped", g.Stats.Dropped)
+	}
+	// Dressed: both materials, the thread of each, and the rivets and
+	// brads, all on the garment.
+	d := g.Dress()
+	parts := map[string]int{}
+	for _, dp := range d.Parts {
+		parts[dp.Kind]++
+	}
+	if want := map[string]int{clothing.Nylon: 1, clothing.Leather: 1, clothing.Thread: 2, clothing.Metal: 2}; !maps.Equal(parts, want) || d.Skipped > 0 {
+		t.Errorf("dressed parts %v (%d skipped), want %v", parts, d.Skipped, want)
 	}
 	var want bytes.Buffer
 	if err := clothing.WriteGarment(&want, p); err != nil {

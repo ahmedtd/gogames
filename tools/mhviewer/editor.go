@@ -42,6 +42,7 @@ const (
 	onBorderTol = 1e-8  // UV distance at which a point is on an island border
 	sameUV      = 1e-9  // UV distance at which two points are the same
 	rivetSize   = 0.008 // diameter, meters
+	bradSize    = 0.01
 	uvPerMeter  = 0.62  // about, on an adult body (for drawing decor)
 	minEdge     = 0.002 // shortest triangle edge, UV units
 	maxEdge     = 0.05  // longest
@@ -1012,35 +1013,38 @@ func (e *editor) decorTool(p edPointer) {
 	}
 	switch {
 	case p.leftPressed:
+		kind, size := "rivet", rivetSize
+		if p.ctrl {
+			kind, size = "brad", bradSize
+		}
 		id := e.pieceAt(p.uv)
 		if id == 0 {
-			e.msg = "rivets go on a piece"
+			e.msg = kind + "s go on a piece"
 			return
 		}
 		before := e.snapshot()
 		pc := e.piece(id)
-		pc.pc.Decor = append(pc.pc.Decor, clothing.Decoration{Kind: "rivet", UV: p.uv, Size: rivetSize})
+		pc.pc.Decor = append(pc.pc.Decor, clothing.Decoration{Kind: kind, UV: p.uv, Size: size})
 		if e.mirror {
 			if q, ok := e.surf.MirrorUV(p.uv); ok {
 				if tid := e.pieceAt(q); tid != 0 {
 					t := e.piece(tid)
-					t.pc.Decor = append(t.pc.Decor, clothing.Decoration{Kind: "rivet", UV: q, Size: rivetSize})
+					t.pc.Decor = append(t.pc.Decor, clothing.Decoration{Kind: kind, UV: q, Size: size})
 				}
 			}
 		}
 		e.pushUndo(before)
 		e.modified, e.redraw = true, true
-		e.msg = "rivet placed"
+		e.msg = kind + " placed"
 	case p.rightPressed:
-		r := max(snapPx/e.scale, rivetSize*uvPerMeter/2)
 		for _, q := range e.pieces {
 			for i, d := range q.pc.Decor {
-				if dist2(d.UV, p.uv) <= r {
+				if dist2(d.UV, p.uv) <= max(snapPx/e.scale, d.Size*uvPerMeter/2) {
 					before := e.snapshot()
 					q.pc.Decor = slices.Delete(q.pc.Decor, i, i+1)
 					e.pushUndo(before)
 					e.modified, e.redraw = true, true
-					e.msg = "rivet removed"
+					e.msg = d.Kind + " removed"
 					return
 				}
 			}
@@ -1407,11 +1411,13 @@ func (e *editor) statusLines(compile string) []string {
 	case toolStitch:
 		lines = append(lines,
 			"  Click an edge to stitch or unstitch it",
-			"  Note: stitches are saved and shown here; drawing them on the body comes later")
+			"  Stitched edges get a line of thread on the body, and a raised seam where two pieces meet",
+			"  Stitches only go on a piece's outline: split a piece to sew across it")
 	case toolDecor:
 		lines = append(lines,
-			"  Click on a piece to place a rivet, right-click to remove one",
-			"  Note: rivets are saved and shown here; drawing them on the body comes later")
+			"  Click on a piece to place a rivet",
+			"  Ctrl+click places a brad",
+			"  Right-click removes one")
 	}
 	lines = append(lines,
 		"Tools:",
@@ -1420,7 +1426,7 @@ func (e *editor) statusLines(compile string) []string {
 		"  R  relax brush",
 		"  A  material brush",
 		"  S  stitch edges",
-		"  D  rivets",
+		"  D  rivets and brads",
 		"  Tab  next tool",
 		"Settings (also on the Clothing tab):",
 		"  M  material: "+e.materials[e.mat],

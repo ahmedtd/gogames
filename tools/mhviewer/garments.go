@@ -48,11 +48,13 @@ type wardrobe struct {
 	relaxed  map[*clothing.Garment]*clothing.Relaxation
 }
 
-// garmentPart is one material of one garment on one skin.
+// garmentPart is one mesh of one garment on one skin: a material, or the
+// thread or decorations (see clothing.Dress).
 type garmentPart struct {
-	mat  clothing.MaterialSpec
-	topo *topology
-	mesh *gpuMesh // nil until syncMeshes
+	dressing *clothing.Dressing // the garment's, which this is part of
+	dress    *clothing.DressPart
+	topo     *topology
+	mesh     *gpuMesh // nil until syncMeshes
 	// ready is set once the mesh has vertices; it is hidden until then.
 	ready bool
 }
@@ -76,55 +78,64 @@ func loadWardrobe(paths []string, surfaces []*clothing.Surface) (*wardrobe, erro
 		if err != nil {
 			return nil, err
 		}
-		gs, err := w.conform(p)
+		gs, parts, err := w.conform(p)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", path, err)
 		}
-		w.add(p, gs)
+		w.add(p, gs, parts)
 	}
 	return w, nil
 }
 
-// conform fits p to every skin. It only reads the surfaces, so it can run
-// on any goroutine.
-func (w *wardrobe) conform(p *clothing.Pattern) ([]*clothing.Garment, error) {
+// conform fits p to every skin and dresses it. It only reads the
+// surfaces, so it can run on any goroutine.
+func (w *wardrobe) conform(p *clothing.Pattern) ([]*clothing.Garment, [][]*garmentPart, error) {
 	gs := make([]*clothing.Garment, len(w.surfaces))
 	for s, surf := range w.surfaces {
 		g, err := clothing.Conform(p, surf)
 		if err != nil {
-			return nil, fmt.Errorf("on %s: %w", surf.Name, err)
+			return nil, nil, fmt.Errorf("on %s: %w", surf.Name, err)
 		}
 		if g.Stats.Dropped > 0 {
 			log.Printf("%s on %s: %d hard-edge pieces dropped (at UV folds)", p.Name, surf.Name, g.Stats.Dropped)
 		}
 		gs[s] = g
 	}
-	return gs, nil
+	return gs, dressAll(gs), nil
 }
 
-// add wears another garment, outermost, conformed (by conform) to every
-// skin, and returns its index. Call syncMeshes after.
-func (w *wardrobe) add(p *clothing.Pattern, gs []*clothing.Garment) int {
+// dressAll dresses each of gs.
+func dressAll(gs []*clothing.Garment) [][]*garmentPart {
+	parts := make([][]*garmentPart, len(gs))
+	for s, g := range gs {
+		parts[s] = garmentParts(g)
+	}
+	return parts
+}
+
+// add wears another garment, outermost, conformed and dressed (by
+// conform) on every skin, and returns its index. Call syncMeshes after.
+func (w *wardrobe) add(p *clothing.Pattern, gs []*clothing.Garment, parts [][]*garmentPart) int {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.patterns = append(w.patterns, p)
 	for s, g := range gs {
 		w.bySkin[s] = append(w.bySkin[s], g)
-		w.parts[s] = append(w.parts[s], garmentParts(g))
+		w.parts[s] = append(w.parts[s], parts[s])
 	}
 	w.changed()
 	return len(w.patterns) - 1
 }
 
 // set replaces garment i. Call syncMeshes after.
-func (w *wardrobe) set(i int, p *clothing.Pattern, gs []*clothing.Garment) {
+func (w *wardrobe) set(i int, p *clothing.Pattern, gs []*clothing.Garment, parts [][]*garmentPart) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.patterns[i] = p
 	for s, g := range gs {
 		w.bySkin[s][i] = g
 		w.stale = append(w.stale, w.parts[s][i]...)
-		w.parts[s][i] = garmentParts(g)
+		w.parts[s][i] = parts[s]
 	}
 	w.changed()
 }
@@ -151,36 +162,40 @@ func (w *wardrobe) names() []string {
 	return out
 }
 
-// garmentParts splits a garment by material.
+// garmentParts dresses a garment: its materials, extruded where thick,
+// its stitches and its decorations.
 func garmentParts(g *clothing.Garment) []*garmentPart {
+	d := g.Dress()
+	if d.Skipped > 0 {
+		log.Printf("%s: %d decorations not on the garment", g.Name, d.Skipped)
+	}
 	var parts []*garmentPart
-	for mi, name := range g.Materials {
-		spec, _ := clothing.Material(name)
-		if !spec.Geometry {
-			continue
+	for i := range d.Parts {
+		dp := &d.Parts[i]
+		faces := make([][]int32, len(dp.Faces))
+		faceUVs := make([][]int32, len(dp.Faces))
+		for k := range dp.Faces {
+			faces[k], faceUVs[k] = dp.Faces[k][:], dp.FaceUVs[k][:]
 		}
-		var faces, faceUVs [][]int32
-		for i, t := range g.Tris {
-			if int(g.TriMat[i]) == mi {
-				faces = append(faces, []int32{t[0], t[1], t[2]})
-				uv := g.TriUVs[i]
-				faceUVs = append(faceUVs, []int32{uv[0], uv[1], uv[2]})
-			}
-		}
-		if len(faces) > 0 {
-			parts = append(parts, &garmentPart{mat: spec, topo: uvTopology(faces, faceUVs, g.UVs)})
-		}
+		parts = append(parts, &garmentPart{dressing: d, dress: dp, topo: uvTopology(faces, faceUVs, dp.UVs)})
 	}
 	return parts
 }
 
-// garmentMaterial shades a garment material.
-func garmentMaterial(m clothing.MaterialSpec) material {
+// garmentMaterial shades a garment part.
+func garmentMaterial(p *clothing.DressPart) material {
 	// The shader works in linear colour.
 	c := func(x float64) float32 { return float32(x) }
-	mat := material{tint: [4]float32{c(m.Color[0]), c(m.Color[1]), c(m.Color[2]), 1}, wrap: 0.15, spec: 0.3, shininess: 30}
-	if m.Name == clothing.Leather {
-		mat.wrap, mat.spec, mat.shininess = 0.1, 0.2, 45
+	mat := material{tint: [4]float32{c(p.Color[0]), c(p.Color[1]), c(p.Color[2]), 1}, wrap: 0.15, spec: 0.3, shininess: 30}
+	switch p.Kind {
+	case clothing.Leather:
+		// Pebbled grain, about a millimeter across in body UV.
+		mat.wrap, mat.spec, mat.shininess = 0.1, 0.25, 40
+		mat.grain, mat.grainScale = 0.35, 1400
+	case clothing.Thread:
+		mat.wrap, mat.spec, mat.shininess = 0.3, 0.08, 12
+	case clothing.Metal:
+		mat.wrap, mat.spec, mat.shininess = 0, 1.4, 90
 	}
 	return mat
 }
@@ -202,8 +217,12 @@ func (w *wardrobe) pack(s int, skin []mh.V3, restGen int, xf []mh.Affine, ground
 			verts = g.FitRelaxed(skin, r)
 		}
 		g.Lift(verts, garmentLift*float64(i+1))
+		var normals []mh.V3
 		for _, p := range w.parts[s][i] {
-			out = append(out, p.topo.pack(verts, ground))
+			if normals == nil {
+				normals = p.dressing.Normals(verts)
+			}
+			out = append(out, p.topo.pack(p.dress.Place(verts, normals), ground))
 		}
 	}
 	return w.version, out
@@ -244,8 +263,8 @@ func (w *wardrobe) syncMeshes(r *renderer) error {
 					continue
 				}
 				var err error
-				label := fmt.Sprintf("garment %d %s on skin %d", i, p.mat.Name, s)
-				if p.mesh, err = r.addMesh(label, len(p.topo.src), p.topo.indices, garmentMaterial(p.mat)); err != nil {
+				label := fmt.Sprintf("garment %d %s on skin %d", i, p.dress.Kind, s)
+				if p.mesh, err = r.addMesh(label, len(p.topo.src), p.topo.indices, garmentMaterial(p.dress)); err != nil {
 					return err
 				}
 				p.mesh.visible = false

@@ -54,7 +54,10 @@ type material struct {
 	wrap        float32 // diffuse wrap, a stand-in for subsurface scattering
 	spec        float32 // specular strength
 	shininess   float32
-	texture     *image.RGBA // nil: white
+	// grain bumps the surface with procedural leather grain of this
+	// strength, grainScale cells per UV unit; 0 is smooth.
+	grain, grainScale float32
+	texture           *image.RGBA // nil: white
 }
 
 // gpuMesh is one mesh's buffers and material.
@@ -209,14 +212,14 @@ func (r *renderer) addMesh(label string, nverts int, indices []uint32, mat mater
 	}
 
 	ubuf, err := r.device.CreateBuffer(&wgpu.BufferDescriptor{
-		Label: label + " material", Size: 32, Usage: wgpu.BufferUsageUniform | wgpu.BufferUsageCopyDst,
+		Label: label + " material", Size: 48, Usage: wgpu.BufferUsageUniform | wgpu.BufferUsageCopyDst,
 	})
 	if err != nil {
 		return nil, err
 	}
 	m.ubuf = ubuf
 	var ub []byte
-	for _, x := range []float32{mat.tint[0], mat.tint[1], mat.tint[2], mat.tint[3], mat.alphaCutoff, mat.wrap, mat.spec, mat.shininess} {
+	for _, x := range []float32{mat.tint[0], mat.tint[1], mat.tint[2], mat.tint[3], mat.alphaCutoff, mat.wrap, mat.spec, mat.shininess, mat.grain, mat.grainScale, 0, 0} {
 		ub = binary.LittleEndian.AppendUint32(ub, math.Float32bits(x))
 	}
 	if err := r.queue.WriteBuffer(ubuf, 0, ub); err != nil {

@@ -42,6 +42,11 @@ type Garment struct {
 	// they need not be drawn.
 	Covered []bool
 
+	// Stitches are the pattern's stitched edges, as UV segments; Decor
+	// its decorations. Dress draws them.
+	Stitches [][2][2]float64
+	Decor    []Decoration
+
 	// Stats describe the cut.
 	Stats ConformStats
 }
@@ -292,6 +297,19 @@ func Conform(p *Pattern, s *Surface) (*Garment, error) {
 		Surface:   s,
 		Materials: slices.Clone(p.Materials),
 		Covered:   make([]bool, len(s.Tris)),
+	}
+	for _, pc := range p.Pieces {
+		g.Decor = append(g.Decor, pc.Decor...)
+	}
+	seen := map[[2]int32]bool{}
+	for _, t := range f.tris {
+		for k := range 3 {
+			e := edgeKey(t[k], t[(k+1)%3])
+			if f.stitched[e] && !seen[e] {
+				seen[e] = true
+				g.Stitches = append(g.Stitches, [2][2]float64{f.uv[e[0]], f.uv[e[1]]})
+			}
+		}
 	}
 	if len(f.tris) == 0 {
 		return g, nil

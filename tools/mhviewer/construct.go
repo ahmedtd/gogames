@@ -42,10 +42,11 @@ type construction struct {
 }
 
 type compileResult struct {
-	p   *clothing.Pattern
-	gs  []*clothing.Garment
-	err error
-	dur time.Duration
+	p     *clothing.Pattern
+	gs    []*clothing.Garment
+	parts [][]*garmentPart
+	err   error
+	dur   time.Duration
 }
 
 // openEditor starts the editor on path, conformed to the current skin's
@@ -88,9 +89,9 @@ func (v *viewer) compileGarment() error {
 			break
 		}
 		if c.slot < 0 {
-			c.slot = v.wear.add(r.p, r.gs)
+			c.slot = v.wear.add(r.p, r.gs, r.parts)
 		} else {
-			v.wear.set(c.slot, r.p, r.gs)
+			v.wear.set(c.slot, r.p, r.gs, r.parts)
 		}
 		if err := v.wear.syncMeshes(v.gpu); err != nil {
 			return err
@@ -117,8 +118,9 @@ func (v *viewer) compileGarment() error {
 				for _, s := range w.surfaces {
 					r.gs = append(r.gs, &clothing.Garment{Name: p.Name, Surface: s, Covered: make([]bool, len(s.Tris))})
 				}
+				r.parts = dressAll(r.gs)
 			} else {
-				r.gs, r.err = w.conform(p)
+				r.gs, r.parts, r.err = w.conform(p)
 			}
 			r.dur = time.Since(start)
 			c.results <- r

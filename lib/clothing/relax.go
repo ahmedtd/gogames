@@ -37,6 +37,8 @@ const (
 	// normalSmoothing is how many passes smooth the directions the free
 	// vertices move in.
 	normalSmoothing = 20
+	// stitchStretch caps stitched edges' stretch, whatever the material.
+	stitchStretch = 1.0
 )
 
 // Relaxation is a garment lifted off the skin where its pattern allows,
@@ -135,6 +137,11 @@ func (g *Garment) Relax(skin []mh.V3) *Relaxation {
 			}
 			edges[i].max = min(edges[i].max, x0[key[0]].Sub(x0[key[1]]).Len()*sp.MaxStretch)
 		}
+	}
+	// Thread doesn't stretch.
+	for key := range g.StitchedEdges() {
+		i := edgeAt[key]
+		edges[i].max = min(edges[i].max, x0[key[0]].Sub(x0[key[1]]).Len()*stitchStretch)
 	}
 	// Neighbours for the membrane: all of them inside, only those along
 	// the border on it.

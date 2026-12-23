@@ -104,8 +104,7 @@ lib/clothing/          pure Go, no GPU; all the geometry, unit-tested
                        triangles, UV weld, seam pairing, mirror map, locator, influences
   conform.go           conform step: cut body triangles by hard edges → Garment topology
   relax.go             quasi-static relaxation with the body as an obstacle
-  thicken.go           extrusion, rims, seam ridges
-  dress.go             stitch strips, decoration instances
+  dress.go             thickness (extrusion, rims), seam ridges, stitches, decorations
   garment.go           compiled Garment: embedding + offsets; Fit(rest), FitPosed(...)
   paint.go             rasterize paint pieces and strokes into UV layer maps
   mesher.go            Outline (editable polygon) → meshed Piece: constrained Delaunay
@@ -401,9 +400,18 @@ skinning. It differs from the design below where that did not work:
   it, skinned with the garment's own bone weights.
 - **Skin under relaxed faces is drawn** (conform no longer counts them as
   covering it), since the cloth may leave it.
-- **Not yet:** stitched edges get no special stretch limit (the conformed
-  garment does not record which of its edges are stitched; phase 6 needs
-  that too), and there is no mesh-resolution cap.
+- **Stitched edges** (phase 6) are capped at their skin length
+  (`stitchStretch` 1.0, whatever the material). In practice this changes
+  little: where cloth lifts, a hem bridges the hollow and gets shorter
+  (about 6% on the cleavage test), so the cap rarely binds. Since every
+  correction moves along a normal, stretch along the surface is only
+  partly undone: the worst edges between two free vertices reach about
+  1.05 for nylon against its 1.05 limit and 1.07 for leather against 1.01.
+  Short edges from a pinned vertex to a free one stretch more (up to 12%),
+  because the free one must clear the skin by the offset. Making the cap
+  hard would need the solver to move vertices along the surface, which is
+  where creep came from.
+- **Not yet:** there is no mesh-resolution cap.
 - **Authoring note:** the relax region's border is pinned to the skin, so
   paint it a little wider than the hollow; where it ends inside the
   hollow, the hem steps where free vertices meet pinned ones. The example
@@ -455,31 +463,63 @@ Expected behavior:
 - *Leather*: high bending, so the cloth spans the small of the back and
   between the breasts as a smooth curved plate.
 
-### Thickness (`thicken.go`)
+### Thickness, stitches and decorations (`dress.go`) — done (phase 6)
 
-- **Offset:** move each vertex out by the material thickness along smoothed
-  vertex normals, with normals computed after relaxation. Clamp where
-  thickness exceeds the local curvature radius, so it doesn't fold inside
-  out.
-- **Back face and rim:** add an inner face, plus rim quads along every hard
-  edge, so leather shows a cut edge. Optionally bevel or round it.
-- **Seam ridge:** a small raised bead of displaced vertices or extra strips
-  along stitched edges (height around 0.5–1 mm, material-dependent).
+As built, thickness and dressing are one step, `Garment.Dress()`, which
+returns a `Dressing`: drawable parts of fixed topology. Every point of every
+part is a `Point`: a weighted sum of garment vertices (a barycentric point
+in a garment triangle), lifted along the garment's normal there, and for
+rigid parts moved sideways in that triangle's frame. `DressPart.Place`
+evaluates the points on the garment as fitted each frame, so everything
+follows relaxation, morphs, posing, ragdoll and jiggle without its own
+skinning. Conform keeps the pattern's stitched edges (as UV segments) and
+decorations on the `Garment` for it.
 
-### Dressing (`dress.go`)
-
-- **Stitches:**
-  - geometry: a thin quad strip offset 2–4 mm inside the stitched edge,
-    following the surface;
-  - look: a stitch-pattern texture with alpha cutout (thread dashes; for
-    leather, holes plus thread) in the existing material path.
-- **Decorations:** each one is a UV point on a piece. It becomes a surface
-  frame (position + normal + tangent) through the embedding, and the viewer
-  draws an instanced mesh there. Procedural meshes for v1:
-  - rivet: a dome;
-  - brad: a flattened dome with a rim.
-
-  Their skinning comes from the embedding, like any garment vertex.
+- **Parts:** one per geometry material, then the thread of each material
+  with stitches, then the decorations by kind (`rivet`, `brad`).
+- **Thickness** (`MaterialSpec.Thickness`; leather 2.5 mm): an outer face
+  lifted by the thickness, an inner face at the garment (reversed), and a
+  rim of quads along every edge where the material ends (hems and joins
+  with another material). The rim has its own points, so it creases
+  against both faces. Nylon stays a single surface.
+- **Lift normals:** points are lifted along the garment's normals smoothed
+  over 4 rings of neighbours (`Dressing.Normals`). Offset along the raw
+  normals, the leather's outer face folded over itself where the corset
+  follows the navel, a hollow tighter than its thickness. This replaces
+  the curvature clamp in the design.
+- **Stitch lines:** stitched segments are joined into polylines that end at
+  free ends and at junctions (three or more segments). Each line is
+  measured on the unmorphed skin in 0.3 mm steps. The first version took
+  one scale per pattern segment, and the bodice's join, a single long UV
+  edge meshed into 1.3 cm segments, got visibly uneven dashes. Thread goes
+  on each side of the line that has cloth: dashes of the material's
+  `StitchSpec` (nylon 3 mm long, 0.8 mm wide, 1.5 mm gaps, 3 mm in;
+  leather 4 mm long, 1.2 mm wide, 2 mm gaps, 4 mm in, in a contrasting
+  cream thread), centred along the line, stopping short at junctions so
+  crossing lines meet at a corner. The step across the line is measured in
+  the skin triangle under each point and smoothed along the line; unsmoothed,
+  it is faceted and set stitches in and out by a millimetre.
+- **Finding a side:** a point on a stitched line looks for the cloth just
+  beside it. The nudge must exceed conform's snapping (it uses twice
+  `snapDist`): conform moves hard-edge points onto nearby skin vertices,
+  so the real edge can lie off the pattern line, and with a smaller nudge
+  both sides of the bodice's join found the nylon.
+- **Seam ridge** (`RidgeSpec`; nylon 0.5 mm high over 2 mm, leather 1 mm
+  over 3 mm): where both sides of a stitched line have cloth, a strip in
+  each side's cloth part rises from the cloth to a crest 0.25 mm from the
+  seam. Hems get thread but no ridge.
+- **Decorations:** a rivet is a brass dome 0.3 of its diameter high; a brad
+  a nickel head with a flat rim and a low dome. A head is rigid: rings of
+  points about its centre in the garment's tangent frame (`Point.Off`).
+  The first version placed the rings by UV, and on the female preset,
+  whose waist is narrower than the unmorphed body's, the heads came out
+  25% taller than wide. Thread and cloth do stretch with the skin.
+- **Cost:** about 9 ms to dress the bodice per skin, done with the
+  conform on the background goroutine; placing it is about 1.4 ms per
+  skin per frame on the morpher.
+- **Not yet:** holes for leather stitching, beveled rims, and decorations
+  on body paint. Leather conformed into the navel shows it, and the hem
+  stitches dip there; painting the relax brush over it would bridge it.
 
 ### Body paint (`paint.go`)
 
@@ -495,17 +535,24 @@ piece triangle simply means "rasterize this area".
 | | Body paint | Nylon | Leather |
 | --- | --- | --- | --- |
 | Geometry | none (texture layer) | single surface | extruded, rims |
-| Thickness | 0 | ~0.1 mm (offset only) | 2–5 mm, configurable |
+| Thickness | 0 | none, a single surface | 2.5 mm (`MaterialSpec.Thickness`) |
 | Tension / bending | n/a | high / ~0 | medium / high |
 | Stretch limit | n/a | 1.3× | 1.05× |
-| Shading | over skin albedo + gloss | **v1 opaque tinted**; v2 sheer (see below) | albedo + grain normal + roughness |
+| Shading | over skin albedo + gloss | **v1 opaque tinted**; v2 sheer (see below) | albedo + pebbled grain bump (done, phase 6) |
 
-**Sheer nylon (phase 6):**
+**Sheer nylon (phase 7):**
 - Shading: opacity rises toward grazing angles, as real hosiery denier does,
   with skin visible through it.
 - Drawing: after the opaque pass, with depth test on, no depth write, and
   alpha blending.
 - Skin under nylon is never hidden by the coverage cull.
+
+**Leather grain (phase 6):** procedural, in the shader. Cellular noise in
+body UV (1,400 cells per UV unit, about a millimetre) gives pebbles parted
+by creases. Its height bumps the normal through screen-space derivatives
+(bump mapping without tangents), and darkens the creases. It fades out
+where cells shrink below a pixel, which would only shimmer. Thread is
+matte, metal sharp and bright.
 
 Material parameters live in a small Go table first. They move to data only
 if we find we want to tweak them often.
@@ -544,8 +591,9 @@ As built:
   saves.
 - **Help:** the panel lists every key on its own line and wraps long lines;
   the status area grows and the slider list moves down to fit. The relax,
-  stitch and decor tools say that their effect on the body (relaxation,
-  stitch and rivet geometry) comes in later phases.
+  stitch and decor tools say what they do on the body.
+- **Decorations** (phase 6): click places a rivet, Ctrl+click a brad
+  (drawn as a double ring in the UV view), right-click removes either.
 - **Snapping,** within 9 px, in order: outline points, their seam partners,
   island border vertices, outline edges, island borders. Alt turns it off.
   Hovering a border shows the matching point on the partner island.
@@ -666,8 +714,17 @@ Each phase ends with tests passing and a `-capture` screenshot.
      - deterministic output;
      - a cleavage bridge on the female preset lifts in the cleft and stays
        on the skin outside it.
-6. **Thickness, stitches, decorations, leather shading.**
-   - Work: `thicken.go`, `dress.go`, leather and stitch shading.
+6. **Thickness, stitches, decorations, leather shading.** (done)
+   - Work: `dress.go` (thickness too), stitch stiffness in relaxation,
+     leather grain, thread and metal shading, brads in the editor.
+   - Tests:
+     - every point lands at its lift from the garment;
+     - leather has an outer and an inner face per triangle and a rim;
+     - thread runs at its inset from a stitched edge, ridges stay on the
+       seam;
+     - decoration heads are round and their size on a squashed body;
+     - a stitched hem is never looser than a plain one;
+     - deterministic.
 7. **Sheer nylon.**
    - Work: translucent pass and grazing-angle opacity.
 

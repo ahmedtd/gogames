@@ -257,8 +257,13 @@ func (v *uvView) drawPiece(e *editor, p *edPiece) {
 		}
 	}
 	for _, d := range pc.Decor {
-		v.ring(d.UV, max(3, d.Size*uvPerMeter/2*v.scale), uvRivet)
-		v.dot(d.UV, 1.5, uvRivet)
+		r := max(3, d.Size*uvPerMeter/2*v.scale)
+		v.ring(d.UV, r, uvRivet)
+		if d.Kind == "brad" {
+			v.ring(d.UV, r*0.6, uvRivet)
+		} else {
+			v.dot(d.UV, 1.5, uvRivet)
+		}
 	}
 }
 
