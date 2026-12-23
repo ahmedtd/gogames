@@ -18,7 +18,22 @@ type Outline struct {
 	// Stitched marks polygon edges: edge i runs from Poly[i] to
 	// Poly[i+1].
 	Stitched []bool
-	Edge     float64
+	// Bare marks stitched edges whose thread does not show on this
+	// piece's side. It may be nil: thread on every stitched edge.
+	Bare []bool
+	Edge float64
+}
+
+// BareAt reports whether edge i is stitched with no thread on this side.
+func (o Outline) BareAt(i int) bool {
+	return i < len(o.Bare) && o.Bare[i] && o.Stitched[i]
+}
+
+// Clone returns a deep copy, with Bare made full length.
+func (o Outline) Clone() Outline {
+	c := Outline{Poly: slices.Clone(o.Poly), Stitched: slices.Clone(o.Stitched), Bare: make([]bool, len(o.Poly)), Edge: o.Edge}
+	copy(c.Bare, o.Bare)
+	return c
 }
 
 // PolygonArea returns the signed area of a polygon: positive when
@@ -35,14 +50,15 @@ func PolygonArea(poly [][2]float64) float64 {
 // Reversed returns the outline traced the other way round.
 func (o Outline) Reversed() Outline {
 	n := len(o.Poly)
-	r := Outline{Poly: make([][2]float64, n), Stitched: make([]bool, n), Edge: o.Edge}
+	r := Outline{Poly: make([][2]float64, n), Stitched: make([]bool, n), Bare: make([]bool, n), Edge: o.Edge}
 	for i := range n {
 		r.Poly[i] = o.Poly[n-1-i]
 	}
 	// Edge i of r runs from r.Poly[i] = Poly[n-1-i] to Poly[n-2-i]: the
 	// original edge n-2-i, backwards.
 	for i := range n {
-		r.Stitched[i] = o.Stitched[((n-2-i)%n+n)%n]
+		k := ((n-2-i)%n + n) % n
+		r.Stitched[i], r.Bare[i] = o.Stitched[k], o.BareAt(k)
 	}
 	return r
 }
@@ -56,6 +72,9 @@ func (o Outline) Check() error {
 	}
 	if len(o.Stitched) != n {
 		return fmt.Errorf("%d stitch flags for %d edges", len(o.Stitched), n)
+	}
+	if o.Bare != nil && len(o.Bare) != n {
+		return fmt.Errorf("%d bare flags for %d edges", len(o.Bare), n)
 	}
 	for i, p := range o.Poly {
 		if !finite(p[0]) || !finite(p[1]) {
@@ -175,8 +194,11 @@ func (o Outline) Mesh(old *Piece, mat uint16) (*Piece, error) {
 		pc.Relax = append(pc.Relax, rl)
 	}
 	for i := range nb {
-		if o.Stitched[m.edgeOf[i]] {
-			pc.Stitched = append(pc.Stitched, [2]int32{int32(i), int32((i + 1) % nb)})
+		if e := [2]int32{int32(i), int32((i + 1) % nb)}; o.Stitched[m.edgeOf[i]] {
+			pc.Stitched = append(pc.Stitched, e)
+			if o.BareAt(m.edgeOf[i]) {
+				pc.Bare = append(pc.Bare, e)
+			}
 		}
 	}
 	if old != nil {
@@ -218,6 +240,10 @@ func PieceOutline(pc *Piece) (Outline, error) {
 	for _, e := range pc.Stitched {
 		stitched[edgeKey(e[0], e[1])] = true
 	}
+	bare := map[[2]int32]bool{}
+	for _, e := range pc.Bare {
+		bare[edgeKey(e[0], e[1])] = true
+	}
 	start := int32(math.MaxInt32)
 	for a := range next {
 		start = min(start, a)
@@ -230,6 +256,7 @@ func PieceOutline(pc *Piece) (Outline, error) {
 			return Outline{}, errors.New("the piece's border is not closed")
 		}
 		o.Stitched = append(o.Stitched, stitched[edgeKey(v, w)])
+		o.Bare = append(o.Bare, bare[edgeKey(v, w)])
 		if v = w; v == start {
 			break
 		}
@@ -246,7 +273,7 @@ func PieceOutline(pc *Piece) (Outline, error) {
 // MirrorOutline reflects an outline across the body's centre line,
 // through the surface's mirror map, keeping it counter-clockwise.
 func (s *Surface) MirrorOutline(o Outline) (Outline, error) {
-	m := Outline{Poly: make([][2]float64, len(o.Poly)), Stitched: slices.Clone(o.Stitched), Edge: o.Edge}
+	m := o.Clone()
 	for i, p := range o.Poly {
 		q, ok := s.MirrorUV(p)
 		if !ok {

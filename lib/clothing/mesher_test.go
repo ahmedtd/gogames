@@ -109,8 +109,15 @@ func TestOutlineRejects(t *testing.T) {
 }
 
 func TestOutlineReversed(t *testing.T) {
-	o := Outline{Poly: [][2]float64{{0, 0}, {1, 0}, {1, 1}, {0, 1}}, Stitched: []bool{true, false, false, true}}
+	// The bottom edge is stitched with no thread on this side.
+	o := Outline{Poly: [][2]float64{{0, 0}, {1, 0}, {1, 1}, {0, 1}}, Stitched: []bool{true, false, false, true}, Bare: []bool{true, false, false, false}}
 	r := o.Reversed()
+	for i := range r.Poly {
+		a, b := r.Poly[i], r.Poly[(i+1)%4]
+		if want := a == [2]float64{1, 0} && b == [2]float64{0, 0}; r.BareAt(i) != want {
+			t.Errorf("reversed edge %v-%v bare %v, want %v", a, b, r.BareAt(i), want)
+		}
+	}
 	// The edge from (0,0) to (1,0) is now from (1,0) to (0,0).
 	for i := range r.Poly {
 		a, b := r.Poly[i], r.Poly[(i+1)%4]

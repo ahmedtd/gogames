@@ -414,6 +414,20 @@ type stitchLine struct {
 	arc []float64
 	// junction marks the ends that meet other stitched lines.
 	junction [2]bool
+	// thread is, for each segment, whether thread shows on its left and
+	// its right.
+	thread [][2]bool
+}
+
+// threadAt reports whether thread shows at arc length s on the given side
+// (+1 left, -1 right).
+func (l *stitchLine) threadAt(s, side float64) bool {
+	i, _ := slices.BinarySearch(l.arc, s)
+	i = min(max(i, 1), len(l.arc)-1)
+	if side > 0 {
+		return l.thread[i-1][0]
+	}
+	return l.thread[i-1][1]
 }
 
 // at returns the point at arc length s and the line's unit UV direction
@@ -434,10 +448,13 @@ func (l *stitchLine) at(s float64) ([2]float64, [2]float64) {
 // stitchLines joins stitched segments into polylines that run through
 // every point where exactly two segments meet. Lines end at free ends and
 // at junctions, where three or more meet.
-func stitchLines(segs [][2][2]float64) []*stitchLine {
+func stitchLines(stitches []Stitch) []*stitchLine {
 	type node = [2]float64
 	at := map[node][]int{}
-	for i, s := range segs {
+	segs := make([][2][2]float64, len(stitches))
+	for i, st := range stitches {
+		s := st.UV
+		segs[i] = s
 		at[s[0]] = append(at[s[0]], i)
 		at[s[1]] = append(at[s[1]], i)
 	}
@@ -449,11 +466,14 @@ func stitchLines(segs [][2][2]float64) []*stitchLine {
 		cur, si := start, first
 		for {
 			used[si] = true
-			next := segs[si][0]
+			next, th := segs[si][0], stitches[si].Thread
 			if next == cur {
 				next = segs[si][1]
+			} else {
+				th = [2]bool{th[1], th[0]} // walked backwards
 			}
 			l.uv = append(l.uv, next)
+			l.thread = append(l.thread, th)
 			cur = next
 			nb := at[cur]
 			if len(nb) != 2 {
@@ -489,14 +509,16 @@ func (b *dresser) stitch(l *stitchLine, threads []DressPart, clothPart func(mi i
 	// Measured in short steps: the skin's scale changes along a long
 	// segment, and stitches must be evenly spaced on the body.
 	uvs := [][2]float64{l.uv[0]}
+	var thread [][2]bool
 	for i := 1; i < len(l.uv); i++ {
 		a, c := l.uv[i-1], l.uv[i]
 		k := max(1, int(math.Ceil(dist2(a, c)/arcStep)))
 		for j := 1; j <= k; j++ {
 			uvs = append(uvs, lerp2(a, c, float64(j)/float64(k)))
+			thread = append(thread, l.thread[i-1])
 		}
 	}
-	l.uv = uvs
+	l.uv, l.thread = uvs, thread
 	l.arc = make([]float64, len(uvs))
 	for i := 1; i < len(uvs); i++ {
 		a, c := uvs[i-1], uvs[i]
@@ -544,6 +566,9 @@ func (b *dresser) threadLine(l *stitchLine, side float64, sp StitchSpec, p *Dres
 dashes:
 	for i := range n {
 		s0 := start + float64(i)*pitch
+		if !l.threadAt(s0+sp.Length/2, side) {
+			continue
+		}
 		var pts [4]Point
 		var uvs [4][2]float64
 		for k, c := range [4][2]float64{{s0, lo}, {s0 + sp.Length, lo}, {s0 + sp.Length, hi}, {s0, hi}} {
@@ -747,7 +772,8 @@ func (g *Garment) StitchedEdges() map[[2]int32]bool {
 			if a == c {
 				continue
 			}
-			for _, s := range g.Stitches {
+			for _, st := range g.Stitches {
+				s := st.UV
 				// Both ends on the segment and the edge along it.
 				if !on(s, a) || !on(s, c) {
 					continue

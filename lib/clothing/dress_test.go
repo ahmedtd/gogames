@@ -187,6 +187,94 @@ func TestDressSeam(t *testing.T) {
 	}
 }
 
+// TestDressOneSidedThread: two pieces, leather and nylon, sewn together
+// with the thread on the nylon side only.
+func TestDressOneSidedThread(t *testing.T) {
+	_, ss := testSurfaces(t)
+	s := ss["female"]
+	p := seamTop(s)
+	const rows, cols, cs = 10, 48, 24
+	at := func(r, c int) int32 { return int32(r*(cols+1) + c) }
+	// Split the band at the seam column: the leather piece and the nylon
+	// piece share its vertices (they weld by UV).
+	whole := p.Pieces[0]
+	left, right := Piece{Name: "leather", UV: whole.UV}, Piece{Name: "nylon", UV: whole.UV}
+	for i, tri := range whole.Tris {
+		pc := &right
+		if whole.TriMat[i] == 1 {
+			pc = &left
+		}
+		pc.Tris = append(pc.Tris, tri)
+		pc.TriMat = append(pc.TriMat, whole.TriMat[i])
+		pc.Relax = append(pc.Relax, false)
+	}
+	for r := range rows {
+		e := [2]int32{at(r, cs), at(r+1, cs)}
+		left.Stitched = append(left.Stitched, e)
+		left.Bare = append(left.Bare, e)
+		right.Stitched = append(right.Stitched, e)
+	}
+	p.Pieces = []Piece{left, right}
+	g, err := Conform(p, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stitched := g.StitchedEdges()
+	faces := map[[2]int32]int{}
+	for _, tr := range g.Tris {
+		for k := range 3 {
+			faces[edgeKey(tr[k], tr[(k+1)%3])]++
+		}
+	}
+	seam, hems := map[[2]int32]bool{}, map[[2]int32]bool{}
+	for e := range stitched {
+		if faces[e] == 2 {
+			seam[e] = true
+		} else {
+			hems[e] = true
+		}
+	}
+	if len(seam) == 0 {
+		t.Fatal("no seam")
+	}
+	d := g.Dress()
+	verts := g.Fit(s.Rest)
+	ridges := map[string]bool{}
+	near := map[string]int{}
+	for _, dp := range d.Parts {
+		switch dp.Kind {
+		case Thread:
+			mat := Nylon
+			if lm, _ := Material(Leather); dp.Color == lm.Stitch.Color {
+				mat = Leather
+			}
+			for _, q := range dp.Points {
+				// By the seam, away from the corners where the hems'
+				// thread meets it.
+				x := base(q, verts)
+				ds, _ := nearestEdge(x, verts, seam, faces)
+				dh, _ := nearestEdge(x, verts, hems, faces)
+				if ds < 0.006 && dh > 0.01 {
+					near[mat]++
+				}
+			}
+		case Nylon, Leather:
+			sp, _ := Material(dp.Kind)
+			for _, q := range dp.Points {
+				if q.Lift > sp.Thickness+layerGap/2 {
+					ridges[dp.Kind] = true
+				}
+			}
+		}
+	}
+	if near[Leather] != 0 || near[Nylon] == 0 {
+		t.Errorf("thread points by the seam: %v; want nylon only", near)
+	}
+	if !ridges[Leather] || !ridges[Nylon] {
+		t.Errorf("seam ridges on %v; want both sides", ridges)
+	}
+}
+
 func TestDressDecorations(t *testing.T) {
 	_, ss := testSurfaces(t)
 	s := ss["female"]

@@ -132,6 +132,9 @@ func (v *uvView) draw(e *editor) {
 	for _, p := range e.pieces {
 		v.drawPiece(e, p)
 	}
+	if e.sewing && e.hoverOK {
+		v.line(e.sewFrom, e.hover, 2, uvStitch, 5)
+	}
 	if len(e.draft) > 0 {
 		for i := 1; i < len(e.draft); i++ {
 			v.line(e.draft[i-1], e.draft[i], 2, uvDraft, 0)
@@ -245,9 +248,19 @@ func (v *uvView) drawPiece(e *editor, p *edPiece) {
 	poly := p.out.Poly
 	for i := range poly {
 		a, b := poly[i], poly[(i+1)%len(poly)]
-		if p.out.Stitched[i] {
-			v.line(a, b, width+1, uvStitch, 5)
-		} else {
+		switch {
+		case p.out.BareAt(i):
+			// Sewn, with the thread on the other side.
+			v.line(a, b, width, uvStitch, 0)
+		case p.out.Stitched[i]:
+			// The thread, drawn just inside this piece (the outline is
+			// counter-clockwise, so inside is to the left).
+			d := sub2(b, a)
+			l := math.Hypot(d[0], d[1])
+			in := [2]float64{-d[1] / l * 2.5 / v.scale, d[0] / l * 2.5 / v.scale}
+			v.line(a, b, width, col, 0)
+			v.line([2]float64{a[0] + in[0], a[1] + in[1]}, [2]float64{b[0] + in[0], b[1] + in[1]}, width+1, uvStitch, 5)
+		default:
 			v.line(a, b, width, col, 0)
 		}
 	}

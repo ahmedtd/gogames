@@ -45,7 +45,11 @@ type Piece struct {
 	// Stitched lists stitched edges as vertex pairs; each must be an edge
 	// of Tris.
 	Stitched [][2]int32
-	Decor    []Decoration
+	// Bare lists stitched edges whose thread does not show on this
+	// piece's side: on a seam between two pieces, the thread can be on
+	// one side only. Each must be in Stitched.
+	Bare  [][2]int32
+	Decor []Decoration
 }
 
 // Decoration is a small part fixed to a piece, such as a rivet.
@@ -116,9 +120,17 @@ func (pc *Piece) validate(nmat int) error {
 			return fmt.Errorf("triangle %d: material %d out of range", ti, pc.TriMat[ti])
 		}
 	}
+	stitched := map[[2]int32]bool{}
 	for _, e := range pc.Stitched {
-		if !edges[[2]int32{min(e[0], e[1]), max(e[0], e[1])}] {
+		k := [2]int32{min(e[0], e[1]), max(e[0], e[1])}
+		if !edges[k] {
 			return fmt.Errorf("stitched edge %d-%d is not a triangle edge", e[0], e[1])
+		}
+		stitched[k] = true
+	}
+	for _, e := range pc.Bare {
+		if !stitched[[2]int32{min(e[0], e[1]), max(e[0], e[1])}] {
+			return fmt.Errorf("bare edge %d-%d is not stitched", e[0], e[1])
 		}
 	}
 	for di, d := range pc.Decor {

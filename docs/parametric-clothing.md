@@ -137,6 +137,7 @@ type Piece struct {
     TriMat   []uint16      // material per triangle, an index into the file's material list
     Relax    []bool        // per triangle: allowed to lift off the skin
     Stitched [][2]int32    // edges (vertex pairs) marked stitched
+    Bare     [][2]int32    // stitched edges with no thread on this piece's side
     Decor    []Decoration  // rivets etc. at a UV point
 }
 ```
@@ -176,6 +177,7 @@ Tensors, for piece *i* and paint stroke *j*:
 | `piece.i.tri_mat` | U16 | [m] |
 | `piece.i.relax` | BOOL | [m] |
 | `piece.i.stitched` | I32 | [k, 2] |
+| `piece.i.bare` | I32 | [b, 2], optional: stitched edges with no thread on this piece's side |
 | `paint.j.points` | F64 | [p, 2] |
 
 The format forbids padding between tensors. Instead, tensors are written
@@ -504,6 +506,11 @@ decorations on the `Garment` for it.
   `snapDist`): conform moves hard-edge points onto nearby skin vertices,
   so the real edge can lie off the pattern line, and with a smaller nudge
   both sides of the bodice's join found the nylon.
+- **Thread sides:** a seam between two pieces can show its thread on one
+  side only. Each piece lists its stitched edges that are `Bare` on its
+  side; conform turns that into `Stitch.Thread` (left and right of the
+  segment), and dashes are left out where their side has none. The ridge
+  stays on both sides.
 - **Seam ridge** (`RidgeSpec`; nylon 0.5 mm high over 2 mm, leather 1 mm
   over 3 mm): where both sides of a stitched line have cloth, a strip in
   each side's cloth part rises from the cloth to a crest 0.25 mm from the
@@ -592,6 +599,19 @@ As built:
 - **Help:** the panel lists every key on its own line and wraps long lines;
   the status area grows and the slider list moves down to fit. The relax,
   stitch and decor tools say what they do on the body.
+- **Seams within a piece:** in the stitch tool, dragging from one point of
+  a piece's outline to another splits the piece there, into two pieces
+  joined by a stitched seam. An end on an edge adds a point there, to
+  every piece sharing that edge. Both halves are meshed again with the
+  piece's materials and relax marks, and each keeps the decorations on it.
+  The two ends must not be neighbouring points, and the line must stay
+  inside the piece. In a mirrored pair the twin is split too. A click
+  (no drag) still stitches the edge.
+- **Thread sides:** clicking a seam between two pieces steps it from
+  unstitched to thread on both sides, on the clicked side only (the piece
+  under the pointer), on the other side only, and off again. Hems just
+  toggle. The UV view draws thread as a dashed line just inside each
+  piece, and a seam with no thread on a piece's side as a solid line.
 - **Decorations** (phase 6): click places a rivet, Ctrl+click a brad
   (drawn as a double ring in the UV view), right-click removes either.
 - **Snapping,** within 9 px, in order: outline points, their seam partners,

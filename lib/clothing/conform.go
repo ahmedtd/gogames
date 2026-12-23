@@ -42,13 +42,21 @@ type Garment struct {
 	// they need not be drawn.
 	Covered []bool
 
-	// Stitches are the pattern's stitched edges, as UV segments; Decor
-	// its decorations. Dress draws them.
-	Stitches [][2][2]float64
+	// Stitches are the pattern's stitched edges; Decor its decorations.
+	// Dress draws them.
+	Stitches []Stitch
 	Decor    []Decoration
 
 	// Stats describe the cut.
 	Stats ConformStats
+}
+
+// Stitch is a stitched pattern edge, as a UV segment, and whether its
+// thread shows on each side: Thread[0] on the left of UV[0] to UV[1]
+// (counter-clockwise from it), Thread[1] on the right.
+type Stitch struct {
+	UV     [2][2]float64
+	Thread [2]bool
 }
 
 // Embedding is a point on the surface: a weighted sum of up to three
@@ -107,6 +115,9 @@ type flatPattern struct {
 	mat      []uint16
 	relax    []bool
 	stitched map[[2]int32]bool
+	// bare holds stitched edges with no thread on one side, directed so
+	// that side's triangle is on their left.
+	bare map[[2]int32]bool
 }
 
 func edgeKey(a, b int32) [2]int32 { return [2]int32{min(a, b), max(a, b)} }
@@ -125,7 +136,7 @@ func dist2(a, b [2]float64) float64 { return math.Hypot(a[0]-b[0], a[1]-b[1]) }
 // degenerate triangles, makes every triangle counter-clockwise, and splits
 // triangles at T-junctions so touching pieces share their vertices.
 func flatten(p *Pattern) (*flatPattern, error) {
-	f := &flatPattern{stitched: map[[2]int32]bool{}}
+	f := &flatPattern{stitched: map[[2]int32]bool{}, bare: map[[2]int32]bool{}}
 	ids := map[[2]int64]int32{}
 	weld := func(uv [2]float64) int32 {
 		k := [2]int64{int64(math.Round(uv[0] / weldDist)), int64(math.Round(uv[1] / weldDist))}
@@ -150,6 +161,10 @@ func flatten(p *Pattern) (*flatPattern, error) {
 		for i, uv := range pc.UV {
 			vid[i] = weld(uv)
 		}
+		bare := map[[2]int32]bool{}
+		for _, e := range pc.Bare {
+			bare[edgeKey(vid[e[0]], vid[e[1]])] = true
+		}
 		for ti, t := range pc.Tris {
 			if !geom[pc.TriMat[ti]] {
 				continue
@@ -161,6 +176,11 @@ func flatten(p *Pattern) (*flatPattern, error) {
 			}
 			if a < 0 {
 				w[1], w[2] = w[2], w[1]
+			}
+			for k := range 3 {
+				if bare[edgeKey(w[k], w[(k+1)%3])] {
+					f.bare[[2]int32{w[k], w[(k+1)%3]}] = true
+				}
 			}
 			f.tris = append(f.tris, w)
 			f.mat = append(f.mat, pc.TriMat[ti])
@@ -204,6 +224,10 @@ func flatten(p *Pattern) (*flatPattern, error) {
 				if f.stitched[e] {
 					f.stitched[edgeKey(t[0], wi)] = true
 					f.stitched[edgeKey(wi, t[1])] = true
+				}
+				if f.bare[[2]int32{t[0], t[1]}] {
+					f.bare[[2]int32{t[0], wi}] = true
+					f.bare[[2]int32{wi, t[1]}] = true
 				}
 				split = true
 				break
@@ -307,7 +331,10 @@ func Conform(p *Pattern, s *Surface) (*Garment, error) {
 			e := edgeKey(t[k], t[(k+1)%3])
 			if f.stitched[e] && !seen[e] {
 				seen[e] = true
-				g.Stitches = append(g.Stitches, [2][2]float64{f.uv[e[0]], f.uv[e[1]]})
+				g.Stitches = append(g.Stitches, Stitch{
+					UV:     [2][2]float64{f.uv[e[0]], f.uv[e[1]]},
+					Thread: [2]bool{!f.bare[e], !f.bare[[2]int32{e[1], e[0]}]},
+				})
 			}
 		}
 	}

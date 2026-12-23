@@ -68,10 +68,10 @@ type edPiece struct {
 
 func (p *edPiece) clone() *edPiece {
 	q := *p
-	q.out = clothing.Outline{Poly: slices.Clone(p.out.Poly), Stitched: slices.Clone(p.out.Stitched), Edge: p.out.Edge}
+	q.out = p.out.Clone()
 	pc := *p.pc
 	pc.UV, pc.Tris, pc.TriMat, pc.Relax = slices.Clone(pc.UV), slices.Clone(pc.Tris), slices.Clone(pc.TriMat), slices.Clone(pc.Relax)
-	pc.Stitched, pc.Decor = slices.Clone(pc.Stitched), slices.Clone(pc.Decor)
+	pc.Stitched, pc.Bare, pc.Decor = slices.Clone(pc.Stitched), slices.Clone(pc.Bare), slices.Clone(pc.Decor)
 	q.pc = &pc
 	return &q
 }
@@ -128,6 +128,10 @@ type editor struct {
 	drag     []dragRef
 	dragFrom *edSnapshot // state before the drag or stroke
 	stroke   bool        // a brush stroke is under way
+	// A drag in the stitch tool, sewing a seam across a piece: where it
+	// started (snapped), and where the button went down.
+	sewing           bool
+	sewFrom, sewDown [2]float64
 
 	hover     [2]float64 // snapped pointer, in UV
 	hoverOK   bool
@@ -525,9 +529,7 @@ func (e *editor) pointer(p edPointer) {
 	case toolRelax, toolMaterial:
 		e.brushTool(p)
 	case toolStitch:
-		if p.ok && p.leftPressed {
-			e.toggleStitch(p.uv)
-		}
+		e.stitchTool(p)
 	case toolDecor:
 		e.decorTool(p)
 	}
@@ -556,7 +558,7 @@ func (e *editor) closeDraft() {
 		e.msg = "a piece needs 3 points"
 		return
 	}
-	o := clothing.Outline{Poly: e.draft, Stitched: make([]bool, len(e.draft)), Edge: e.edge}
+	o := clothing.Outline{Poly: e.draft, Stitched: make([]bool, len(e.draft)), Bare: make([]bool, len(e.draft)), Edge: e.edge}
 	if err := o.Check(); err != nil {
 		e.msg = "can't close: " + err.Error()
 		return
@@ -821,8 +823,7 @@ func (e *editor) splitEdgeAt(uv [2]float64) {
 		for i := range poly {
 			a, b := poly[i], poly[(i+1)%len(poly)]
 			if segDist2(a, b, at) < sameUV && dist2(a, at) > sameUV && dist2(b, at) > sameUV {
-				p.out.Poly = slices.Insert(poly, i+1, at)
-				p.out.Stitched = slices.Insert(p.out.Stitched, i+1, p.out.Stitched[i])
+				insertPoint(&p.out, i, at)
 				changed = append(changed, p)
 				break
 			}
@@ -871,8 +872,7 @@ func (e *editor) deleteAtHover() {
 				if len(p.out.Poly) <= 3 {
 					break // delete the piece instead
 				}
-				p.out.Poly = slices.Delete(p.out.Poly, i, i+1)
-				p.out.Stitched = slices.Delete(p.out.Stitched, i, i+1)
+				deletePoint(&p.out, i)
 				if err := p.out.Check(); err != nil {
 					e.restore(before)
 					e.msg = "can't remove the point: " + err.Error()
@@ -968,8 +968,37 @@ func (e *editor) sameAttrs(s *edSnapshot) bool {
 	return true
 }
 
-// toggleStitch flips the stitch on the outline edge nearest uv, on every
-// piece sharing that edge.
+// stitchTool: a click on an edge steps its stitching on; a drag from one
+// point of a piece's outline to another sews a seam across the piece.
+func (e *editor) stitchTool(p edPointer) {
+	switch {
+	case p.ok && p.leftPressed:
+		e.sewing, e.sewFrom, e.sewDown = true, e.hover, p.uv
+	case e.sewing && (p.leftReleased || !p.left):
+		e.sewing = false
+		e.redraw = true
+		to := e.hover
+		if !p.ok || dist2(to, e.sewFrom) <= snapPx/e.scale {
+			e.toggleStitch(e.sewDown)
+			return
+		}
+		e.sew(e.sewFrom, to)
+	case e.sewing:
+		e.redraw = true
+	}
+}
+
+// edgeRef is an outline edge: edge k of piece q.
+type edgeRef struct {
+	q *edPiece
+	k int
+}
+
+// toggleStitch steps the stitching of the outline edge nearest uv, on
+// every piece sharing that edge. A border edge is stitched or not. A seam
+// between two pieces goes from unstitched to thread on both sides, then on
+// the side clicked (the piece under uv) only, then on the other side only,
+// then unstitched again.
 func (e *editor) toggleStitch(uv [2]float64) {
 	id, i, _, d := e.nearestEdge(uv)
 	if d > snapPx/e.scale {
@@ -979,18 +1008,67 @@ func (e *editor) toggleStitch(uv [2]float64) {
 	before := e.snapshot()
 	p := e.piece(id)
 	a, b := p.out.Poly[i], p.out.Poly[(i+1)%len(p.out.Poly)]
-	on := !p.out.Stitched[i]
-	var changed []*edPiece
+	var refs []edgeRef
 	for _, q := range e.pieces {
 		poly := q.out.Poly
 		for k := range poly {
 			c, d := poly[k], poly[(k+1)%len(poly)]
 			if (dist2(a, c) < sameUV && dist2(b, d) < sameUV) || (dist2(a, d) < sameUV && dist2(b, c) < sameUV) {
-				q.out.Stitched[k] = on
-				if !slices.Contains(changed, q) {
-					changed = append(changed, q)
-				}
+				refs = append(refs, edgeRef{q, k})
 			}
+		}
+	}
+	// This side is the piece under the pointer, if it has the edge.
+	at := e.pieceAt(uv)
+	for i, r := range refs {
+		if r.q.id == at {
+			refs[0], refs[i] = refs[i], refs[0]
+			break
+		}
+	}
+	this, others := refs[0], refs[1:]
+	bareOther := false
+	for _, r := range others {
+		bareOther = bareOther || r.q.out.BareAt(r.k)
+	}
+	set := func(r edgeRef, stitched, bare bool) {
+		if r.q.out.Bare == nil {
+			r.q.out.Bare = make([]bool, len(r.q.out.Poly))
+		}
+		r.q.out.Stitched[r.k], r.q.out.Bare[r.k] = stitched, bare
+	}
+	setAll := func(stitched bool) {
+		for _, r := range refs {
+			set(r, stitched, false)
+		}
+	}
+	switch stitched, bareThis := this.q.out.Stitched[this.k], this.q.out.BareAt(this.k); {
+	case !stitched:
+		setAll(true)
+		e.msg = "edge stitched"
+		if len(others) > 0 {
+			e.msg = "seam stitched: thread on both sides"
+		}
+	case len(others) > 0 && !bareThis && !bareOther:
+		set(this, true, false)
+		for _, r := range others {
+			set(r, true, true)
+		}
+		e.msg = "seam: thread on this side only"
+	case len(others) > 0 && !bareThis:
+		set(this, true, true)
+		for _, r := range others {
+			set(r, true, false)
+		}
+		e.msg = "seam: thread on the other side only"
+	default:
+		setAll(false)
+		e.msg = "stitch removed"
+	}
+	var changed []*edPiece
+	for _, r := range refs {
+		if !slices.Contains(changed, r.q) {
+			changed = append(changed, r.q)
 		}
 	}
 	if err := e.remeshAll(changed); err != nil {
@@ -1000,11 +1078,190 @@ func (e *editor) toggleStitch(uv [2]float64) {
 	}
 	e.pushUndo(before)
 	e.commit()
-	if on {
-		e.msg = "edge stitched"
-	} else {
-		e.msg = "stitch removed"
+}
+
+// sew splits the piece the line from a to b crosses along it, into two
+// pieces joined by a stitched seam. Its ends become outline points: an
+// end on an edge adds a point there, to every piece sharing the edge. In
+// a mirrored pair, the twin is split the same way.
+func (e *editor) sew(a, b [2]float64) {
+	id := e.pieceAt(lerp2v(a, b, 0.5))
+	if id == 0 {
+		e.msg = "drag across a piece, from one point of its outline to another"
+		return
 	}
+	before := e.snapshot()
+	fail := func(msg string) {
+		e.restore(before)
+		e.msg = "can't sew: " + msg
+	}
+	p := e.piece(id)
+	r := snapPx / e.scale
+	var changed []*edPiece
+	ends := [2][2]float64{a, b}
+	for k, x := range ends {
+		at, added, ok := e.outlinePoint(p, x, r)
+		if !ok {
+			fail("start and end the seam on the piece's outline")
+			return
+		}
+		ends[k] = at
+		for _, q := range added {
+			if !slices.Contains(changed, q) {
+				changed = append(changed, q)
+			}
+		}
+	}
+	if err := e.remeshAll(changed); err != nil {
+		fail(err.Error())
+		return
+	}
+	q, err := e.splitAt(p, ends)
+	if err != nil {
+		fail(err.Error())
+		return
+	}
+	if t := e.piece(p.twin); t != nil {
+		var mends [2][2]float64
+		for k, x := range ends {
+			m, ok := e.surf.MirrorUV(x)
+			if !ok {
+				fail("the seam has no mirror image on the skin")
+				return
+			}
+			mends[k] = m
+		}
+		tq, err := e.splitAt(t, mends)
+		if err != nil {
+			fail("the mirror image: " + err.Error())
+			return
+		}
+		// Pair the halves by where they are.
+		c, _ := e.surf.MirrorUV(polyCentroid(p.out.Poly))
+		if !insidePoly(t.out.Poly, c) {
+			t, tq = tq, t
+		}
+		p.twin, t.twin, q.twin, tq.twin = t.id, p.id, tq.id, q.id
+		if err := e.syncTwins([]*edPiece{p, q}); err != nil {
+			fail(err.Error())
+			return
+		}
+	}
+	e.sel = p.id
+	e.pushUndo(before)
+	e.commit()
+	e.msg = fmt.Sprintf("piece %d split, piece %d made; the new seam is stitched", p.id, q.id)
+}
+
+// outlinePoint puts x on p's outline: at the point within r of it, or
+// else at the nearest point of an edge within r, which is added to every
+// piece with an edge there (returned).
+func (e *editor) outlinePoint(p *edPiece, x [2]float64, r float64) ([2]float64, []*edPiece, bool) {
+	best, bd := -1, r
+	for i, q := range p.out.Poly {
+		if d := dist2(q, x); d <= bd {
+			best, bd = i, d
+		}
+	}
+	if best >= 0 {
+		return p.out.Poly[best], nil, true
+	}
+	var at [2]float64
+	bd = math.Inf(1)
+	poly := p.out.Poly
+	for i := range poly {
+		q := closestOnSeg(poly[i], poly[(i+1)%len(poly)], x)
+		if d := dist2(q, x); d < bd {
+			at, bd = q, d
+		}
+	}
+	if bd > r {
+		return x, nil, false
+	}
+	var added []*edPiece
+	for _, q := range e.pieces {
+		poly := q.out.Poly
+		for i := range poly {
+			c, d := poly[i], poly[(i+1)%len(poly)]
+			if segDist2(c, d, at) < sameUV && dist2(c, at) > sameUV && dist2(d, at) > sameUV {
+				insertPoint(&q.out, i, at)
+				added = append(added, q)
+				break
+			}
+		}
+	}
+	return at, added, true
+}
+
+// splitAt splits p along the line between two of its outline points,
+// ends, into p and a new piece after it, both meshed again with p's
+// triangle attributes and each keeping the decorations on it. The line
+// becomes a stitched edge of both.
+func (e *editor) splitAt(p *edPiece, ends [2][2]float64) (*edPiece, error) {
+	o := p.out
+	n := len(o.Poly)
+	idx := [2]int{-1, -1}
+	for k, x := range ends {
+		for i, q := range o.Poly {
+			if dist2(q, x) < sameUV {
+				idx[k] = i
+			}
+		}
+		if idx[k] < 0 {
+			return nil, errors.New("the seam's ends are not on the outline")
+		}
+	}
+	i, j := min(idx[0], idx[1]), max(idx[0], idx[1])
+	if j-i < 2 || i == 0 && j == n-1 {
+		return nil, errors.New("the ends must not be neighbouring points: that edge is there already")
+	}
+	// half runs from point from forward to point to, then back along the
+	// seam.
+	half := func(from, to int) clothing.Outline {
+		h := clothing.Outline{Edge: o.Edge}
+		for k := from; ; k = (k + 1) % n {
+			h.Poly = append(h.Poly, o.Poly[k])
+			if k == to {
+				h.Stitched, h.Bare = append(h.Stitched, true), append(h.Bare, false)
+				break
+			}
+			h.Stitched, h.Bare = append(h.Stitched, o.Stitched[k]), append(h.Bare, o.BareAt(k))
+		}
+		return h
+	}
+	halves := [2]clothing.Outline{half(i, j), half(j, i)}
+	var pcs [2]*clothing.Piece
+	for k, h := range halves {
+		if clothing.PolygonArea(h.Poly) <= 0 {
+			return nil, errors.New("the seam must run inside the piece")
+		}
+		if err := h.Check(); err != nil {
+			return nil, errors.New("the seam must run inside the piece")
+		}
+		pc, err := h.Mesh(p.pc, p.mat)
+		if err != nil {
+			return nil, err
+		}
+		pc.Decor = slices.DeleteFunc(pc.Decor, func(d clothing.Decoration) bool { return !insidePoly(h.Poly, d.UV) })
+		pcs[k] = pc
+	}
+	p.out, p.pc = halves[0], pcs[0]
+	q := &edPiece{id: e.nextID, out: halves[1], pc: pcs[1], mat: p.mat}
+	e.nextID++
+	at := slices.Index(e.pieces, p)
+	e.pieces = slices.Insert(e.pieces, at+1, q)
+	e.partners = nil
+	return q, nil
+}
+
+// polyCentroid is the mean of a polygon's points.
+func polyCentroid(poly [][2]float64) [2]float64 {
+	var c [2]float64
+	for _, q := range poly {
+		c[0] += q[0] / float64(len(poly))
+		c[1] += q[1] / float64(len(poly))
+	}
+	return c
 }
 
 func (e *editor) decorTool(p edPointer) {
@@ -1247,6 +1504,27 @@ func properCross2(a, b, c, d [2]float64) bool {
 	return d1*d2 < 0 && d3*d4 < 0
 }
 
+// insertPoint adds point at in o, after point i: both halves of edge i
+// keep its flags.
+func insertPoint(o *clothing.Outline, i int, at [2]float64) {
+	if o.Bare == nil {
+		o.Bare = make([]bool, len(o.Poly))
+	}
+	o.Poly = slices.Insert(o.Poly, i+1, at)
+	o.Stitched = slices.Insert(o.Stitched, i+1, o.Stitched[i])
+	o.Bare = slices.Insert(o.Bare, i+1, o.Bare[i])
+}
+
+// deletePoint removes point i of o: edge i-1 takes the place of both
+// edges at it.
+func deletePoint(o *clothing.Outline, i int) {
+	o.Poly = slices.Delete(o.Poly, i, i+1)
+	o.Stitched = slices.Delete(o.Stitched, i, i+1)
+	if o.Bare != nil {
+		o.Bare = slices.Delete(o.Bare, i, i+1)
+	}
+}
+
 // simplify drops outline points where the outline runs straight on and
 // both edges are stitched alike (a meshed piece's border has a point at
 // every triangle).
@@ -1260,9 +1538,8 @@ func simplify(o clothing.Outline) clothing.Outline {
 			ab := sub2(b, a)
 			l := math.Hypot(ab[0], ab[1])
 			cr := (p[0]-a[0])*ab[1] - (p[1]-a[1])*ab[0]
-			if l > 0 && math.Abs(cr)/l < 1e-9 && dot2(sub2(p, a), ab) > 0 && dot2(sub2(b, p), ab) > 0 && o.Stitched[prev] == o.Stitched[i] {
-				o.Poly = slices.Delete(o.Poly, i, i+1)
-				o.Stitched = slices.Delete(o.Stitched, i, i+1)
+			if l > 0 && math.Abs(cr)/l < 1e-9 && dot2(sub2(p, a), ab) > 0 && dot2(sub2(b, p), ab) > 0 && o.Stitched[prev] == o.Stitched[i] && o.BareAt(prev) == o.BareAt(i) {
+				deletePoint(&o, i)
 				changed = true
 				break
 			}
@@ -1410,9 +1687,9 @@ func (e *editor) statusLines(compile string) []string {
 			"  Right-click picks the material under the pointer")
 	case toolStitch:
 		lines = append(lines,
-			"  Click an edge to stitch or unstitch it",
-			"  Stitched edges get a line of thread on the body, and a raised seam where two pieces meet",
-			"  Stitches only go on a piece's outline: split a piece to sew across it")
+			"  Click an edge to stitch it; on a seam between two pieces, click again for thread only on the side you clicked, again for the other side only, again to unstitch",
+			"  Drag from one point of a piece's outline to another to sew a seam across it: the piece splits in two there",
+			"  Stitched edges get thread on the body, and a raised seam where two pieces meet")
 	case toolDecor:
 		lines = append(lines,
 			"  Click on a piece to place a rivet",

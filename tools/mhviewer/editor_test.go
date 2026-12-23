@@ -200,6 +200,171 @@ func TestEditorSharedEdges(t *testing.T) {
 	}
 }
 
+// stitchState is edge k of piece id: stitched, and bare (no thread on
+// its side).
+func stitchState(e *editor, id int, at [2]float64) (stitched, bare bool) {
+	p := e.piece(id)
+	for k := range p.out.Poly {
+		a, b := p.out.Poly[k], p.out.Poly[(k+1)%len(p.out.Poly)]
+		if segDist2(a, b, at) < 1e-9 {
+			return p.out.Stitched[k], p.out.BareAt(k)
+		}
+	}
+	panic("no edge there")
+}
+
+// TestStitchSides: clicks on a seam between two pieces cycle the thread
+// through both sides, the side clicked, the other side, and off.
+func TestStitchSides(t *testing.T) {
+	e := testEditor(t)
+	a := drawPiece(t, e, uvRect(0.36, 0.62, 0.40, 0.66)...)
+	b := drawPiece(t, e, [2]float64{0.36, 0.66}, [2]float64{0.40, 0.66}, [2]float64{0.40, 0.69}, [2]float64{0.36, 0.69})
+	mid := [2]float64{0.38, 0.66}
+	inA := [2]float64{0.38, 0.6595} // just inside a, below the seam
+	e.setTool(toolStitch)
+	type state struct{ stitched, bareA, bareB bool }
+	want := []state{
+		{true, false, false}, // both sides
+		{true, false, true},  // a's side only
+		{true, true, false},  // b's side only
+		{false, false, false},
+	}
+	for i, w := range want {
+		click(e, inA, false)
+		sa, ba := stitchState(e, a.id, mid)
+		sb, bb := stitchState(e, b.id, mid)
+		if got := (state{sa && sb, ba, bb}); got != w || sa != sb {
+			t.Fatalf("click %d: %+v (stitched %v/%v), want %+v; %s", i+1, got, sa, sb, w, e.msg)
+		}
+		if i == 1 {
+			// Saved and conformed: the thread is on a's side only.
+			pat := e.pattern()
+			var bare []int
+			for pi, pc := range pat.Pieces {
+				if len(pc.Bare) > 0 {
+					bare = append(bare, pi)
+				}
+			}
+			if len(bare) != 1 || pat.Pieces[bare[0]].Name != e.pattern().Pieces[slices.IndexFunc(e.pieces, func(p *edPiece) bool { return p.id == b.id })].Name {
+				t.Errorf("bare edges on pieces %v, want b's only", bare)
+			}
+			g, err := clothing.Conform(pat, e.surf)
+			if err != nil {
+				t.Fatal(err)
+			}
+			one := 0
+			for _, st := range g.Stitches {
+				if st.Thread[0] != st.Thread[1] {
+					one++
+				}
+			}
+			if one == 0 {
+				t.Error("no one-sided stitches in the conformed garment")
+			}
+		}
+	}
+	// A border edge just toggles.
+	click(e, [2]float64{0.38, 0.6205}, false)
+	if s, _ := stitchState(e, a.id, [2]float64{0.38, 0.62}); !s {
+		t.Fatal("hem not stitched")
+	}
+	click(e, [2]float64{0.38, 0.6205}, false)
+	if s, _ := stitchState(e, a.id, [2]float64{0.38, 0.62}); s {
+		t.Fatal("hem still stitched")
+	}
+}
+
+// TestSewSeam: a drag across a piece in the stitch tool splits it along a
+// stitched seam, adding points where the ends are on edges.
+func TestSewSeam(t *testing.T) {
+	e := testEditor(t)
+	e.scale = 1e6 // snap only where asked
+	p := drawPiece(t, e, uvRect(0.36, 0.62, 0.40, 0.66)...)
+	e.setTool(toolDecor)
+	click(e, [2]float64{0.37, 0.64}, false)
+	click(e, [2]float64{0.39, 0.64}, false)
+	e.setTool(toolRelax)
+	e.toggleSingle()
+	at := [2]float64{0.365, 0.63}
+	click(e, at, false)
+	area := clothing.PolygonArea(p.out.Poly)
+
+	e.setTool(toolStitch)
+	// Neighbouring corners: that edge exists already.
+	drag(e, [2]float64{0.36, 0.62}, [2]float64{0.40, 0.62})
+	if len(e.pieces) != 1 {
+		t.Fatalf("sewing along an edge split the piece: %s", e.msg)
+	}
+	// Across the middle, edge to edge.
+	drag(e, [2]float64{0.38, 0.62}, [2]float64{0.38, 0.66})
+	if len(e.pieces) != 2 {
+		t.Fatalf("%d pieces after sewing, want 2: %s", len(e.pieces), e.msg)
+	}
+	var sum float64
+	for _, q := range e.pieces {
+		sum += clothing.PolygonArea(q.out.Poly)
+		if s, bare := stitchState(e, q.id, [2]float64{0.38, 0.64}); !s || bare {
+			t.Errorf("piece %d: seam stitched %v bare %v", q.id, s, bare)
+		}
+		if len(q.pc.Decor) != 1 {
+			t.Errorf("piece %d has %d rivets, want 1", q.id, len(q.pc.Decor))
+		}
+	}
+	if math.Abs(sum-area) > 1e-12 {
+		t.Errorf("halves' area %g, want %g", sum, area)
+	}
+	relaxed := false
+	for _, q := range e.pieces {
+		if ti := triAt(q.pc, at); ti >= 0 && insidePoly(q.out.Poly, at) {
+			relaxed = q.pc.Relax[ti]
+		}
+	}
+	if !relaxed {
+		t.Error("relax lost by the split")
+	}
+	g, err := clothing.Conform(e.pattern(), e.surf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(g.StitchedEdges()) == 0 {
+		t.Error("the seam is not stitched in the garment")
+	}
+	e.undoEdit()
+	if len(e.pieces) != 1 {
+		t.Errorf("undo left %d pieces", len(e.pieces))
+	}
+
+	// Outside any piece.
+	drag(e, [2]float64{0.30, 0.62}, [2]float64{0.30, 0.66})
+	if len(e.pieces) != 1 || !strings.Contains(e.msg, "across a piece") {
+		t.Errorf("sewing outside: %d pieces, %q", len(e.pieces), e.msg)
+	}
+}
+
+// TestSewMirrored: in a mirrored pair, sewing one splits its twin too.
+func TestSewMirrored(t *testing.T) {
+	e := testEditor(t)
+	e.scale = 1e6
+	p := drawPiece(t, e, uvRect(0.40, 0.62, 0.43, 0.65)...)
+	e.mirrorSelected()
+	e.setTool(toolStitch)
+	drag(e, [2]float64{0.415, 0.62}, [2]float64{0.415, 0.65})
+	if len(e.pieces) != 4 {
+		t.Fatalf("%d pieces, want 4: %s", len(e.pieces), e.msg)
+	}
+	for _, q := range e.pieces {
+		tw := e.piece(q.twin)
+		if tw == nil || tw.twin != q.id {
+			t.Fatalf("piece %d has no twin", q.id)
+		}
+		c, _ := e.surf.MirrorUV(polyCentroid(q.out.Poly))
+		if !insidePoly(tw.out.Poly, c) {
+			t.Errorf("piece %d's twin %d is not its mirror", q.id, tw.id)
+		}
+	}
+	_ = p
+}
+
 func TestEditorMirror(t *testing.T) {
 	e := testEditor(t)
 	p := drawPiece(t, e, uvRect(0.40, 0.62, 0.43, 0.65)...)
