@@ -55,9 +55,11 @@ type material struct {
 	wrap        float32 // diffuse wrap, a stand-in for subsurface scattering
 	spec        float32 // specular strength
 	shininess   float32
-	// grain bumps the surface with procedural leather grain of this
-	// strength, grainScale cells per UV unit; 0 is smooth.
+	// grain bumps the surface with procedural grain of this strength,
+	// grainScale cells per UV unit; 0 is smooth. weave makes it a plain
+	// weave instead of leather's pebbles.
 	grain, grainScale float32
+	weave             bool
 	// sheer, for a see-through material, is its opacity seen straight
 	// on; 0 is opaque. Sheer meshes are drawn after the opaque ones,
 	// blended over them.
@@ -245,7 +247,7 @@ func (r *renderer) addMesh(label string, nverts int, indices []uint32, mat mater
 	}
 	m.ubuf = ubuf
 	var ub []byte
-	for _, x := range []float32{mat.tint[0], mat.tint[1], mat.tint[2], mat.tint[3], mat.alphaCutoff, mat.wrap, mat.spec, mat.shininess, mat.grain, mat.grainScale, mat.sheer, 0} {
+	for _, x := range []float32{mat.tint[0], mat.tint[1], mat.tint[2], mat.tint[3], mat.alphaCutoff, mat.wrap, mat.spec, mat.shininess, mat.grain, mat.grainScale, mat.sheer, b2f(mat.weave)} {
 		ub = binary.LittleEndian.AppendUint32(ub, math.Float32bits(x))
 	}
 	if err := r.queue.WriteBuffer(ubuf, 0, ub); err != nil {
@@ -676,4 +678,11 @@ func (c *orbitCamera) uniforms(aspect float32, gamma bool) []byte {
 	put(fill[0], fill[1], fill[2], 0)
 	put(g, 0, 0, 0)
 	return out
+}
+
+func b2f(b bool) float32 {
+	if b {
+		return 1
+	}
+	return 0
 }

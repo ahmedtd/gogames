@@ -45,7 +45,7 @@ func femalePreset(t *testing.T) []mh.V3 {
 // centre relaxed.
 func cleavageTop(s *Surface, halfWidth float64, mat string) *Pattern {
 	p := tubeTop(s)
-	p.Materials = []string{mat}
+	p.Materials = DefaultMaterials(mat)
 	pc := &p.Pieces[0]
 	for ti, tr := range pc.Tris {
 		u := (pc.UV[tr[0]][0] + pc.UV[tr[1]][0] + pc.UV[tr[2]][0]) / 3

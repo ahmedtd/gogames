@@ -15,7 +15,7 @@ func samplePattern() *Pattern {
 	return &Pattern{
 		Name:      "bodice and skirt",
 		Skin:      FemaleSkin,
-		Materials: []string{Leather, Nylon},
+		Materials: []Material{DefaultMaterial(Leather), {Kind: Canvas, Color: [3]float64{0.1, 0.3, 0.05}}},
 		Pieces: []Piece{
 			{
 				Name:     "bodice",

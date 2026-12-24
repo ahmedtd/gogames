@@ -39,6 +39,9 @@ type StitchSpec struct {
 	Width, Length, Gap float64
 	// Inset is how far the line runs inside the stitched edge.
 	Inset float64
+	// Tone, if set, makes the thread a shade of the cloth's colour, this
+	// fraction of it, in place of Color: thread dyed to match.
+	Tone float64
 }
 
 // RidgeSpec is a seam's raised bead: the cloth rises by Height at the
@@ -64,10 +67,18 @@ var materials = map[string]MaterialSpec{
 		Thickness: 0.0025,
 		Stitch:    StitchSpec{Color: [3]float64{0.62, 0.5, 0.32}, Width: 0.0012, Length: 0.004, Gap: 0.002, Inset: 0.004},
 		Ridge:     RidgeSpec{Height: 0.001, Width: 0.003}},
+	// Canvas is a heavy woven cotton, as in a dirndl's bodice and skirt:
+	// it hardly stretches and is fairly stiff, though less than leather,
+	// and is matte. Its stitches are thread dyed a shade darker.
+	Canvas: {Name: Canvas, Geometry: true, Opaque: true, Color: [3]float64{0.45, 0.02, 0.025},
+		Relax:     RelaxSpec{Tension: 0.6, Bend: 0.08, MaxStretch: 1.02, MaxLift: 0.04, Offset: 0.0015},
+		Thickness: 0.0012,
+		Stitch:    StitchSpec{Width: 0.0007, Length: 0.0025, Gap: 0.0012, Inset: 0.003, Tone: 0.6},
+		Ridge:     RidgeSpec{Height: 0.0008, Width: 0.0025}},
 }
 
-// Material returns the spec of a named material.
-func Material(name string) (MaterialSpec, bool) {
-	m, ok := materials[name]
+// MaterialKind returns the spec of a material kind, in its usual colour.
+func MaterialKind(kind string) (MaterialSpec, bool) {
+	m, ok := materials[kind]
 	return m, ok
 }

@@ -12,13 +12,58 @@ import (
 	"math"
 )
 
-// Material names. The material table that gives them physical parameters
-// comes with the steps that use them.
+// Material kinds: the material table (materials.go) gives each its
+// physical parameters and look.
 const (
 	BodyPaint = "bodypaint"
 	Nylon     = "nylon"
 	Leather   = "leather"
+	Canvas    = "canvas"
 )
+
+// MaterialKinds lists the material kinds, in the editor's order.
+var MaterialKinds = []string{Nylon, Leather, BodyPaint, Canvas}
+
+// Material is one of a pattern's materials: a kind, in a colour. Regions
+// of one kind in different colours use different Materials.
+type Material struct {
+	Kind string `json:"kind"`
+	// Color is linear RGB, each in [0, 1]: the cloth's albedo, body
+	// paint's paint.
+	Color [3]float64 `json:"color"`
+}
+
+// DefaultMaterial is kind in its usual colour.
+func DefaultMaterial(kind string) Material {
+	spec, _ := MaterialKind(kind)
+	return Material{Kind: kind, Color: spec.Color}
+}
+
+// DefaultMaterials returns DefaultMaterial of each kind.
+func DefaultMaterials(kinds ...string) []Material {
+	out := make([]Material, len(kinds))
+	for i, k := range kinds {
+		out[i] = DefaultMaterial(k)
+	}
+	return out
+}
+
+// Spec returns m's spec: its kind's, in its colour, false if the kind is
+// unknown.
+func (m Material) Spec() (MaterialSpec, bool) {
+	spec, ok := MaterialKind(m.Kind)
+	if !ok {
+		return spec, false
+	}
+	spec.Color = m.Color
+	if spec.Stitch.Tone > 0 {
+		// Thread a shade of the cloth.
+		for i := range 3 {
+			spec.Stitch.Color[i] = m.Color[i] * spec.Stitch.Tone
+		}
+	}
+	return spec, true
+}
 
 // Pattern is one garment as authored.
 type Pattern struct {
@@ -27,7 +72,7 @@ type Pattern struct {
 	// every skin shares the UV layout.
 	Skin string
 	// Materials are referenced by index from Piece.TriMat.
-	Materials []string
+	Materials []Material
 	Pieces    []Piece
 	Paint     []PaintStroke
 	// Guides are authoring aids (guide.go); conform ignores them.
@@ -80,6 +125,17 @@ type PaintStroke struct {
 // its piece's size.
 func (p *Pattern) Validate() error {
 	var errs []error
+	for mi, m := range p.Materials {
+		if _, ok := MaterialKind(m.Kind); !ok {
+			errs = append(errs, fmt.Errorf("material %d: unknown kind %q", mi, m.Kind))
+		}
+		for _, c := range m.Color {
+			if !finite(c) || c < 0 || c > 1 {
+				errs = append(errs, fmt.Errorf("material %d: colour %v", mi, m.Color))
+				break
+			}
+		}
+	}
 	for pi := range p.Pieces {
 		if err := p.Pieces[pi].validate(len(p.Materials)); err != nil {
 			errs = append(errs, fmt.Errorf("piece %d (%q): %w", pi, p.Pieces[pi].Name, err))

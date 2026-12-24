@@ -11,8 +11,9 @@ struct Material {
     tint: vec4<f32>,
     // x: alpha cutoff, y: diffuse wrap, z: specular strength, w: shininess.
     params: vec4<f32>,
-    // x: leather grain strength (0: smooth), y: grain cells per UV unit,
-    // z: a sheer material's opacity seen straight on (0: opaque).
+    // x: grain strength (0: smooth), y: grain cells per UV unit,
+    // z: a sheer material's opacity seen straight on (0: opaque),
+    // w: the grain: 0 leather's pebbles, 1 a plain weave.
     grain: vec4<f32>,
 };
 
@@ -71,13 +72,24 @@ fn pebbles(p: vec2<f32>) -> f32 {
     return smoothstep(0.0, 0.5, sqrt(f2) - sqrt(f1));
 }
 
+// weave is a plain weave's height in [0, 1]: in each cell the warp (along
+// v) or the weft (along u) is on top, alternating like a checkerboard,
+// each a rounded thread.
+fn weave(p: vec2<f32>) -> f32 {
+    let i = vec2<i32>(floor(p));
+    let f = fract(p);
+    let warp = sin(3.14159265 * f.x);
+    let weft = sin(3.14159265 * f.y);
+    return select(weft, warp, ((i.x + i.y) & 1) == 0);
+}
+
 @fragment
 fn fs_main(in: VSOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
     // Sample before any branch: implicit-derivative sampling must stay in
     // uniform control flow.
     let texel = textureSample(albedo_tex, albedo_sampler, in.uv);
     let surf = textureSample(surface_tex, albedo_sampler, in.uv);
-    // Leather grain, as a bump: the height's screen derivatives tilt the
+    // Grain (leather's, or cloth's weave), as a bump: the height's screen derivatives tilt the
     // normal (bump mapping without tangents). It fades where cells shrink
     // below a pixel, which would only shimmer. The branch reads a
     // uniform, so the derivatives stay in uniform control flow.
@@ -87,8 +99,19 @@ fn fs_main(in: VSOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     if (mat.grain.x > 0.0) {
         let g = in.uv * mat.grain.y;
         let fw = fwidth(g);
-        let fade = 1.0 - smoothstep(0.25, 0.7, max(fw.x, fw.y));
-        let h = pebbles(g);
+        var fade = 1.0 - smoothstep(0.25, 0.7, max(fw.x, fw.y));
+        var h = pebbles(g);
+        if (mat.grain.w > 0.5) {
+            // A weave is a regular grid: it beats with the pixels (moire)
+            // well before its threads shrink to one, so it fades sooner.
+            // The pixel's size is measured on the body, in thread
+            // pitches, as UV derivatives jump between triangles and
+            // would fade it in patches. (UV is about 0.62 units a meter.)
+            let px = max(length(dpdx(in.world)), length(dpdy(in.world)));
+            let pitch = 1.0 / (mat.grain.y * 0.62);
+            fade = 1.0 - smoothstep(0.1, 0.22, px / pitch);
+            h = weave(g);
+        }
         // Heights in meters: the grain is a fraction of a millimeter deep.
         let hm = h * mat.grain.x * 0.0004 * fade;
         let dpx = dpdx(in.world);

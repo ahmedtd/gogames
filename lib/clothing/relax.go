@@ -103,8 +103,8 @@ func (g *Garment) Relax(skin []mh.V3) *Relaxation {
 	// Per-vertex material: the strongest tension and bend, the least
 	// stretch and lift, and the largest offset of the faces around it.
 	spec := make([]RelaxSpec, len(g.Materials))
-	for i, name := range g.Materials {
-		m, _ := Material(name)
+	for i, mat := range g.Materials {
+		m, _ := mat.Spec()
 		spec[i] = m.Relax
 	}
 	tension := make([]float64, n)

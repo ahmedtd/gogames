@@ -105,17 +105,17 @@ var (
 	uvBrushRing = color.RGBA{255, 255, 255, 150}
 )
 
-// materialUI is a material's fill in the UV view.
-func materialUI(name string) color.RGBA {
-	switch name {
-	case clothing.Nylon:
-		return color.RGBA{40, 44, 70, 170}
-	case clothing.Leather:
-		return color.RGBA{150, 80, 35, 190}
-	case clothing.BodyPaint:
-		return color.RGBA{200, 60, 160, 150}
+// materialUI is a material's fill in the UV view: its colour, lifted a
+// little off the dark background so that black cloth still shows, and
+// more see-through for sheer kinds.
+func materialUI(m clothing.Material) color.RGBA {
+	c := toSRGB(m.Color)
+	lift := func(x float64) uint8 { return uint8(math.Round(255 * (0.15 + 0.85*x))) }
+	a := uint8(190)
+	if m.Kind == clothing.Nylon || m.Kind == clothing.BodyPaint {
+		a = 160
 	}
-	return color.RGBA{128, 128, 128, 170}
+	return color.RGBA{lift(c[0]), lift(c[1]), lift(c[2]), a}
 }
 
 // draw rebuilds the view of e in v.dl.

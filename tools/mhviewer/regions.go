@@ -10,6 +10,7 @@ package main
 import (
 	"fmt"
 	"math"
+	"slices"
 
 	"github.com/ahmedtd/gogames/lib/clothing"
 )
@@ -107,7 +108,7 @@ func (e *editor) materialTool(p edPointer) {
 		return
 	}
 	e.mat = q.pc.TriMat[tris[0]]
-	e.msg = fmt.Sprintf("region of piece %d: %s, %d triangles", q.id, e.materials[e.mat], len(tris))
+	e.msg = fmt.Sprintf("region of piece %d: %s, %d triangles", q.id, e.materialName(e.mat), len(tris))
 }
 
 // setRegionMaterial gives the selected region material m; in mirror mode
@@ -140,7 +141,50 @@ func (e *editor) setRegionMaterial(m uint16) {
 	}
 	e.pushUndo(before)
 	e.commit()
-	e.msg = "region is " + e.materials[m]
+	e.msg = "region is " + e.materialName(m)
+}
+
+// setRegionKind makes the selected region kind of material, keeping its
+// colour if it has its own.
+func (e *editor) setRegionKind(kind string) {
+	m := e.regionMaterial()
+	if m < 0 {
+		e.setRegionMaterial(0) // explains
+		return
+	}
+	e.setRegionMaterial(e.withKind(uint16(m), kind))
+}
+
+// setRegionColor gives the selected region its kind in colour c (linear).
+// Edits in a row, as a drag in the colour picker makes, change one
+// material in place, one undo step for the lot.
+func (e *editor) setRegionColor(c [3]float64) {
+	m := e.regionMaterial()
+	if m < 0 {
+		e.setRegionMaterial(0) // explains
+		return
+	}
+	if m == e.colorEdit && e.pushes == e.colorPushes {
+		e.materials[m].Color = c
+		e.mat = uint16(m)
+		e.msg = "region is " + e.materialName(uint16(m))
+		e.commit()
+		return
+	}
+	// A new material, unless there is one in this colour already, so that
+	// changing it changes only this region.
+	nm := clothing.Material{Kind: e.materials[m].Kind, Color: c}
+	i := slices.Index(e.materials, nm)
+	fresh := i < 0
+	if fresh {
+		e.materials = append(e.materials, nm)
+		i = len(e.materials) - 1
+	}
+	e.setRegionMaterial(uint16(i))
+	e.colorEdit, e.colorPushes = -1, e.pushes
+	if fresh {
+		e.colorEdit = i
+	}
 }
 
 // setTris gives triangles of p material m and reports whether any
@@ -158,14 +202,15 @@ func setTris(p *edPiece, tris []int, m uint16) bool {
 	return changed
 }
 
-// cycleRegionMaterial gives the selected region the next material.
+// cycleRegionMaterial gives the selected region the next kind of
+// material.
 func (e *editor) cycleRegionMaterial() {
 	m := e.regionMaterial()
 	if m < 0 {
 		e.setRegionMaterial(0) // explains
 		return
 	}
-	e.setRegionMaterial(uint16((m + 1) % len(e.materials)))
+	e.setRegionKind(nextKind(e.materials[m].Kind))
 }
 
 // regionBorder returns the edges of triangles tris of pc that bound them:

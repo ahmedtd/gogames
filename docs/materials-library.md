@@ -1,0 +1,89 @@
+# Materials library: tracker
+
+The work to widen the materials artists can draw garments in, aimed first
+at a dirndl's top: a canvas bodice, a gathered cotton blouse, lacing
+across the front, and lace trim. This file tracks it across sessions; the
+design of the pipeline it builds on is in
+[parametric-clothing.md](parametric-clothing.md).
+
+## Decisions (agreed)
+
+- **No back-compatibility.** There are no garment files outside the
+  repo's examples. Format changes bump `GarmentVersion` and the examples
+  are regenerated (`go test ./lib/clothing ./tools/mhviewer -run
+  Example -update`).
+- **Colour per region.** A pattern's materials are kind-and-colour pairs
+  (`clothing.Material`); a region picks one, so two regions of one kind can
+  differ in colour.
+- **Game budgets.** Garments go into a game: geometry stays coarse, and
+  detail (folds' highlights and shadows, weave) goes into shading where it
+  can.
+- **Gathers from hints.** Gathered cloth is not simulated. The artist marks
+  gathered edges and a fullness; the pipeline makes plausible folds, with
+  repeatable random variation in their widths so they don't look regular.
+  A buckling solver is not planned.
+- **Skirts later.** A skirt hanging free of the legs needs drape, which the
+  skin-bound pipeline doesn't have. It is a separate step after the top's
+  materials.
+
+## Steps
+
+Each step ends with tests passing and a capture.
+
+1. **Material instances and canvas.** (done)
+   - `clothing.Material{Kind, Color}`; `Pattern.Materials` is a list of
+     them; `MaterialKind` gives a kind's spec, `Material.Spec` an
+     instance's (its colour, and thread dyed to match where the kind's
+     `StitchSpec.Tone` is set). Format version 2.
+   - Canvas: opaque, 1.2 mm thick, stretch cap 1.02, tension 0.6, bend
+     0.08; matte (wrap 0.25, specular 0.06); a plain weave bump of threads
+     about 0.6 mm apart, which fades by the pixel's size on the body
+     (it shows only close up; nearer to a pixel it beats into moiré);
+     thread a 0.6 shade of the cloth. Default colour a dirndl red.
+   - Editor: the material tool's buttons choose the region's kind, a
+     colour picker its colour, and "Usual colour" resets it. A new kind
+     keeps a region's own colour; a region in its kind's usual colour
+     takes the new kind's. A run of colour edits (a drag in the picker) is
+     one undo step. The editor keeps unused materials until it builds the
+     pattern, which keeps only those in use. The UV view fills regions in
+     their colour.
+   - Tests: `TestMaterialSpec`, `TestValidateMaterials`, `TestDressColors`
+     (lib/clothing); `TestRegionColor` (viewer).
+2. **Edge trim: lace.** (next)
+   - An edge option beside stitching, set on runs of edges as stitching
+     is (a click takes the run to the next corner, Ctrl+click one edge).
+     Each trim has a kind, a colour and a width.
+   - Geometry: a strip continuing the cloth past the edge, off the body.
+     Lace's openwork is an alpha-tested pattern in the shader (scallops
+     and holes), not geometry.
+3. **Eyelets and lacing.**
+   - An eyelet decoration: a metal ring with a hole (`DecorSpec` gains a
+     hole).
+   - A lace belongs to the pattern, as it can join pieces: a material
+     (ribbon or round cord), a colour, a width and an ordered list of
+     eyelets, picked in a lace tool that snaps to them.
+   - Each span rides just above the cloth; over a gap (a bodice's front
+     opening) it stays outside the body and any garment under it.
+   - Later: the bow and hanging ends, which need some idea of hanging in a
+     pose.
+4. **Gathered cotton.**
+   - A thin cotton or linen kind; gathered edges (an edge option, set on
+     runs); a fullness per piece (or region), such as 1.8.
+   - Folds run back from each gathered edge and die out into the piece; a
+     puff between two gathered edges lifts the middle. Fold widths vary
+     by a repeatable random sequence (or 1D noise) along the edge.
+   - Coarse geometry: the lift and the larger folds in the mesh, at about
+     the editor's usual triangle size; the fold shading (darkened troughs,
+     lit crests) in the shader from a fold phase per vertex.
+5. **Frill trim.** A trim kind that is a gathered strip, reusing step 4's
+   folds.
+
+## Open points
+
+- Canvas weave and leather grain follow body UV, so their direction and
+  scale bend with the UV layout's distortion; a per-piece flattening would
+  fix it (see the design doc's risks).
+- Embroidery on canvas (the dirndl's hem band) is not planned yet; it would
+  likely be a texture or a trim kind.
+- Should the material tool also set parameters other than colour (a
+  canvas's weight, a ribbon's width)? Not until a garment needs it.

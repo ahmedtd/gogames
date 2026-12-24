@@ -15,7 +15,7 @@ import (
 // hems stitched.
 func seamTop(s *Surface) *Pattern {
 	p := tubeTop(s)
-	p.Materials = []string{Nylon, Leather}
+	p.Materials = DefaultMaterials(Nylon, Leather)
 	pc := &p.Pieces[0]
 	const rows, cols, cs = 10, 48, 24
 	at := func(r, c int) int32 { return int32(r*(cols+1) + c) }
@@ -119,10 +119,10 @@ func TestDressSeam(t *testing.T) {
 	}
 
 	// Leather: an outer and an inner face per triangle, and a rim.
-	leather, _ := Material(Leather)
+	leather, _ := MaterialKind(Leather)
 	nl := 0
 	for _, m := range g.TriMat {
-		if g.Materials[m] == Leather {
+		if g.Materials[m].Kind == Leather {
 			nl++
 		}
 	}
@@ -155,7 +155,7 @@ func TestDressSeam(t *testing.T) {
 		if p.Color == leather.Stitch.Color {
 			mat = Leather
 		}
-		sp, _ := Material(mat)
+		sp, _ := MaterialKind(mat)
 		n := 0
 		for _, q := range p.Points {
 			dist, _ := nearestEdge(base(q, verts), verts, stitched, faces)
@@ -171,7 +171,7 @@ func TestDressSeam(t *testing.T) {
 		}
 	}
 	for _, p := range []*DressPart{lp, byKind[Nylon][0]} {
-		sp, _ := Material(p.Kind)
+		sp, _ := MaterialKind(p.Kind)
 		for _, q := range p.Points {
 			if q.Lift <= sp.Thickness+layerGap/2 {
 				continue
@@ -245,7 +245,7 @@ func TestDressOneSidedThread(t *testing.T) {
 		switch dp.Kind {
 		case Thread:
 			mat := Nylon
-			if lm, _ := Material(Leather); dp.Color == lm.Stitch.Color {
+			if lm, _ := MaterialKind(Leather); dp.Color == lm.Stitch.Color {
 				mat = Leather
 			}
 			for _, q := range dp.Points {
@@ -259,7 +259,7 @@ func TestDressOneSidedThread(t *testing.T) {
 				}
 			}
 		case Nylon, Leather:
-			sp, _ := Material(dp.Kind)
+			sp, _ := MaterialKind(dp.Kind)
 			for _, q := range dp.Points {
 				if q.Lift > sp.Thickness+layerGap/2 {
 					ridges[dp.Kind] = true

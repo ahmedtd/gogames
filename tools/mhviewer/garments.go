@@ -187,7 +187,7 @@ func garmentMaterial(p *clothing.DressPart) material {
 	// The shader works in linear colour.
 	c := func(x float64) float32 { return float32(x) }
 	mat := material{tint: [4]float32{c(p.Color[0]), c(p.Color[1]), c(p.Color[2]), 1}, wrap: 0.15, spec: 0.3, shininess: 30}
-	if spec, ok := clothing.Material(p.Kind); ok {
+	if spec, ok := clothing.MaterialKind(p.Kind); ok {
 		mat.sheer = float32(spec.Sheer)
 	}
 	switch p.Kind {
@@ -198,6 +198,10 @@ func garmentMaterial(p *clothing.DressPart) material {
 		// Pebbled grain, about a millimeter across in body UV.
 		mat.wrap, mat.spec, mat.shininess = 0.1, 0.25, 40
 		mat.grain, mat.grainScale = 0.35, 1400
+	case clothing.Canvas:
+		// Matte, with a plain weave of threads about 0.6 mm apart.
+		mat.wrap, mat.spec, mat.shininess = 0.25, 0.06, 10
+		mat.grain, mat.grainScale, mat.weave = 0.5, 2700, true
 	case clothing.Thread:
 		mat.wrap, mat.spec, mat.shininess = 0.3, 0.08, 12
 	case clothing.Metal:

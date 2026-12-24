@@ -249,7 +249,7 @@ func TestMeshLines(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkMesh(t, o, pc)
-	p := &Pattern{Materials: []string{Nylon}, Pieces: []Piece{*pc}}
+	p := &Pattern{Materials: DefaultMaterials(Nylon), Pieces: []Piece{*pc}}
 	if err := p.Validate(); err != nil {
 		t.Fatal(err)
 	}

@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ahmedtd/gogames/lib/clothing"
 	"github.com/ahmedtd/gogames/lib/imui"
 	mh "github.com/ahmedtd/gogames/lib/makehuman"
 )
@@ -24,7 +25,7 @@ func TestMaterialRegions(t *testing.T) {
 	if _, n := p.pc.Regions(); len(p.out.Lines) != 1 || n != 2 {
 		t.Fatalf("%d lines, %d regions (%s)", len(p.out.Lines), n, e.msg)
 	}
-	leather := uint16(slices.Index(e.materials, "leather"))
+	leather := e.materialIndex(clothing.DefaultMaterial(clothing.Leather))
 	e.setTool(toolMaterial)
 	nu := len(e.undo)
 	e.setRegionMaterial(leather)
@@ -44,7 +45,7 @@ func TestMaterialRegions(t *testing.T) {
 		for ti := range pc.Tris {
 			c := triCentroid(pc, ti)
 			if want := c[0] < 0.415; (pc.TriMat[ti] == leather) != want {
-				t.Fatalf("%s: triangle at u=%.4f is %s", when, c[0], e.materials[pc.TriMat[ti]])
+				t.Fatalf("%s: triangle at u=%.4f is %s", when, c[0], e.materialName(pc.TriMat[ti]))
 			}
 		}
 	}
@@ -142,7 +143,7 @@ func TestPanelMaterials(t *testing.T) {
 	click(e, [2]float64{0.405, 0.635}, false)
 	panelFrame(v, imui.Input{})
 	clickItem(t, v, "Leather")
-	leather := slices.Index(e.materials, "leather")
+	leather := int(e.materialIndex(clothing.DefaultMaterial(clothing.Leather)))
 	if got := e.regionMaterial(); got != leather {
 		t.Fatalf("region material %d after clicking Leather (%d)", got, leather)
 	}
@@ -199,5 +200,83 @@ func TestPanelMaterials(t *testing.T) {
 	}
 	if !strings.Contains(e.paintLabel(), "#") {
 		t.Errorf("custom paint label %q", e.paintLabel())
+	}
+}
+
+// TestRegionColor: two regions of one kind take different colours; a run
+// of colour edits is one undo step; a new kind keeps a region's own colour
+// (and a usual colour becomes the new kind's); the pattern keeps only the
+// materials in use.
+func TestRegionColor(t *testing.T) {
+	e := testEditor(t)
+	e.scale = 1e6
+	drawPiece(t, e, uvRect(0.40, 0.62, 0.43, 0.65)...)
+	e.setTool(toolEdit)
+	click(e, [2]float64{0.415, 0.62}, true)
+	click(e, [2]float64{0.415, 0.65}, false)
+	e.setTool(toolMaterial)
+	e.scale = 1000
+	left, right := [2]float64{0.405, 0.635}, [2]float64{0.425, 0.635}
+	kindAt := func(at [2]float64) clothing.Material {
+		t.Helper()
+		click(e, at, false)
+		return e.materials[e.regionMaterial()]
+	}
+
+	click(e, left, false)
+	e.setRegionKind(clothing.Canvas)
+	click(e, right, false)
+	e.setRegionKind(clothing.Canvas)
+	if l, r := kindAt(left), kindAt(right); l != clothing.DefaultMaterial(clothing.Canvas) || l != r {
+		t.Fatalf("regions %+v and %+v, want usual canvas", l, r)
+	}
+
+	// A drag in the picker: three edits, one undo step.
+	click(e, left, false)
+	nu := len(e.undo)
+	for _, g := range []float64{0.1, 0.2, 0.3} {
+		e.setRegionColor([3]float64{0.02, g, 0.05})
+	}
+	green := [3]float64{0.02, 0.3, 0.05}
+	if got := kindAt(left); got.Color != green || got.Kind != clothing.Canvas {
+		t.Errorf("left region %+v, want green canvas", got)
+	}
+	if got := kindAt(right); got != clothing.DefaultMaterial(clothing.Canvas) {
+		t.Errorf("right region %+v changed with the left", got)
+	}
+	if len(e.undo) != nu+1 {
+		t.Errorf("%d undo steps for one drag", len(e.undo)-nu)
+	}
+
+	// A new kind keeps the left's green; the right's usual canvas becomes
+	// usual leather.
+	click(e, left, false)
+	e.setRegionKind(clothing.Leather)
+	click(e, right, false)
+	e.setRegionKind(clothing.Leather)
+	if got := kindAt(left); got != (clothing.Material{Kind: clothing.Leather, Color: green}) {
+		t.Errorf("left region %+v, want green leather", got)
+	}
+	if got := kindAt(right); got != clothing.DefaultMaterial(clothing.Leather) {
+		t.Errorf("right region %+v, want usual leather", got)
+	}
+
+	pat := e.pattern()
+	if len(pat.Materials) != 2 {
+		t.Errorf("pattern materials %+v, want the two in use", pat.Materials)
+	}
+	if err := pat.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	// Undo goes back through the kinds to the green canvas, then before
+	// the drag.
+	e.undoEdit()
+	e.undoEdit()
+	if got := kindAt(left); got.Color != green || got.Kind != clothing.Canvas {
+		t.Errorf("after undoing the kinds, left is %+v", got)
+	}
+	e.undoEdit()
+	if got := kindAt(left); got != clothing.DefaultMaterial(clothing.Canvas) {
+		t.Errorf("after undoing the drag, left is %+v", got)
 	}
 }

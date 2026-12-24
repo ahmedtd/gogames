@@ -188,7 +188,7 @@ func bodyPaint(t *testing.T, s *clothing.Surface, path string) *editor {
 	}
 	e.name = "bodypaint"
 	e.scale = 1e6
-	e.mat = uint16(slices.Index(e.materials, clothing.BodyPaint))
+	e.mat = e.materialIndex(clothing.DefaultMaterial(clothing.BodyPaint))
 	drawPiece(t, e, band(s, 0.47, 0.495)...)
 	e.setTool(toolPaint)
 	e.mirror = true

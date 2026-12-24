@@ -74,7 +74,7 @@ func tubeTop(s *Surface) *Pattern {
 	}
 	pc.TriMat = make([]uint16, len(pc.Tris))
 	pc.Relax = make([]bool, len(pc.Tris))
-	return &Pattern{Name: "tube top", Skin: s.Name, Materials: []string{Nylon}, Pieces: []Piece{pc}}
+	return &Pattern{Name: "tube top", Skin: s.Name, Materials: DefaultMaterials(Nylon), Pieces: []Piece{pc}}
 }
 
 // TestExampleGarments checks the checked-in example garments against
@@ -337,7 +337,7 @@ func TestConformTubeTop(t *testing.T) {
 func TestConformTwoMaterials(t *testing.T) {
 	_, ss := testSurfaces(t)
 	p := tubeTop(ss["female"])
-	p.Materials = []string{Nylon, Leather}
+	p.Materials = DefaultMaterials(Nylon, Leather)
 	pc := &p.Pieces[0]
 	for i, tri := range pc.Tris {
 		if (pc.UV[tri[0]][0]+pc.UV[tri[1]][0]+pc.UV[tri[2]][0])/3 < chestUV[0] {
@@ -378,7 +378,7 @@ func TestConformTwoMaterials(t *testing.T) {
 func TestConformTJunction(t *testing.T) {
 	forEachSurface(t, func(t *testing.T, s *Surface) {
 		u0, v0, w := chestUV[0]-0.03, chestUV[1]-0.03, 0.03
-		p := &Pattern{Name: "patch", Materials: []string{Leather}, Pieces: []Piece{
+		p := &Pattern{Name: "patch", Materials: DefaultMaterials(Leather), Pieces: []Piece{
 			{ // left square, its right side one edge
 				UV:   [][2]float64{{u0, v0}, {u0 + w, v0}, {u0 + w, v0 + w}, {u0, v0 + w}},
 				Tris: [][3]int32{{0, 1, 2}, {0, 2, 3}}, TriMat: []uint16{0, 0}, Relax: []bool{false, false},
@@ -424,7 +424,7 @@ func TestConformRandom(t *testing.T) {
 				pc.TriMat = append(pc.TriMat, uint16(rng.IntN(2)))
 				pc.Relax = append(pc.Relax, false)
 			}
-			p := &Pattern{Name: "random", Materials: []string{Nylon, Leather}, Pieces: []Piece{pc}}
+			p := &Pattern{Name: "random", Materials: DefaultMaterials(Nylon, Leather), Pieces: []Piece{pc}}
 			g, err := Conform(p, s)
 			if err != nil {
 				t.Fatalf("trial %d: %v", trial, err)
@@ -452,10 +452,10 @@ func TestSheerCoversNothing(t *testing.T) {
 			mat     string
 			covered bool
 		}{{Nylon, false}, {Leather, true}} {
-			if m, _ := Material(c.mat); (m.Sheer > 0) == c.covered || m.Opaque != c.covered {
+			if m, _ := MaterialKind(c.mat); (m.Sheer > 0) == c.covered || m.Opaque != c.covered {
 				t.Fatalf("%s: sheer %v, opaque %v", c.mat, m.Sheer, m.Opaque)
 			}
-			p := &Pattern{Name: "patch", Materials: []string{c.mat}, Pieces: []Piece{{
+			p := &Pattern{Name: "patch", Materials: DefaultMaterials(c.mat), Pieces: []Piece{{
 				UV:   [][2]float64{{u0, v0}, {u0 + w, v0}, {u0 + w, v0 + w}, {u0, v0 + w}},
 				Tris: [][3]int32{{0, 1, 2}, {0, 2, 3}}, TriMat: []uint16{0, 0}, Relax: []bool{false, false},
 			}}}

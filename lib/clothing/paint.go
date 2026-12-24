@@ -50,21 +50,26 @@ func (l *PaintLayer) At(uv [2]float64) (c [3]float64, cover, gloss float64) {
 	return [3]float64{float64(p[0]) / a, float64(p[1]) / a, float64(p[2]) / a}, a, float64(p[4]) / a
 }
 
-// Add paints p over what is there: its body-paint triangles first, then
-// its strokes in order.
+// Add paints p over what is there: its body-paint triangles first, each
+// material in its colour, then its strokes in order.
 func (l *PaintLayer) Add(p *Pattern) {
-	spec := materials[BodyPaint]
-	paint := [4]float64{spec.Color[0], spec.Color[1], spec.Color[2], 1}
-	for pi := range p.Pieces {
-		pc := &p.Pieces[pi]
-		var tris [][3][2]float64
-		for ti, t := range pc.Tris {
-			if int(pc.TriMat[ti]) < len(p.Materials) && p.Materials[pc.TriMat[ti]] == BodyPaint {
-				tris = append(tris, [3][2]float64{pc.UV[t[0]], pc.UV[t[1]], pc.UV[t[2]]})
-			}
+	for mi, m := range p.Materials {
+		if m.Kind != BodyPaint {
+			continue
 		}
-		if len(tris) > 0 {
-			l.fill(tris, paint, spec.Gloss)
+		spec, _ := m.Spec()
+		paint := [4]float64{spec.Color[0], spec.Color[1], spec.Color[2], 1}
+		for pi := range p.Pieces {
+			pc := &p.Pieces[pi]
+			var tris [][3][2]float64
+			for ti, t := range pc.Tris {
+				if int(pc.TriMat[ti]) == mi {
+					tris = append(tris, [3][2]float64{pc.UV[t[0]], pc.UV[t[1]], pc.UV[t[2]]})
+				}
+			}
+			if len(tris) > 0 {
+				l.fill(tris, paint, spec.Gloss)
+			}
 		}
 	}
 	for _, s := range p.Paint {

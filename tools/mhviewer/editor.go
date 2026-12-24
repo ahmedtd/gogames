@@ -19,6 +19,7 @@ import (
 	"strings"
 
 	"github.com/ahmedtd/gogames/lib/clothing"
+	"github.com/ahmedtd/gogames/lib/imui"
 )
 
 // edTool is an editor tool.
@@ -80,10 +81,11 @@ func (p *edPiece) clone() *edPiece {
 
 // edSnapshot is the editable state, for undo.
 type edSnapshot struct {
-	pieces []*edPiece
-	nextID int
-	guides []clothing.Guide
-	paint  []clothing.PaintStroke
+	pieces    []*edPiece
+	nextID    int
+	guides    []clothing.Guide
+	paint     []clothing.PaintStroke
+	materials []clothing.Material
 }
 
 // edPointer is the pointer over the UV view, or over the body (where a
@@ -112,12 +114,19 @@ type editor struct {
 	// borderPts are the island border vertices, for snapping.
 	borderPts [][2]float64
 
-	path      string
-	name      string
-	materials []string
-	pieces    []*edPiece
-	nextID    int
-	sel       int // selected piece id, or 0
+	path string
+	name string
+	// materials are the pattern's materials as the editor has them:
+	// added to as regions take new kinds and colours, kept unused until
+	// pattern drops them.
+	materials []clothing.Material
+	// colorEdit is the material a run of colour edits made, and
+	// colorPushes the count of undo steps after it, so the run is one
+	// undo step; pushes counts them.
+	colorEdit, colorPushes, pushes int
+	pieces                         []*edPiece
+	nextID                         int
+	sel                            int // selected piece id, or 0
 
 	tool   edTool
 	mat    uint16 // index into materials, for new pieces and the brush
@@ -259,7 +268,8 @@ func newEditor(surf *clothing.Surface, path string) (*editor, error) {
 	e := &editor{path: path, edge: clothing.DefaultEdge, brush: defBrush, nextID: 1, scale: 900, redraw: true, gdrag: -1}
 	e.name = strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
 	e.setSurface(surf)
-	e.materials = []string{clothing.Nylon, clothing.Leather, clothing.BodyPaint}
+	e.materials = clothing.DefaultMaterials(clothing.MaterialKinds...)
+	e.colorEdit = -1
 	p, err := clothing.LoadGarment(path)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
@@ -284,10 +294,8 @@ func (e *editor) load(p *clothing.Pattern) error {
 	e.materials = slices.Clone(p.Materials)
 	e.guides = slices.Clone(p.Guides)
 	e.paint = clonePaint(p.Paint)
-	for _, m := range []string{clothing.Nylon, clothing.Leather, clothing.BodyPaint} {
-		if !slices.Contains(e.materials, m) {
-			e.materials = append(e.materials, m)
-		}
+	for _, k := range clothing.MaterialKinds {
+		e.materialIndex(clothing.DefaultMaterial(k))
 	}
 	for i := range p.Pieces {
 		pc := p.Pieces[i]
@@ -358,17 +366,66 @@ func (e *editor) setSurface(s *clothing.Surface) {
 	e.redraw = true
 }
 
-// pattern is the garment as authored, for conforming and saving.
+// pattern is the garment as authored, for conforming and saving: with
+// only the materials its triangles use.
 func (e *editor) pattern() *clothing.Pattern {
-	p := &clothing.Pattern{Name: e.name, Skin: e.surf.Name, Materials: slices.Clone(e.materials), Guides: slices.Clone(e.guides), Paint: clonePaint(e.paint)}
+	p := &clothing.Pattern{Name: e.name, Skin: e.surf.Name, Guides: slices.Clone(e.guides), Paint: clonePaint(e.paint)}
+	remap := make([]int, len(e.materials))
+	for i := range remap {
+		remap[i] = -1
+	}
 	for i, ep := range e.pieces {
 		pc := *ep.clone().pc
 		if pc.Name == "" {
 			pc.Name = fmt.Sprintf("piece %d", i+1)
 		}
+		for ti, m := range pc.TriMat {
+			if remap[m] < 0 {
+				remap[m] = len(p.Materials)
+				p.Materials = append(p.Materials, e.materials[m])
+			}
+			pc.TriMat[ti] = uint16(remap[m])
+		}
 		p.Pieces = append(p.Pieces, pc)
 	}
 	return p
+}
+
+// materialIndex returns m's index in e.materials, adding it if it is
+// new.
+func (e *editor) materialIndex(m clothing.Material) uint16 {
+	if i := slices.Index(e.materials, m); i >= 0 {
+		return uint16(i)
+	}
+	e.materials = append(e.materials, m)
+	return uint16(len(e.materials) - 1)
+}
+
+// materialName names material i: its kind, and its colour if it is not
+// the kind's usual one.
+func (e *editor) materialName(i uint16) string {
+	m := e.materials[i]
+	name := materialLabel(m.Kind)
+	if m != clothing.DefaultMaterial(m.Kind) {
+		name += " " + imui.Hex(toSRGB(m.Color))
+	}
+	return name
+}
+
+// withKind is material i as kind: in kind's usual colour if i is in its
+// own kind's usual colour, otherwise keeping its colour.
+func (e *editor) withKind(i uint16, kind string) uint16 {
+	m := e.materials[i]
+	if m == clothing.DefaultMaterial(m.Kind) {
+		return e.materialIndex(clothing.DefaultMaterial(kind))
+	}
+	return e.materialIndex(clothing.Material{Kind: kind, Color: m.Color})
+}
+
+// nextKind is the kind after kind in the editor's order.
+func nextKind(kind string) string {
+	ks := clothing.MaterialKinds
+	return ks[(slices.Index(ks, kind)+1)%len(ks)]
 }
 
 // save writes the garment to its file.
@@ -397,7 +454,7 @@ func (e *editor) piece(id int) *edPiece {
 
 // snapshot captures the state for undo.
 func (e *editor) snapshot() *edSnapshot {
-	s := &edSnapshot{nextID: e.nextID, guides: slices.Clone(e.guides), paint: clonePaint(e.paint)}
+	s := &edSnapshot{nextID: e.nextID, guides: slices.Clone(e.guides), paint: clonePaint(e.paint), materials: slices.Clone(e.materials)}
 	for _, p := range e.pieces {
 		s.pieces = append(s.pieces, p.clone())
 	}
@@ -410,6 +467,8 @@ func (e *editor) restore(s *edSnapshot) {
 		e.pieces = append(e.pieces, p.clone())
 	}
 	e.nextID = s.nextID
+	e.materials = slices.Clone(s.materials)
+	e.colorEdit = -1
 	e.partners = nil
 	e.guides = slices.Clone(s.guides)
 	e.paint = clonePaint(s.paint)
@@ -423,6 +482,7 @@ func (e *editor) restore(s *edSnapshot) {
 
 // pushUndo records s, the state before an edit.
 func (e *editor) pushUndo(s *edSnapshot) {
+	e.pushes++
 	e.undo = append(e.undo, s)
 	if len(e.undo) > maxUndo {
 		e.undo = e.undo[1:]
@@ -538,11 +598,11 @@ func (e *editor) setTool(t edTool) {
 	e.redraw = true
 }
 
-// cycleMaterial picks the next material; in the edit tool it also gives
-// it to the whole selected piece.
+// cycleMaterial picks the next kind of material; in the edit tool it
+// also gives it to the whole selected piece.
 func (e *editor) cycleMaterial() {
-	e.mat = (e.mat + 1) % uint16(len(e.materials))
-	e.msg = "material " + e.materials[e.mat]
+	e.mat = e.withKind(e.mat, nextKind(e.materials[e.mat].Kind))
+	e.msg = "material " + e.materialName(e.mat)
 	if p := e.piece(e.sel); p != nil && e.tool == toolEdit {
 		before := e.snapshot()
 		p.mat = e.mat
@@ -557,7 +617,7 @@ func (e *editor) cycleMaterial() {
 		}
 		e.pushUndo(before)
 		e.commit()
-		e.msg = fmt.Sprintf("piece %d is %s", p.id, e.materials[e.mat])
+		e.msg = fmt.Sprintf("piece %d is %s", p.id, e.materialName(e.mat))
 	}
 	e.redraw = true
 }
@@ -1993,7 +2053,7 @@ func (e *editor) statusLines(compile string) []string {
 	}
 	sel := "none"
 	if p := e.piece(e.sel); p != nil {
-		sel = fmt.Sprintf("piece %d, %s, %d triangles", p.id, e.materials[p.mat], len(p.pc.Tris))
+		sel = fmt.Sprintf("piece %d, %s, %d triangles", p.id, e.materialName(p.mat), len(p.pc.Tris))
 		if p.twin != 0 {
 			sel += fmt.Sprintf(", mirrored by piece %d", p.twin)
 		}
@@ -2045,7 +2105,7 @@ func (e *editor) statusLines(compile string) []string {
 			"  In mirror mode the mirror image's region follows",
 			"  Esc or right-click deselects")
 		if p, tris := e.selectedRegion(); p != nil {
-			lines = append(lines, fmt.Sprintf("  Selected: a region of piece %d, %s, %d triangles", p.id, e.materials[p.pc.TriMat[tris[0]]], len(tris)))
+			lines = append(lines, fmt.Sprintf("  Selected: a region of piece %d, %s, %d triangles", p.id, e.materialName(p.pc.TriMat[tris[0]]), len(tris)))
 		}
 	case toolStitch:
 		lines = append(lines,
@@ -2097,7 +2157,7 @@ func (e *editor) statusLines(compile string) []string {
 		"  P  paint",
 		"  Tab  next tool",
 		"Settings (also on the Clothing tab):",
-		"  M  material: "+e.materials[e.mat],
+		"  M  material: "+e.materialName(e.mat),
 		"  , and .  triangle size: "+cm(e.edge),
 		"  [ and ]  brush size: "+brush,
 		"  T  relax brush paints single triangles: "+onOff(e.single),

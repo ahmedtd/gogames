@@ -42,7 +42,7 @@ import (
 // its element size without padding, which the format does not allow.
 const (
 	GarmentFormat  = "gogames-garment"
-	GarmentVersion = 1
+	GarmentVersion = 2
 	GarmentExt     = ".garment"
 )
 
@@ -68,7 +68,7 @@ var dtypeSize = map[string]int{"F64": 8, "F32": 4, "I32": 4, "U16": 2, "U8": 1, 
 type garmentMeta struct {
 	Name      string       `json:"name"`
 	Skin      string       `json:"skin,omitempty"`
-	Materials []string     `json:"materials"`
+	Materials []Material   `json:"materials"`
 	Pieces    []pieceMeta  `json:"pieces"`
 	Paint     []strokeMeta `json:"paint,omitempty"`
 	Guides    []Guide      `json:"guides,omitempty"`
@@ -115,7 +115,7 @@ func WriteGarment(w io.Writer, p *Pattern) error {
 	}
 	meta := garmentMeta{Name: p.Name, Skin: p.Skin, Materials: p.Materials, Guides: p.Guides}
 	if meta.Materials == nil {
-		meta.Materials = []string{}
+		meta.Materials = []Material{}
 	}
 	meta.Pieces = []pieceMeta{}
 	var ts []tensor

@@ -99,7 +99,7 @@ These are measured facts that shape the design:
 lib/clothing/          pure Go, no GPU; all the geometry, unit-tested
   pattern.go           Pattern, Piece, Material refs, StitchEdge, Decoration
   format.go            garment file: JSON header + binary tensors (safetensors-style)
-  materials.go         material table (body paint, nylon, leather) and their parameters
+  materials.go         material table (body paint, nylon, leather, canvas) and their parameters
   surface.go           the skin as a fitting surface: hm08 body or a replacement skin;
                        triangles, UV weld, seam pairing, mirror map, locator, influences
   conform.go           conform step: cut body triangles by hard edges → Garment topology
@@ -165,9 +165,11 @@ The header maps each tensor name to `{"dtype", "shape", "data_offsets"}`.
 `data_offsets` are relative to the data buffer, and all data is
 little-endian. The format allows only strings in `__metadata__`, so it
 holds:
-- `"format": "gogames-garment"` and `"version": "1"`;
+- `"format": "gogames-garment"` and `"version": "2"`;
 - `"garment"`: a JSON document with everything that isn't an array: the
-  name, the authoring skin, the material list, piece names, decorations
+  name, the authoring skin, the material list (each a kind and a linear
+  RGB colour, `{"kind": "canvas", "color": [r, g, b]}`; version 1 had bare
+  names), piece names, decorations
   (kind, UV point, size), paint stroke settings and guides (kind, bone, how
   far along it, offset, normal, lock group).
 
@@ -762,8 +764,11 @@ As built:
     so older files painted per triangle come in one material per region.
   - A mirrored twin takes the materials of the regions at its mirror
     image, not the material for new pieces.
-  - The material's parameters (leather thickness, grain, colour) are to
-    join the buttons as controls for the selected region.
+  - The buttons choose the region's kind; a colour picker under them its
+    colour (see [materials-library.md](materials-library.md)). The
+    pattern's materials are kind-and-colour pairs, so regions of one kind
+    can differ in colour. Other parameters (leather thickness, grain) may
+    join them later.
 
 Not yet: a file name prompt (the file is the
 `-edit` path); stage caching in the compile loop (there is one stage so

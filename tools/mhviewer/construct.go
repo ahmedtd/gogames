@@ -326,8 +326,8 @@ func (v *viewer) clothingTab(ui *imui.Context) {
 	v.paintSettings(ui)
 }
 
-// materialBar has buttons choosing the material of the region selected
-// with the material tool.
+// materialBar has buttons choosing the kind of material of the region
+// selected with the material tool, and its colour.
 func (v *viewer) materialBar(ui *imui.Context) {
 	ui.SeparatorText("Material of the selected region")
 	e := v.con.ed
@@ -340,13 +340,21 @@ func (v *viewer) materialBar(ui *imui.Context) {
 		return
 	}
 	ui.PushID("material")
+	m := e.materials[cur]
 	ui.BeginFlow()
-	for i, m := range e.materials {
-		if ui.ToggleButton(materialLabel(m), i == cur) {
-			e.setRegionMaterial(uint16(i))
+	for _, k := range clothing.MaterialKinds {
+		if ui.ToggleButton(materialLabel(k), k == m.Kind) {
+			e.setRegionKind(k)
 		}
 	}
 	ui.EndFlow()
+	col := toSRGB(m.Color)
+	if ui.ColorEdit("Colour", &col) {
+		e.setRegionColor(toLinear(col))
+	}
+	if def := clothing.DefaultMaterial(m.Kind); m.Color != def.Color && ui.Button("Usual colour") {
+		e.setRegionColor(def.Color)
+	}
 	ui.PopID()
 }
 

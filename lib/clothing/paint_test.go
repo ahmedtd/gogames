@@ -68,10 +68,10 @@ func TestPaintPieces(t *testing.T) {
 			Relax:  []bool{false, false},
 		}
 	}
-	p := &Pattern{Materials: []string{BodyPaint, Leather}, Pieces: []Piece{sq(0.2, 0.2, 0.2, 0), sq(0.6, 0.6, 0.2, 1)}}
+	p := &Pattern{Materials: DefaultMaterials(BodyPaint, Leather), Pieces: []Piece{sq(0.2, 0.2, 0.2, 0), sq(0.6, 0.6, 0.2, 1)}}
 	l := NewPaintLayer(200)
 	l.Add(p)
-	spec, _ := Material(BodyPaint)
+	spec, _ := MaterialKind(BodyPaint)
 	// Solid along the shared diagonal: the triangles' half-covered texels
 	// there add up.
 	for i := 1; i < 20; i++ {

@@ -32,7 +32,7 @@ type Point struct {
 // puts it on the garment as fitted, so it follows relaxation, morphs and
 // posing.
 type DressPart struct {
-	// Kind is a material name, Thread or Metal.
+	// Kind is a material kind, Thread or Metal.
 	Kind string
 	// Color is linear RGB.
 	Color  [3]float64
@@ -183,8 +183,8 @@ func (g *Garment) Dress() *Dressing {
 	}
 	b := &dresser{g: g, grid: newUVGrid(g.UVs, g.TriUVs)}
 	b.specs = make([]MaterialSpec, len(g.Materials))
-	for i, name := range g.Materials {
-		b.specs[i], _ = Material(name)
+	for i, mat := range g.Materials {
+		b.specs[i], _ = mat.Spec()
 	}
 	cloth := make([]int, len(g.Materials)) // material -> part, or -1
 	for mi, sp := range b.specs {

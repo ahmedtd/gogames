@@ -19,7 +19,7 @@ import (
 type Garment struct {
 	Name      string
 	Surface   *Surface
-	Materials []string
+	Materials []Material
 
 	// Embed places each vertex on the surface; Influences are its bone
 	// weights, blended from the surface's.
@@ -149,10 +149,10 @@ func flatten(p *Pattern) (*flatPattern, error) {
 		return id
 	}
 	geom := make([]bool, len(p.Materials))
-	for i, name := range p.Materials {
-		m, ok := Material(name)
+	for i, mat := range p.Materials {
+		m, ok := mat.Spec()
 		if !ok {
-			return nil, fmt.Errorf("unknown material %q", name)
+			return nil, fmt.Errorf("unknown material %q", mat.Kind)
 		}
 		geom[i] = m.Geometry
 	}
@@ -621,8 +621,8 @@ func (c *conformer) build(g *Garment) error {
 		return id, u
 	}
 	opaque := make([]bool, len(g.Materials))
-	for i, name := range g.Materials {
-		m, _ := Material(name)
+	for i, mat := range g.Materials {
+		m, _ := mat.Spec()
 		opaque[i] = m.Opaque
 	}
 	emit := func(ti int32, keys [3]pkey, uvs [3][2]float64) bool {
