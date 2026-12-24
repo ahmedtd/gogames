@@ -525,14 +525,28 @@ skinning. Conform keeps the pattern's stitched edges (as UV segments) and
 decorations on the `Garment` for it.
 
 - **Parts:** one per geometry material, then the thread of each material
-  with stitches, then one per trim style (kind `lace`), then the
+  with stitches, then one per trim style (kind `lace` or `frill`), then the
   decorations by kind (`rivet`, `brad`, `eyelet`) and the eyelets' holes,
   then one per lacing (kind `cord` or `ribbon`).
 - **Trims:** trimmed segments are joined into lines like stitches and
   measured the same way. Each line gets a strip of three rows: inside the
-  edge, on it, and out past it in the tangent plane. A point's `Frame`
-  names two garment vertices whose chord sets the in-plane direction, so
-  the strip stays flat where the hem turns.
+  edge, on it, and out past it in the tangent plane. A trim is sewn to
+  the cloth's inside: the inner row lies 2 mm in and 0.4 mm under the
+  cloth, the edge row level with its inner face (under a thick
+  material's rim), and the row past it 2 mm up, lifted further if, at
+  rest, it would come within that of the skin or cloth under it
+  (`TestTrimSewnUnder`). A point's `Frame` names two garment vertices
+  whose chord sets the in-plane direction, so the strip stays flat where
+  the hem turns. Frames are taken every 6 mm and blended (`Frame2`,
+  `Mix`), and a point with one lifts along the mean of its own normal and
+  its frame vertices'.
+- **Frills:** a trim kind whose spec has a `Gather` is a gathered strip.
+  Its folds are sampled along the line as a gathered edge's are, its rows
+  five a fold apart, with a fourth point halfway out. Past the edge,
+  points lift along the garment's normal: the seam's small folds (shaded
+  by the shader from the strip's fold-phase UVs) fade out while waves
+  twice as wide and deep take over at the free edge, which also flares
+  off the body by a noisy fraction of the width (`TestDressFrill`).
 - **Gathers:** each gathered line (its segments chained) makes a field
   over the cloth on its left: folds running back from it, about the
   material's `GatherSpec.Pitch` apart (cotton 12 mm, varied by noise

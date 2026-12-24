@@ -213,6 +213,11 @@ func garmentMaterial(p *clothing.DressPart) material {
 		mat.wrap, mat.spec, mat.shininess = 0.4, 0.05, 8
 		spec, _ := clothing.TrimKind(p.Kind)
 		mat.lace, mat.laceRepeat = true, float32(spec.Repeat)
+	case clothing.Frill:
+		// Cotton like the blouse's, its folds shaded like a gather's.
+		mat.wrap, mat.spec, mat.shininess = 0.35, 0.05, 10
+		spec, _ := clothing.TrimKind(p.Kind)
+		mat.grain, mat.grainScale, mat.gather = 1, float32(spec.Gather.Pitch), true
 	case clothing.Metal:
 		mat.wrap, mat.spec, mat.shininess = 0, 1.4, 90
 	case clothing.Hole:

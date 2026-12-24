@@ -180,6 +180,17 @@ func (b *dresser) lace(l Lacing, p *DressPart) int {
 	return skipped
 }
 
+// restPose sets b.rest and b.restN, the garment on the unmorphed skin
+// with d's gathers displaced, if they aren't yet.
+func (b *dresser) restPose(d *Dressing) {
+	if b.rest != nil {
+		return
+	}
+	b.rest = b.g.Fit(b.g.Surface.Rest)
+	d.Displace(b.rest)
+	b.restN = d.Normals(b.rest)
+}
+
 // restAt is the rest-pose position and normal of the blend of garment
 // vertices v (weights w) and v2 (weights w2), as Place blends them.
 func (b *dresser) restAt(v [3]int32, w [3]float64, v2 [3]int32, w2 [3]float64) (mh.V3, mh.V3) {

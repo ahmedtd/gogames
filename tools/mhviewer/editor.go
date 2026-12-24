@@ -2228,10 +2228,10 @@ func (e *editor) statusLines(compile string) []string {
 			"  Stitched edges get thread on the body, and a raised seam where two pieces meet")
 	case toolTrim:
 		lines = append(lines,
-			"  Click a piece's free edge to put the trim on it (lace, set on the Clothing tab); click edges with it to take it off, or right-click",
+			"  Click a piece's free edge to put the trim on it (lace or a frill, set on the Clothing tab); click edges with it to take it off, or right-click",
 			"  A click takes the edges running on from the one clicked, up to a corner; Ctrl+click takes the one edge",
 			"  The clicked edges stay selected: the Clothing tab's settings change their trim; Esc deselects",
-			"  Lace stands past the edge, flat, as the cloth would go on")
+			"  Lace stands past the edge, flat, as the cloth would go on; a frill is gathered cloth, waving and flaring at its free edge")
 		if q, run, k := e.selectedTrim(); q != nil {
 			lines = append(lines, fmt.Sprintf("  Selected: %d edges of piece %d, %s", len(run), q.id, trimName(e.trims[k])))
 		}

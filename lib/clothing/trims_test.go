@@ -152,3 +152,100 @@ func TestValidateTrims(t *testing.T) {
 		}
 	}
 }
+
+// TestDressFrill: a frill is rows of four points, fine enough to hold its
+// folds; past the edge it waves, deeper at its free edge than at the
+// seam, and flares off the body; its UVs carry the folds' phase.
+func TestDressFrill(t *testing.T) {
+	_, ss := testSurfaces(t)
+	s := ss["female"]
+	p := laceTop(s, [3]float64{})
+	p.Trims = []Trim{DefaultTrim(Frill)}
+	g, err := Conform(p, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := g.Dress()
+	i := slices.IndexFunc(d.Parts, func(p DressPart) bool { return p.Kind == Frill })
+	if i < 0 {
+		t.Fatal("no frill part")
+	}
+	f := d.Parts[i]
+	spec, _ := TrimKind(Frill)
+	if len(f.Points)%4 != 0 {
+		t.Fatalf("%d frill points, not rows of 4", len(f.Points))
+	}
+	rows := len(f.Points) / 4
+	verts := g.Fit(s.Rest)
+	x := f.Place(verts, d.Normals(verts))
+	// Rows about a fifth of the closest fold spacing apart.
+	gap := 0.0
+	for r := 1; r < rows; r++ {
+		gap = max(gap, x[4*r+1].Sub(x[4*r-3]).Len())
+	}
+	if want := spec.Gather.Pitch / frillRows * 1.5; gap > want {
+		t.Errorf("rows up to %.1f mm apart, want under %.1f", gap*1000, want*1000)
+	}
+	// The lifts: the seam's least, the free edge's waving most.
+	spread := func(k int) float64 {
+		lo, hi := math.Inf(1), math.Inf(-1)
+		for r := range rows {
+			l := f.Points[4*r+k].Lift
+			lo, hi = min(lo, l), max(hi, l)
+		}
+		return hi - lo
+	}
+	seam, free := spread(1), spread(3)
+	if free <= 2*seam || free < 0.004 {
+		t.Errorf("lift spread %.1f mm at the seam, %.1f mm at the free edge", seam*1000, free*1000)
+	}
+	// Phase along the edge: increasing, a fold per fold spacing.
+	last := f.UVs[4*(rows-1)][0]
+	for r := 1; r < rows; r++ {
+		if f.UVs[4*r][0] < f.UVs[4*r-4][0] {
+			t.Fatalf("phase falls at row %d", r)
+		}
+	}
+	t.Logf("%d rows, %.0f folds, lift spread %.1f / %.1f mm", rows, last, seam*1000, free*1000)
+	if last < 10 {
+		t.Errorf("only %.0f folds", last)
+	}
+}
+
+// TestTrimSewnUnder: a trim is sewn to the cloth's inside. On leather its
+// sewn-on row lies under the cloth and it comes out from under the edge,
+// below the rim, not from the outer face; past the edge it clears the
+// skin.
+func TestTrimSewnUnder(t *testing.T) {
+	_, ss := testSurfaces(t)
+	s := ss["female"]
+	leather, _ := MaterialKind(Leather)
+	for _, kind := range TrimKinds {
+		p := laceTop(s, [3]float64{})
+		p.Materials = DefaultMaterials(Leather)
+		p.Trims = []Trim{DefaultTrim(kind)}
+		g, err := Conform(p, s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d := g.Dress()
+		i := slices.IndexFunc(d.Parts, func(p DressPart) bool { return p.Kind == kind })
+		if i < 0 {
+			t.Fatalf("no %s part", kind)
+		}
+		tp := d.Parts[i]
+		per := 3
+		if kind == Frill {
+			per = 4
+		}
+		for r := 0; r < len(tp.Points)/per; r++ {
+			inner, edge := tp.Points[per*r], tp.Points[per*r+1]
+			if inner.Lift >= 0 || edge.Lift >= leather.Thickness/2 {
+				t.Fatalf("%s row %d: sewn row lifts %.2f mm, edge %.2f mm, on leather %.1f mm thick", kind, r, inner.Lift*1000, edge.Lift*1000, leather.Thickness*1000)
+			}
+			if out := tp.Points[per*r+per-1]; out.Lift < trimLift {
+				t.Fatalf("%s row %d: free edge lifts %.2f mm", kind, r, out.Lift*1000)
+			}
+		}
+	}
+}

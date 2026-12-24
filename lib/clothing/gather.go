@@ -128,6 +128,18 @@ func sampleGather(sl *stitchLine, ga Gather, spec GatherSpec, seed uint32) gathe
 	return gl
 }
 
+// atArc is l's fold phase and depth at arc length s.
+func (l *gatherLine) atArc(s float64) (phase, depth float64) {
+	n := len(l.arc) - 1
+	if n < 1 {
+		return 0, l.depth[0]
+	}
+	x := min(max(s/l.arc[n]*float64(n), 0), float64(n))
+	k := min(int(x), n-1)
+	t := x - float64(k)
+	return l.phase[k] + (l.phase[k+1]-l.phase[k])*t, l.depth[k] + (l.depth[k+1]-l.depth[k])*t
+}
+
 // nearest finds the point of l nearest uv: its sample segment k, how far
 // along it, and the UV distance.
 func (l *gatherLine) nearest(uv [2]float64) (int, float64, float64) {

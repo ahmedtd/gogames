@@ -156,8 +156,39 @@ Each step ends with tests passing and a capture.
      - The loft is a push per vertex scaled by its squared edge lengths,
        so the shape depends a little on the mesh: lifts vary between
        neighbours where the cut leaves uneven triangles.
-5. **Frill trim.** (next) A trim kind that is a gathered strip, reusing step 4's
-   folds.
+5. **Frill trim.** Done.
+   - `frill`, a second trim kind (the trim tool's kind buttons): a strip
+     of fine cotton, 3 cm wide by default, 15% of it sewn onto the cloth.
+     `TrimSpec` gains `Gather` (folds 10 mm apart, 40% varied), `Fullness`
+     (2) and `Flare` (0.25 of the width past the edge).
+   - Reusing step 4: the folds' phase and depth come from the same
+     sampler as a gathered edge's (`sampleGather`). The rows are close
+     enough to hold them (five a fold, so about 1.2 mm apart, where lace
+     has one every 6 mm), with a fourth point halfway out. Small folds at
+     the seam open out into waves twice as wide and deep at the free
+     edge. The free edge also flares off the body, by an amount that
+     varies with noise along it. The strip's UVs are a gathered
+     material's (fold phase, depth), so the shader shades the small
+     folds; the waves are in the geometry.
+   - Limits:
+     - The fullness, fold spacing and flare are the kind's, not settable
+       per trim yet (the trim's settings are colour and width).
+     - A frill has five times the rows of lace (one every 1.2 mm of
+       edge): fine for a neckline, costly round a long skirt hem.
+     - The waves lift along the garment's normal only, so the free edge
+       doesn't move sideways; and a frill doesn't hang under gravity.
+     - Where two lines end together (a seam where the pattern wraps
+       round, as at a neckline's back), the waves and flare taper to
+       nothing over a fold, so the ends meet flat, at an angle.
+   - Every trim is sewn to the cloth's inside: its sewn-on row lies 2 mm
+     in, just under the cloth, and it comes out from under the edge level
+     with the cloth's inner face, so on leather or canvas the rim shows
+     above it. Past the edge it is lifted 2 mm (was 0.8) and, at rest, clear
+     of the skin or cloth under it. Its outward direction is taken from
+     garment vertices on the hem every 6 mm and blended between, and it
+     lifts along the mean of its own normal and those vertices': a frill's
+     close rows otherwise showed each switch of vertices, and the noise
+     of the slivers a cut leaves along a hem, as tears.
 
 ## Open points
 

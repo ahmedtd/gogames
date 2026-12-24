@@ -22,18 +22,23 @@ const (
 // triangle V as fitted: along its edge V[0]-V[1], and across it. Rigid
 // parts (decorations) use it, so they keep their shape on every body,
 // where points placed by UV stretch with the skin. If Frame's vertices
-// differ, the frame is along Frame[0]-Frame[1] instead.
+// differ, the frame is along Frame[0]-Frame[1] instead; with Mix set, it
+// turns that far towards Frame2[0]-Frame2[1], so a run of points can
+// turn smoothly between frames. A point with a frame lifts along the
+// mean of its own normal and its frame vertices'.
 //
 // V2 and W2 add more vertices to the sum: a lacing's span blends the
 // points at its two eyelets, which may be in different triangles.
 type Point struct {
-	V     [3]int32
-	W     [3]float64
-	V2    [3]int32
-	W2    [3]float64
-	Lift  float64
-	Off   [2]float64
-	Frame [2]int32
+	V      [3]int32
+	W      [3]float64
+	V2     [3]int32
+	W2     [3]float64
+	Lift   float64
+	Off    [2]float64
+	Frame  [2]int32
+	Frame2 [2]int32
+	Mix    float64
 }
 
 // DressPart is one mesh drawn for a garment. Its topology is fixed; Place
@@ -183,6 +188,17 @@ func (p *DressPart) Place(verts, normals []mh.V3) []mh.V3 {
 				n = n.Add(normals[v].Scale(w))
 			}
 		}
+		if q.Frame[0] != q.Frame[1] {
+			// A frame's vertices are spread along a hem: their normals
+			// are steadier than those of the slivers a cut leaves on it,
+			// but tilted where it curves, so the two are averaged.
+			f := normals[q.Frame[0]].Add(normals[q.Frame[1]])
+			if q.Mix > 0 {
+				f2 := normals[q.Frame2[0]].Add(normals[q.Frame2[1]])
+				f = f.Scale(1 - q.Mix).Add(f2.Scale(q.Mix))
+			}
+			n = n.Normalize().Add(f.Normalize())
+		}
 		if l := n.Len(); l > 0 {
 			n = n.Scale(1 / l)
 		}
@@ -193,6 +209,11 @@ func (p *DressPart) Place(verts, normals []mh.V3) []mh.V3 {
 				e1 = verts[q.Frame[1]].Sub(verts[q.Frame[0]])
 			}
 			e1 = e1.Sub(n.Scale(e1.Dot(n))).Normalize()
+			if q.Mix > 0 {
+				f := verts[q.Frame2[1]].Sub(verts[q.Frame2[0]])
+				f = f.Sub(n.Scale(f.Dot(n))).Normalize()
+				e1 = e1.Scale(1 - q.Mix).Add(f.Scale(q.Mix)).Normalize()
+			}
 			e2 := n.Cross(e1)
 			x = x.Add(e1.Scale(q.Off[0])).Add(e2.Scale(q.Off[1]))
 		}
@@ -268,8 +289,9 @@ func (g *Garment) Dress() *Dressing {
 				}
 			}
 			p := DressPart{Kind: tr.Kind, Color: tr.Color}
-			for _, l := range trimLines(segs) {
-				b.trim(l, tr, spec, &p)
+			b.restPose(d)
+			for li, l := range trimLines(segs) {
+				b.trim(l, tr, spec, &p, uint32(ti*1009+li+7))
 			}
 			if len(p.Faces) > 0 {
 				d.Parts = append(d.Parts, p)
@@ -298,9 +320,7 @@ func (g *Garment) Dress() *Dressing {
 		}
 	}
 	if len(g.Laces) > 0 {
-		b.rest = g.Fit(g.Surface.Rest)
-		d.Displace(b.rest)
-		b.restN = d.Normals(b.rest)
+		b.restPose(d)
 		for _, l := range g.Laces {
 			if _, ok := LacingKind(l.Kind); !ok {
 				continue
