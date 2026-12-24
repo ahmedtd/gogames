@@ -158,7 +158,7 @@ func (v *viewer) handleConstructInput(ms *input.MouseState, kb *input.KeyboardSt
 		alt:          kb.Modifier(input.ModAlt),
 	}
 	took := false
-	usesRight := e.tool == toolRelax || e.tool == toolMaterial || e.tool == toolDecor || e.tool == toolGuide || e.tool == toolPaint
+	usesRight := e.tool == toolRelax || e.tool == toolMaterial || e.tool == toolDecor || e.tool == toolGuide || e.tool == toolPaint || e.tool == toolTrim
 	switch {
 	case c.pan:
 		c.view.pan(float64(dx), float64(dy))
@@ -226,6 +226,8 @@ func (v *viewer) editorKeys(kb *input.KeyboardState) {
 		e.setTool(toolGuide)
 	case kb.JustPressed(input.KeyP):
 		e.setTool(toolPaint)
+	case kb.JustPressed(input.KeyB):
+		e.setTool(toolTrim)
 	case e.tool == toolPaint && kb.JustPressed(input.KeyM):
 		e.cyclePaintColor()
 	case e.tool == toolPaint && kb.JustPressed(input.KeyO):
@@ -323,6 +325,7 @@ func (v *viewer) clothingTab(ui *imui.Context) {
 	}
 	ui.SetItemTooltip("Ctrl+S")
 	v.materialBar(ui)
+	v.trimSettings(ui)
 	v.paintSettings(ui)
 }
 
@@ -354,6 +357,52 @@ func (v *viewer) materialBar(ui *imui.Context) {
 	}
 	if def := clothing.DefaultMaterial(m.Kind); m.Color != def.Color && ui.Button("Usual colour") {
 		e.setRegionColor(def.Color)
+	}
+	ui.PopID()
+}
+
+// trimSettings choose the trim tool's trim: its kind, colour and width,
+// which the selected trimmed edges take too.
+func (v *viewer) trimSettings(ui *imui.Context) {
+	e := v.con.ed
+	ui.SeparatorText("Trim")
+	ui.PushID("trim")
+	t := e.trim
+	if q, _, k := e.selectedTrim(); q != nil {
+		t = e.trims[k]
+	}
+	ui.BeginFlow()
+	for _, k := range clothing.TrimKinds {
+		if ui.ToggleButton(capitalize(k), k == t.Kind) && k != t.Kind {
+			n := clothing.DefaultTrim(k)
+			if t.Color != clothing.DefaultTrim(t.Kind).Color {
+				n.Color = t.Color
+			}
+			e.setTrim(n)
+		}
+	}
+	ui.EndFlow()
+	col := toSRGB(t.Color)
+	if ui.ColorEdit("Colour", &col) {
+		t.Color = toLinear(col)
+		e.setTrim(t)
+	}
+	def := clothing.DefaultTrim(t.Kind)
+	if t.Color != def.Color && ui.Button("Usual colour") {
+		t.Color = def.Color
+		e.setTrim(t)
+	}
+	cm := t.Width * 100
+	if ui.Slider("Width", &cm, 0.5, 100*clothing.MaxTrimWidth, imui.SliderOpts{
+		Default: def.Width * 100, Snap: 0.02, Reset: def.Width * 100,
+		Format: func(x float64) string { return fmt.Sprintf("%.1f cm", x) },
+		Bright: t.Width != def.Width,
+	}) {
+		t.Width = math.Round(cm*10) / 1000
+		e.setTrim(t)
+	}
+	if e.tool != toolTrim {
+		ui.TextWrappedColored(ui.Style.Colors.TextDim, "Put it on edges with the trim tool (B)")
 	}
 	ui.PopID()
 }

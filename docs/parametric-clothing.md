@@ -130,6 +130,7 @@ type Pattern struct {
     Skin   string          // skin it was authored on, e.g. "female_generic_..."; informational
     Pieces []Piece
     Paint  []PaintStroke   // freehand body paint, rasterized in UV
+    Trims  []Trim          // trim styles: kind ("lace"), colour, width
 }
 
 type Piece struct {
@@ -140,6 +141,7 @@ type Piece struct {
     Relax    []bool        // per triangle: allowed to lift off the skin
     Stitched [][2]int32    // edges (vertex pairs) marked stitched
     Bare     [][2]int32    // stitched edges with no thread on this piece's side
+    Trimmed  []TrimmedEdge // border edges with a trim, an index into Trims
     Decor    []Decoration  // rivets etc. at a UV point
 }
 ```
@@ -165,11 +167,12 @@ The header maps each tensor name to `{"dtype", "shape", "data_offsets"}`.
 `data_offsets` are relative to the data buffer, and all data is
 little-endian. The format allows only strings in `__metadata__`, so it
 holds:
-- `"format": "gogames-garment"` and `"version": "2"`;
+- `"format": "gogames-garment"` and `"version": "3"`;
 - `"garment"`: a JSON document with everything that isn't an array: the
   name, the authoring skin, the material list (each a kind and a linear
   RGB colour, `{"kind": "canvas", "color": [r, g, b]}`; version 1 had bare
-  names), piece names, decorations
+  names), the trim styles (kind, colour, width; new in version 3), piece
+  names, decorations
   (kind, UV point, size), paint stroke settings and guides (kind, bone, how
   far along it, offset, normal, lock group).
 
@@ -184,6 +187,7 @@ Tensors, for piece *i* and paint stroke *j*:
 | `piece.i.stitched` | I32 | [k, 2] |
 | `piece.i.bare` | I32 | [b, 2], optional: stitched edges with no thread on their left (on a border edge, this piece's side, whichever way it runs) |
 | `piece.i.lines` | I32 | [l, 2], optional: the triangle edges along the piece's interior lines |
+| `piece.i.trimmed` | I32 | [t, 3], optional: trimmed border edges, each (a, b, trim style) |
 | `paint.j.points` | F64 | [p, 2] |
 
 The format forbids padding between tensors. Instead, tensors are written
@@ -502,7 +506,13 @@ skinning. Conform keeps the pattern's stitched edges (as UV segments) and
 decorations on the `Garment` for it.
 
 - **Parts:** one per geometry material, then the thread of each material
-  with stitches, then the decorations by kind (`rivet`, `brad`).
+  with stitches, then one per trim style (kind `lace`), then the
+  decorations by kind (`rivet`, `brad`).
+- **Trims:** trimmed segments are joined into lines like stitches and
+  measured the same way. Each line gets a strip of three rows: inside the
+  edge, on it, and out past it in the tangent plane. A point's `Frame`
+  names two garment vertices whose chord sets the in-plane direction, so
+  the strip stays flat where the hem turns.
 - **Thickness** (`MaterialSpec.Thickness`; leather 2.5 mm): an outer face
   lifted by the thickness, an inner face at the garment (reversed), and a
   rim of quads along every edge where the material ends (hems and joins
@@ -676,7 +686,8 @@ As built:
   point to every piece sharing that edge;
   Delete removes a point or the piece; M sets the selected piece's
   material), R relax brush, A materials (below), S stitch
-  (toggles an edge on every piece sharing it), D decor (rivets). `,`/`.`
+  (toggles an edge on every piece sharing it), D decor (rivets), G
+  guides, P paint, B trim (lace on free edges). `,`/`.`
   change the triangle size, `[`/`]` the brush radius, and both are also
   sliders on the panel's Clothing tab (they never morph the body). T makes
   the relax brush paint single triangles, highlighting the one under the
@@ -817,6 +828,11 @@ far); other equipped garments are drawn normally rather than dimmed.
     enclose) and set its material.
   - **Relax brush:** turn the relax flag on or off per triangle.
   - **Stitch:** click edges to mark them stitched.
+  - **Trim** (key B): click a free edge to put a lace trim on the run of
+    edges to the next corner (Ctrl+click: one edge). The Clothing tab sets
+    the trim's kind, colour and width. See
+    [materials-library.md](materials-library.md) for how lace is dressed
+    and drawn.
   - **Decor:** click to place a rivet or brad.
   - **Paint:** freehand body-paint strokes.
 - **Snapping:**

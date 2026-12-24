@@ -57,14 +57,31 @@ Each step ends with tests passing and a capture.
      weave is coarser and uneven so it reads at a normal viewing distance.
    - Follow-up (open): stiff cloth squashing soft tissue. See the open
      points.
-2. **Edge trim: lace.** (next)
-   - An edge option beside stitching, set on runs of edges as stitching
-     is (a click takes the run to the next corner, Ctrl+click one edge).
-     Each trim has a kind, a colour and a width.
-   - Geometry: a strip continuing the cloth past the edge, off the body.
-     Lace's openwork is an alpha-tested pattern in the shader (scallops
-     and holes), not geometry.
-3. **Eyelets and lacing.**
+2. **Edge trim: lace.** Done.
+   - `Pattern.Trims` holds trim styles: a kind (only `lace` so far), a
+     colour and a width (up to 10 cm). `Piece.Trimmed` lists the trimmed
+     border edges and their style. Format version 3.
+   - The trim tool (key B) works like the stitch tool: a click trims the
+     run of free edges to the next corner, Ctrl+click one edge, and a
+     click on an already-trimmed run or a right-click takes it off. Seams
+     between pieces can't be trimmed. The Clothing tab sets the kind,
+     colour and width, and restyles the selected run.
+   - Dressing: a strip per trimmed line. It starts just inside the edge
+     (an overlap of 15% of its width, 0.8 mm above the cloth) and stands
+     out past the edge in the body's tangent plane. The strip's direction
+     is a chord along the hem (12 mm each way), so it doesn't fold where
+     the hem turns.
+   - Lace's openwork is in the shader and alpha-tested: scalloped edge,
+     header with eyelets, flower motif, and a net that closes up in the
+     distance. The pattern repeats every 6 cm, rounded to a whole number
+     on a closed loop.
+   - The bodice example has lace along the bust band's top hem.
+   - Limit: the bodice's back top edge is where the band meets the
+     island border to the arm (the back halves are turned in UV; see the
+     design doc's "straight in UV on the back"). It isn't an outline edge,
+     so it can't be trimmed or stitched. Allowing trims on clipped island
+     borders, or a level-line edge tool, would fix it.
+3. **Eyelets and lacing.** (next)
    - An eyelet decoration: a metal ring with a hole (`DecorSpec` gains a
      hole).
    - A lace belongs to the pattern, as it can join pieces: a material

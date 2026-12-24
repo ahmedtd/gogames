@@ -60,6 +60,11 @@ type material struct {
 	// weave instead of leather's pebbles.
 	grain, grainScale float32
 	weave             bool
+	// lace cuts a lace trim's pattern out of the part, whose UVs are the
+	// trim's own (clothing.DressPart for a trim kind), repeating every
+	// laceRepeat widths along it.
+	lace       bool
+	laceRepeat float32
 	// sheer, for a see-through material, is its opacity seen straight
 	// on; 0 is opaque. Sheer meshes are drawn after the opaque ones,
 	// blended over them.
@@ -247,7 +252,11 @@ func (r *renderer) addMesh(label string, nverts int, indices []uint32, mat mater
 	}
 	m.ubuf = ubuf
 	var ub []byte
-	for _, x := range []float32{mat.tint[0], mat.tint[1], mat.tint[2], mat.tint[3], mat.alphaCutoff, mat.wrap, mat.spec, mat.shininess, mat.grain, mat.grainScale, mat.sheer, b2f(mat.weave)} {
+	pattern, scale := b2f(mat.weave), mat.grainScale
+	if mat.lace {
+		pattern, scale = 2, mat.laceRepeat
+	}
+	for _, x := range []float32{mat.tint[0], mat.tint[1], mat.tint[2], mat.tint[3], mat.alphaCutoff, mat.wrap, mat.spec, mat.shininess, mat.grain, scale, mat.sheer, pattern} {
 		ub = binary.LittleEndian.AppendUint32(ub, math.Float32bits(x))
 	}
 	if err := r.queue.WriteBuffer(ubuf, 0, ub); err != nil {

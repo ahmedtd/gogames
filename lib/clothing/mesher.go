@@ -21,6 +21,9 @@ type Outline struct {
 	// Bare marks stitched edges whose thread does not show on this
 	// piece's side. It may be nil: thread on every stitched edge.
 	Bare []bool
+	// Trim gives each edge's trim: 0 for none, k for the pattern's trim
+	// k-1. It may be nil: no trim.
+	Trim []uint16
 	// Lines are polylines inside the piece that the mesh follows: detail,
 	// or stitching across the piece. An end may be an outline point, a
 	// point of another line, or inside the piece; every other point is
@@ -70,10 +73,19 @@ func (o Outline) BareAt(i int) bool {
 	return i < len(o.Bare) && o.Bare[i] && o.Stitched[i]
 }
 
-// Clone returns a deep copy, with Bare made full length.
+// TrimAt returns edge i's trim: 0 for none, k for the pattern's trim k-1.
+func (o Outline) TrimAt(i int) uint16 {
+	if i < len(o.Trim) {
+		return o.Trim[i]
+	}
+	return 0
+}
+
+// Clone returns a deep copy, with Bare and Trim made full length.
 func (o Outline) Clone() Outline {
-	c := Outline{Poly: slices.Clone(o.Poly), Stitched: slices.Clone(o.Stitched), Bare: make([]bool, len(o.Poly)), Edge: o.Edge}
+	c := Outline{Poly: slices.Clone(o.Poly), Stitched: slices.Clone(o.Stitched), Bare: make([]bool, len(o.Poly)), Trim: make([]uint16, len(o.Poly)), Edge: o.Edge}
 	copy(c.Bare, o.Bare)
+	copy(c.Trim, o.Trim)
 	for _, l := range o.Lines {
 		c.Lines = append(c.Lines, l.Clone())
 	}
@@ -94,7 +106,7 @@ func PolygonArea(poly [][2]float64) float64 {
 // Reversed returns the outline traced the other way round.
 func (o Outline) Reversed() Outline {
 	n := len(o.Poly)
-	r := Outline{Poly: make([][2]float64, n), Stitched: make([]bool, n), Bare: make([]bool, n), Edge: o.Edge}
+	r := Outline{Poly: make([][2]float64, n), Stitched: make([]bool, n), Bare: make([]bool, n), Trim: make([]uint16, n), Edge: o.Edge}
 	for _, l := range o.Lines {
 		r.Lines = append(r.Lines, l.Clone())
 	}
@@ -105,7 +117,10 @@ func (o Outline) Reversed() Outline {
 	// original edge n-2-i, backwards.
 	for i := range n {
 		k := ((n-2-i)%n + n) % n
-		r.Stitched[i], r.Bare[i] = o.Stitched[k], o.BareAt(k)
+		r.Stitched[i], r.Bare[i], r.Trim[i] = o.Stitched[k], o.BareAt(k), o.TrimAt(k)
+	}
+	if o.Trim == nil {
+		r.Trim = nil
 	}
 	return r
 }
@@ -122,6 +137,9 @@ func (o Outline) Check() error {
 	}
 	if o.Bare != nil && len(o.Bare) != n {
 		return fmt.Errorf("%d bare flags for %d edges", len(o.Bare), n)
+	}
+	if o.Trim != nil && len(o.Trim) != n {
+		return fmt.Errorf("%d trims for %d edges", len(o.Trim), n)
 	}
 	for i, p := range o.Poly {
 		if !finite(p[0]) || !finite(p[1]) {
@@ -406,6 +424,9 @@ func (o Outline) Mesh(old *Piece, mat uint16) (*Piece, error) {
 				pc.Bare = append(pc.Bare, e)
 			}
 		}
+		if t := o.TrimAt(m.edgeOf[i]); t > 0 {
+			pc.Trimmed = append(pc.Trimmed, TrimmedEdge{Edge: [2]int32{int32(i), int32((i + 1) % nb)}, Trim: t - 1})
+		}
 	}
 	for _, le := range lineEdges {
 		pc.Lines = append(pc.Lines, le.e)
@@ -464,6 +485,10 @@ func PieceOutline(pc *Piece) (Outline, error) {
 	for _, e := range pc.Bare {
 		bare[edgeKey(e[0], e[1])] = true
 	}
+	trim := map[[2]int32]uint16{}
+	for _, te := range pc.Trimmed {
+		trim[edgeKey(te.Edge[0], te.Edge[1])] = te.Trim + 1
+	}
 	start := int32(math.MaxInt32)
 	for a := range next {
 		start = min(start, a)
@@ -477,6 +502,7 @@ func PieceOutline(pc *Piece) (Outline, error) {
 		}
 		o.Stitched = append(o.Stitched, stitched[edgeKey(v, w)])
 		o.Bare = append(o.Bare, bare[edgeKey(v, w)])
+		o.Trim = append(o.Trim, trim[edgeKey(v, w)])
 		if v = w; v == start {
 			break
 		}

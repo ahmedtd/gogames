@@ -118,6 +118,26 @@ func materialUI(m clothing.Material) color.RGBA {
 	return color.RGBA{lift(c[0]), lift(c[1]), lift(c[2]), a}
 }
 
+// trimUI is the colour a trim is drawn in on the map.
+func trimUI(t clothing.Trim) color.RGBA {
+	c := toSRGB(t.Color)
+	lift := func(x float64) uint8 { return uint8(math.Round(255 * (0.25 + 0.75*x))) }
+	return color.RGBA{lift(c[0]), lift(c[1]), lift(c[2]), 230}
+}
+
+// trimBand draws a trimmed edge's trim: a dashed band just outside it,
+// to the right of a to b.
+func (v *uvView) trimBand(a, b [2]float64, c color.RGBA, width float64) {
+	d := sub2(b, a)
+	l := math.Hypot(d[0], d[1])
+	if l == 0 {
+		return
+	}
+	off := (width/2 + 1.5) / v.scale
+	out := [2]float64{d[1] / l * off, -d[0] / l * off}
+	v.line([2]float64{a[0] + out[0], a[1] + out[1]}, [2]float64{b[0] + out[0], b[1] + out[1]}, width, c, 3)
+}
+
 // draw rebuilds the view of e in v.dl.
 func (v *uvView) draw(e *editor) {
 	v.dl.Reset(float32(v.w), float32(v.h), nil)
@@ -125,6 +145,14 @@ func (v *uvView) draw(e *editor) {
 
 	for _, p := range e.pieces {
 		v.drawPiece(e, p)
+	}
+	if e.tool == toolTrim {
+		if q, run, _ := e.selectedTrim(); q != nil {
+			poly := q.out.Poly
+			for _, k := range run {
+				v.line(poly[k], poly[(k+1)%len(poly)], 3, uvSelected, 0)
+			}
+		}
 	}
 	if e.tool == toolMaterial {
 		if p, tris := e.selectedRegion(); p != nil {
@@ -180,6 +208,14 @@ func (v *uvView) draw(e *editor) {
 			if t, ok := e.stitchTargetAt(e.rawHover, e.hoverCtrl); ok {
 				for _, sg := range t.segs() {
 					v.line(sg[0], sg[1], 4, uvBrushRing, 0)
+				}
+			}
+			v.dot(e.hover, 2, uvSnap)
+		case e.tool == toolTrim:
+			// What a click would trim.
+			if t, why := e.trimTargetAt(e.rawHover, e.hoverCtrl); why == "" {
+				for _, sg := range t.segs() {
+					v.trimBand(sg[0], sg[1], uvBrushRing, 4)
 				}
 			}
 			v.dot(e.hover, 2, uvSnap)
@@ -285,6 +321,10 @@ func (v *uvView) drawPiece(e *editor, p *edPiece) {
 			v.line([2]float64{a[0] + in[0], a[1] + in[1]}, [2]float64{b[0] + in[0], b[1] + in[1]}, width+1, uvStitch, 5)
 		default:
 			v.line(a, b, width, col, 0)
+		}
+		if k := p.out.TrimAt(i); k > 0 && int(k) <= len(e.trims) {
+			// The trim, a band just outside (to the right).
+			v.trimBand(a, b, trimUI(e.trims[k-1]), 3)
 		}
 	}
 	// Lines: thread drawn beside each stitched segment, on the sides

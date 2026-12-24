@@ -20,19 +20,21 @@ const (
 // Off moves it along the surface, in meters, in a frame of the garment
 // triangle V as fitted: along its edge V[0]-V[1], and across it. Rigid
 // parts (decorations) use it, so they keep their shape on every body,
-// where points placed by UV stretch with the skin.
+// where points placed by UV stretch with the skin. If Frame's vertices
+// differ, the frame is along Frame[0]-Frame[1] instead.
 type Point struct {
-	V    [3]int32
-	W    [3]float64
-	Lift float64
-	Off  [2]float64
+	V     [3]int32
+	W     [3]float64
+	Lift  float64
+	Off   [2]float64
+	Frame [2]int32
 }
 
 // DressPart is one mesh drawn for a garment. Its topology is fixed; Place
 // puts it on the garment as fitted, so it follows relaxation, morphs and
 // posing.
 type DressPart struct {
-	// Kind is a material kind, Thread or Metal.
+	// Kind is a material kind, a trim kind, Thread or Metal.
 	Kind string
 	// Color is linear RGB.
 	Color  [3]float64
@@ -45,7 +47,7 @@ type DressPart struct {
 
 // Dressing is everything drawn for a garment: each geometry material
 // (extruded if it is thick, with its seam ridges), then the thread of each
-// material's stitches, then the decorations by kind.
+// material's stitches, then each trim, then the decorations by kind.
 type Dressing struct {
 	Parts []DressPart
 	// Skipped counts decorations that are not on the garment or are of an
@@ -154,6 +156,9 @@ func (p *DressPart) Place(verts, normals []mh.V3) []mh.V3 {
 		x = x.Add(n.Scale(q.Lift))
 		if q.Off != [2]float64{} {
 			e1 := verts[q.V[1]].Sub(verts[q.V[0]])
+			if q.Frame[0] != q.Frame[1] {
+				e1 = verts[q.Frame[1]].Sub(verts[q.Frame[0]])
+			}
 			e1 = e1.Sub(n.Scale(e1.Dot(n))).Normalize()
 			e2 := n.Cross(e1)
 			x = x.Add(e1.Scale(q.Off[0])).Add(e2.Scale(q.Off[1]))
@@ -212,6 +217,27 @@ func (g *Garment) Dress() *Dressing {
 	for _, t := range threads {
 		if len(t.Faces) > 0 {
 			d.Parts = append(d.Parts, t)
+		}
+	}
+	if len(g.Trimmed) > 0 {
+		for ti, tr := range g.Trims {
+			spec, ok := TrimKind(tr.Kind)
+			if !ok {
+				continue
+			}
+			var segs []TrimSeg
+			for _, s := range g.Trimmed {
+				if int(s.Trim) == ti {
+					segs = append(segs, s)
+				}
+			}
+			p := DressPart{Kind: tr.Kind, Color: tr.Color}
+			for _, l := range trimLines(segs) {
+				b.trim(l, tr, spec, &p)
+			}
+			if len(p.Faces) > 0 {
+				d.Parts = append(d.Parts, p)
+			}
 		}
 	}
 	for _, kind := range DecorKinds {
@@ -508,24 +534,7 @@ func stitchLines(stitches []Stitch) []*stitchLine {
 func (b *dresser) stitch(l *stitchLine, threads []DressPart, clothPart func(mi int32) *DressPart) {
 	// Measured in short steps: the skin's scale changes along a long
 	// segment, and stitches must be evenly spaced on the body.
-	uvs := [][2]float64{l.uv[0]}
-	var thread [][2]bool
-	for i := 1; i < len(l.uv); i++ {
-		a, c := l.uv[i-1], l.uv[i]
-		k := max(1, int(math.Ceil(dist2(a, c)/arcStep)))
-		for j := 1; j <= k; j++ {
-			uvs = append(uvs, lerp2(a, c, float64(j)/float64(k)))
-			thread = append(thread, l.thread[i-1])
-		}
-	}
-	l.uv, l.thread = uvs, thread
-	l.arc = make([]float64, len(uvs))
-	for i := 1; i < len(uvs); i++ {
-		a, c := uvs[i-1], uvs[i]
-		mid := lerp2(a, c, 0.5)
-		l.arc[i] = l.arc[i-1] + b.metersAlong(mid, [2]float64{c[0] - a[0], c[1] - a[1]})
-	}
-	total := l.arc[len(l.arc)-1]
+	total := b.measure(l)
 	if total <= 0 {
 		return
 	}

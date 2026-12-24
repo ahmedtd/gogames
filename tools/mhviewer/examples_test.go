@@ -65,8 +65,8 @@ func band(s *clothing.Surface, v0, v1 float64) [][2]float64 {
 
 // bodice authors the example bodice through the editor, as a user would:
 // a leather corset, a nylon bust band stitched to its top edge, both hems
-// stitched, rivets down the front with a brad at each corner of them, and
-// the band relaxed over the cleavage.
+// stitched, lace along the band's top, rivets down the front with a brad
+// at each corner of them, and the band relaxed over the cleavage.
 func bodice(t *testing.T, s *clothing.Surface, path string) *editor {
 	e, err := newEditor(s, path)
 	if err != nil {
@@ -88,6 +88,10 @@ func bodice(t *testing.T, s *clothing.Surface, path string) *editor {
 		lo, hi := islandEdges(s, v, 0.004)
 		click(e, [2]float64{(lo + hi) / 2, v}, false)
 	}
+	// Lace along the top hem.
+	e.setTool(toolTrim)
+	lo, hi := islandEdges(s, top, 0.004)
+	click(e, [2]float64{(lo + hi) / 2, top}, false)
 	// Rivets down the front of the corset, and brads (Ctrl+click) beside
 	// them.
 	e.setTool(toolDecor)
@@ -148,14 +152,14 @@ func TestExampleGarmentsAuthored(t *testing.T) {
 	if g.Stats.Dropped > 0 {
 		t.Errorf("%d hard-edge pieces dropped", g.Stats.Dropped)
 	}
-	// Dressed: both materials, the thread of each, and the rivets and
-	// brads, all on the garment.
+	// Dressed: both materials, the thread of each, the lace, and the
+	// rivets and brads, all on the garment.
 	d := g.Dress()
 	parts := map[string]int{}
 	for _, dp := range d.Parts {
 		parts[dp.Kind]++
 	}
-	if want := map[string]int{clothing.Nylon: 1, clothing.Leather: 1, clothing.Thread: 2, clothing.Metal: 2}; !maps.Equal(parts, want) || d.Skipped > 0 {
+	if want := map[string]int{clothing.Nylon: 1, clothing.Leather: 1, clothing.Thread: 2, clothing.Lace: 1, clothing.Metal: 2}; !maps.Equal(parts, want) || d.Skipped > 0 {
 		t.Errorf("dressed parts %v (%d skipped), want %v", parts, d.Skipped, want)
 	}
 	var want bytes.Buffer

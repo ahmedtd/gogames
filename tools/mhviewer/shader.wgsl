@@ -13,7 +13,8 @@ struct Material {
     params: vec4<f32>,
     // x: grain strength (0: smooth), y: grain cells per UV unit,
     // z: a sheer material's opacity seen straight on (0: opaque),
-    // w: the grain: 0 leather's pebbles, 1 a plain weave.
+    // w: the grain: 0 leather's pebbles, 1 a plain weave; 2 is lace, with
+    // y its pattern's repeat along the edge as a fraction of its width.
     grain: vec4<f32>,
 };
 
@@ -91,12 +92,59 @@ fn weave(p: vec2<f32>) -> f32 {
     return select(weft, warp, ((i.x + i.y) & 1) == 0);
 }
 
+// lace is how a lace trim covers p (x: pattern repeats along the edge, y:
+// 0 on the cloth to 1 at its scalloped edge; repeat is a repeat's length
+// in widths), fine how much of the width a pixel covers: 0 for a hole, 1
+// for solid lace, between for the net, which reads as lighter work. The
+// net's holes close up as they shrink towards a pixel, as they would only
+// shimmer.
+fn lace(p: vec2<f32>, repeat: f32, fine: f32) -> f32 {
+    let f = fract(p.x);
+    let y = p.y;
+    // Scallops, and a rim along them.
+    let edge = 0.86 + 0.14 * sin(3.14159265 * f);
+    if (y > edge) {
+        return 0.0;
+    }
+    // The header, sewn to the cloth, with a row of small eyelets.
+    let x = (f - 0.5) * repeat;
+    if (y < 0.24) {
+        let e = vec2<f32>(fract(p.x * 3.0) - 0.5, (y - 0.17) * 3.0 / repeat);
+        if (length(e) < 0.18 && fine < 0.02) {
+            return 0.0;
+        }
+        return 1.0;
+    }
+    if (y > edge - 0.05) {
+        return 1.0;
+    }
+    // A flower in each repeat: a ring of thread round a solid centre,
+    // with petals out to the scallop.
+    let c = vec2<f32>(x, y - 0.54);
+    let d = length(c);
+    let a = atan2(c.y, c.x);
+    let petal = 0.17 + 0.04 * cos(6.0 * a);
+    if (d < 0.05 || abs(d - petal) < 0.03) {
+        return 1.0;
+    }
+    // A diagonal net everywhere else.
+    let cell = 0.07;
+    let q = vec2<f32>(x + y, x - y) / cell;
+    let g = abs(fract(q) - 0.5);
+    let open = 1.0 - smoothstep(0.012, 0.03, fine);
+    if (min(g.x, g.y) * cell < 0.012 || open <= 0.0) {
+        return 0.85;
+    }
+    return 0.0;
+}
+
 @fragment
 fn fs_main(in: VSOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
     // Sample before any branch: implicit-derivative sampling must stay in
     // uniform control flow.
     let texel = textureSample(albedo_tex, albedo_sampler, in.uv);
     let surf = textureSample(surface_tex, albedo_sampler, in.uv);
+    let laceFine = fwidth(in.uv.y);
     // Grain (leather's, or cloth's weave), as a bump: the height's screen derivatives tilt the
     // normal (bump mapping without tangents). It fades where cells shrink
     // below a pixel, which would only shimmer. The branch reads a
@@ -137,6 +185,14 @@ fn fs_main(in: VSOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     }
     if (texel.a < mat.params.x) {
         discard;
+    }
+    if (mat.grain.w > 1.5) {
+        // Meshes carry texture coordinates with v flipped (mesh.go).
+        let cover = lace(vec2<f32>(in.uv.x, 1.0 - in.uv.y), mat.grain.y, laceFine);
+        if (cover <= 0.0) {
+            discard;
+        }
+        crease = cover;
     }
     var n = normalize(in.normal);
     if (mat.grain.x > 0.0) {

@@ -73,8 +73,10 @@ type Pattern struct {
 	Skin string
 	// Materials are referenced by index from Piece.TriMat.
 	Materials []Material
-	Pieces    []Piece
-	Paint     []PaintStroke
+	// Trims are referenced by index from Piece.Trimmed.
+	Trims  []Trim
+	Pieces []Piece
+	Paint  []PaintStroke
 	// Guides are authoring aids (guide.go); conform ignores them.
 	Guides []Guide
 }
@@ -102,7 +104,35 @@ type Piece struct {
 	// triangle edges along them: detail the mesh keeps, stitched where
 	// they are in Stitched.
 	Lines [][2]int32
-	Decor []Decoration
+	// Trimmed lists border edges with a trim along them, such as lace.
+	Trimmed []TrimmedEdge
+	Decor   []Decoration
+}
+
+// TrimmedEdge is a border edge of a piece (a vertex pair) with trim
+// Pattern.Trims[Trim] along it.
+type TrimmedEdge struct {
+	Edge [2]int32
+	Trim uint16
+}
+
+// Trim is one of a pattern's edge trims: a kind (TrimKinds), in a colour
+// and a width.
+type Trim struct {
+	Kind string `json:"kind"`
+	// Color is linear RGB, each in [0, 1].
+	Color [3]float64 `json:"color"`
+	// Width is how far, in meters, the trim stands past the edge.
+	Width float64 `json:"width"`
+}
+
+// MaxTrimWidth is the widest trim, in meters.
+const MaxTrimWidth = 0.1
+
+// DefaultTrim is kind in its usual colour and width.
+func DefaultTrim(kind string) Trim {
+	spec, _ := TrimKind(kind)
+	return Trim{Kind: kind, Color: spec.Color, Width: spec.Width}
 }
 
 // Decoration is a small part fixed to a piece, such as a rivet.
@@ -136,8 +166,22 @@ func (p *Pattern) Validate() error {
 			}
 		}
 	}
+	for ti, t := range p.Trims {
+		if _, ok := TrimKind(t.Kind); !ok {
+			errs = append(errs, fmt.Errorf("trim %d: unknown kind %q", ti, t.Kind))
+		}
+		for _, c := range t.Color {
+			if !finite(c) || c < 0 || c > 1 {
+				errs = append(errs, fmt.Errorf("trim %d: colour %v", ti, t.Color))
+				break
+			}
+		}
+		if !finite(t.Width) || t.Width <= 0 || t.Width > MaxTrimWidth {
+			errs = append(errs, fmt.Errorf("trim %d: width %v", ti, t.Width))
+		}
+	}
 	for pi := range p.Pieces {
-		if err := p.Pieces[pi].validate(len(p.Materials)); err != nil {
+		if err := p.Pieces[pi].validate(len(p.Materials), len(p.Trims)); err != nil {
 			errs = append(errs, fmt.Errorf("piece %d (%q): %w", pi, p.Pieces[pi].Name, err))
 		}
 	}
@@ -160,7 +204,7 @@ func (p *Pattern) Validate() error {
 	return errors.Join(errs...)
 }
 
-func (pc *Piece) validate(nmat int) error {
+func (pc *Piece) validate(nmat, ntrim int) error {
 	n := len(pc.Tris)
 	if len(pc.TriMat) != n {
 		return fmt.Errorf("%d materials for %d triangles", len(pc.TriMat), n)
@@ -174,6 +218,7 @@ func (pc *Piece) validate(nmat int) error {
 		}
 	}
 	edges := map[[2]int32]bool{}
+	uses := map[[2]int32]int{}
 	for ti, t := range pc.Tris {
 		for k, v := range t {
 			if v < 0 || int(v) >= len(pc.UV) {
@@ -181,6 +226,7 @@ func (pc *Piece) validate(nmat int) error {
 			}
 			w := t[(k+1)%3]
 			edges[[2]int32{min(v, w), max(v, w)}] = true
+			uses[[2]int32{min(v, w), max(v, w)}]++
 		}
 		if t[0] == t[1] || t[1] == t[2] || t[0] == t[2] {
 			return fmt.Errorf("triangle %d repeats a vertex", ti)
@@ -206,6 +252,20 @@ func (pc *Piece) validate(nmat int) error {
 		if !edges[[2]int32{min(e[0], e[1]), max(e[0], e[1])}] {
 			return fmt.Errorf("line edge %d-%d is not a triangle edge", e[0], e[1])
 		}
+	}
+	trimmed := map[[2]int32]bool{}
+	for _, te := range pc.Trimmed {
+		e := te.Edge
+		k := [2]int32{min(e[0], e[1]), max(e[0], e[1])}
+		switch {
+		case uses[k] != 1:
+			return fmt.Errorf("trimmed edge %d-%d is not a border edge", e[0], e[1])
+		case int(te.Trim) >= ntrim:
+			return fmt.Errorf("trimmed edge %d-%d: trim %d out of range", e[0], e[1], te.Trim)
+		case trimmed[k]:
+			return fmt.Errorf("edge %d-%d is trimmed twice", e[0], e[1])
+		}
+		trimmed[k] = true
 	}
 	for di, d := range pc.Decor {
 		if d.Kind == "" || !finite(d.Size) || d.Size <= 0 || !finite(d.UV[0]) || !finite(d.UV[1]) {

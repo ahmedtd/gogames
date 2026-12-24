@@ -34,10 +34,11 @@ const (
 	toolDecor                  // place rivets
 	toolGuide                  // place guides (guides.go)
 	toolPaint                  // paint strokes (painttool.go)
+	toolTrim                   // put trim on edges (trimtool.go)
 	numTools
 )
 
-var toolNames = [numTools]string{"piece", "edit", "relax brush", "material", "stitch", "decor", "guide", "paint"}
+var toolNames = [numTools]string{"piece", "edit", "relax brush", "material", "stitch", "decor", "guide", "paint", "trim"}
 
 // Editor tunables.
 const (
@@ -75,6 +76,7 @@ func (p *edPiece) clone() *edPiece {
 	pc := *p.pc
 	pc.UV, pc.Tris, pc.TriMat, pc.Relax = slices.Clone(pc.UV), slices.Clone(pc.Tris), slices.Clone(pc.TriMat), slices.Clone(pc.Relax)
 	pc.Stitched, pc.Bare, pc.Lines, pc.Decor = slices.Clone(pc.Stitched), slices.Clone(pc.Bare), slices.Clone(pc.Lines), slices.Clone(pc.Decor)
+	pc.Trimmed = slices.Clone(pc.Trimmed)
 	q.pc = &pc
 	return &q
 }
@@ -86,6 +88,7 @@ type edSnapshot struct {
 	guides    []clothing.Guide
 	paint     []clothing.PaintStroke
 	materials []clothing.Material
+	trims     []clothing.Trim
 }
 
 // edPointer is the pointer over the UV view, or over the body (where a
@@ -124,9 +127,20 @@ type editor struct {
 	// colorPushes the count of undo steps after it, so the run is one
 	// undo step; pushes counts them.
 	colorEdit, colorPushes, pushes int
-	pieces                         []*edPiece
-	nextID                         int
-	sel                            int // selected piece id, or 0
+	// trims are the pattern's trims as the editor has them, which
+	// outlines' Trim refer to (k for trims[k-1]), kept unused until
+	// pattern drops them; trim is the trim tool's, put on the edges it
+	// clicks.
+	trims []clothing.Trim
+	trim  clothing.Trim
+	// trimSel is the run of trimmed edges the trim tool selected, or
+	// nil; trimEdit and trimPushes are as colorEdit and colorPushes, for
+	// a run of edits to its trim.
+	trimSel              *trimSel
+	trimEdit, trimPushes int
+	pieces               []*edPiece
+	nextID               int
+	sel                  int // selected piece id, or 0
 
 	tool   edTool
 	mat    uint16 // index into materials, for new pieces and the brush
@@ -269,7 +283,8 @@ func newEditor(surf *clothing.Surface, path string) (*editor, error) {
 	e.name = strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
 	e.setSurface(surf)
 	e.materials = clothing.DefaultMaterials(clothing.MaterialKinds...)
-	e.colorEdit = -1
+	e.trim = clothing.DefaultTrim(clothing.Lace)
+	e.colorEdit, e.trimEdit = -1, -1
 	p, err := clothing.LoadGarment(path)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
@@ -292,6 +307,7 @@ func newEditor(surf *clothing.Surface, path string) (*editor, error) {
 func (e *editor) load(p *clothing.Pattern) error {
 	e.name = p.Name
 	e.materials = slices.Clone(p.Materials)
+	e.trims = slices.Clone(p.Trims)
 	e.guides = slices.Clone(p.Guides)
 	e.paint = clonePaint(p.Paint)
 	for _, k := range clothing.MaterialKinds {
@@ -367,12 +383,16 @@ func (e *editor) setSurface(s *clothing.Surface) {
 }
 
 // pattern is the garment as authored, for conforming and saving: with
-// only the materials its triangles use.
+// only the materials its triangles use, and the trims its edges use.
 func (e *editor) pattern() *clothing.Pattern {
 	p := &clothing.Pattern{Name: e.name, Skin: e.surf.Name, Guides: slices.Clone(e.guides), Paint: clonePaint(e.paint)}
 	remap := make([]int, len(e.materials))
 	for i := range remap {
 		remap[i] = -1
+	}
+	trimRemap := make([]int, len(e.trims))
+	for i := range trimRemap {
+		trimRemap[i] = -1
 	}
 	for i, ep := range e.pieces {
 		pc := *ep.clone().pc
@@ -385,6 +405,13 @@ func (e *editor) pattern() *clothing.Pattern {
 				p.Materials = append(p.Materials, e.materials[m])
 			}
 			pc.TriMat[ti] = uint16(remap[m])
+		}
+		for k, te := range pc.Trimmed {
+			if trimRemap[te.Trim] < 0 {
+				trimRemap[te.Trim] = len(p.Trims)
+				p.Trims = append(p.Trims, e.trims[te.Trim])
+			}
+			pc.Trimmed[k].Trim = uint16(trimRemap[te.Trim])
 		}
 		p.Pieces = append(p.Pieces, pc)
 	}
@@ -454,7 +481,7 @@ func (e *editor) piece(id int) *edPiece {
 
 // snapshot captures the state for undo.
 func (e *editor) snapshot() *edSnapshot {
-	s := &edSnapshot{nextID: e.nextID, guides: slices.Clone(e.guides), paint: clonePaint(e.paint), materials: slices.Clone(e.materials)}
+	s := &edSnapshot{nextID: e.nextID, guides: slices.Clone(e.guides), paint: clonePaint(e.paint), materials: slices.Clone(e.materials), trims: slices.Clone(e.trims)}
 	for _, p := range e.pieces {
 		s.pieces = append(s.pieces, p.clone())
 	}
@@ -468,7 +495,8 @@ func (e *editor) restore(s *edSnapshot) {
 	}
 	e.nextID = s.nextID
 	e.materials = slices.Clone(s.materials)
-	e.colorEdit = -1
+	e.trims = slices.Clone(s.trims)
+	e.colorEdit, e.trimEdit = -1, -1
 	e.partners = nil
 	e.guides = slices.Clone(s.guides)
 	e.paint = clonePaint(s.paint)
@@ -700,6 +728,8 @@ func (e *editor) pointer(p edPointer) {
 		e.guideTool(p)
 	case toolPaint:
 		e.paintTool(p)
+	case toolTrim:
+		e.trimTool(p)
 	}
 }
 
@@ -1563,10 +1593,10 @@ func (e *editor) splitAt(p *edPiece, ends [2][2]float64) (*edPiece, error) {
 		for k := from; ; k = (k + 1) % n {
 			h.Poly = append(h.Poly, o.Poly[k])
 			if k == to {
-				h.Stitched, h.Bare = append(h.Stitched, true), append(h.Bare, false)
+				h.Stitched, h.Bare, h.Trim = append(h.Stitched, true), append(h.Bare, false), append(h.Trim, 0)
 				break
 			}
-			h.Stitched, h.Bare = append(h.Stitched, o.Stitched[k]), append(h.Bare, o.BareAt(k))
+			h.Stitched, h.Bare, h.Trim = append(h.Stitched, o.Stitched[k]), append(h.Bare, o.BareAt(k)), append(h.Trim, o.TrimAt(k))
 		}
 		return h
 	}
@@ -1672,6 +1702,8 @@ func (e *editor) escape() {
 		e.guideGen++
 	case e.tool == toolMaterial && e.region != nil:
 		e.region = nil
+	case e.tool == toolTrim && e.trimSel != nil:
+		e.trimSel = nil
 	default:
 		e.sel = 0
 	}
@@ -1878,6 +1910,9 @@ func insertPoint(o *clothing.Outline, i int, at [2]float64) {
 	o.Poly = slices.Insert(o.Poly, i+1, at)
 	o.Stitched = slices.Insert(o.Stitched, i+1, o.Stitched[i])
 	o.Bare = slices.Insert(o.Bare, i+1, o.Bare[i])
+	if o.Trim != nil {
+		o.Trim = slices.Insert(o.Trim, i+1, o.Trim[i])
+	}
 }
 
 // deletePoint removes point i of o: edge i-1 takes the place of both
@@ -1887,6 +1922,9 @@ func deletePoint(o *clothing.Outline, i int) {
 	o.Stitched = slices.Delete(o.Stitched, i, i+1)
 	if o.Bare != nil {
 		o.Bare = slices.Delete(o.Bare, i, i+1)
+	}
+	if o.Trim != nil {
+		o.Trim = slices.Delete(o.Trim, i, i+1)
 	}
 }
 
@@ -1908,7 +1946,7 @@ func simplify(o clothing.Outline) clothing.Outline {
 		n := len(o.Poly)
 		for i := range n {
 			prev, next := (i+n-1)%n, (i+1)%n
-			if straight(o.Poly[prev], o.Poly[i], o.Poly[next]) && o.Stitched[prev] == o.Stitched[i] && o.BareAt(prev) == o.BareAt(i) && !joint(o.Poly[i], -1) {
+			if straight(o.Poly[prev], o.Poly[i], o.Poly[next]) && o.Stitched[prev] == o.Stitched[i] && o.BareAt(prev) == o.BareAt(i) && o.TrimAt(prev) == o.TrimAt(i) && !joint(o.Poly[i], -1) {
 				deletePoint(&o, i)
 				changed = true
 				break
@@ -2113,6 +2151,15 @@ func (e *editor) statusLines(compile string) []string {
 			"  A click takes the edges running on from the one clicked, up to a corner (as along a guide's line); Ctrl+click takes the one edge",
 			"  Drag from one point of a piece's outline to another to sew a seam across it: the piece splits in two there",
 			"  Stitched edges get thread on the body, and a raised seam where two pieces meet")
+	case toolTrim:
+		lines = append(lines,
+			"  Click a piece's free edge to put the trim on it (lace, set on the Clothing tab); click edges with it to take it off, or right-click",
+			"  A click takes the edges running on from the one clicked, up to a corner; Ctrl+click takes the one edge",
+			"  The clicked edges stay selected: the Clothing tab's settings change their trim; Esc deselects",
+			"  Lace stands past the edge, flat, as the cloth would go on")
+		if q, run, k := e.selectedTrim(); q != nil {
+			lines = append(lines, fmt.Sprintf("  Selected: %d edges of piece %d, %s", len(run), q.id, trimName(e.trims[k])))
+		}
 	case toolDecor:
 		lines = append(lines,
 			"  Click on a piece to place a rivet",
@@ -2155,6 +2202,7 @@ func (e *editor) statusLines(compile string) []string {
 		"  D  rivets and brads",
 		"  G  guides",
 		"  P  paint",
+		"  B  trim edges (lace)",
 		"  Tab  next tool",
 		"Settings (also on the Clothing tab):",
 		"  M  material: "+e.materialName(e.mat),

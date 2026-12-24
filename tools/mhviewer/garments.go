@@ -204,6 +204,11 @@ func garmentMaterial(p *clothing.DressPart) material {
 		mat.grain, mat.grainScale, mat.weave = 1, 1600, true
 	case clothing.Thread:
 		mat.wrap, mat.spec, mat.shininess = 0.3, 0.08, 12
+	case clothing.Lace:
+		// Cotton thread: matte, lit through from behind a little.
+		mat.wrap, mat.spec, mat.shininess = 0.4, 0.05, 8
+		spec, _ := clothing.TrimKind(p.Kind)
+		mat.lace, mat.laceRepeat = true, float32(spec.Repeat)
 	case clothing.Metal:
 		mat.wrap, mat.spec, mat.shininess = 0, 1.4, 90
 	}

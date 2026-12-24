@@ -16,6 +16,7 @@ func samplePattern() *Pattern {
 		Name:      "bodice and skirt",
 		Skin:      FemaleSkin,
 		Materials: []Material{DefaultMaterial(Leather), {Kind: Canvas, Color: [3]float64{0.1, 0.3, 0.05}}},
+		Trims:     []Trim{DefaultTrim(Lace), {Kind: Lace, Color: [3]float64{0.2, 0.2, 0.6}, Width: 0.04}},
 		Pieces: []Piece{
 			{
 				Name:     "bodice",
@@ -26,6 +27,7 @@ func samplePattern() *Pattern {
 				Stitched: [][2]int32{{0, 2}, {0, 1}},
 				Bare:     [][2]int32{{0, 1}, {2, 0}},
 				Lines:    [][2]int32{{0, 2}},
+				Trimmed:  []TrimmedEdge{{Edge: [2]int32{1, 2}, Trim: 1}, {Edge: [2]int32{3, 0}}},
 				Decor:    []Decoration{{Kind: "rivet", UV: [2]float64{0.35, 0.55}, Size: 0.006}},
 			},
 			{

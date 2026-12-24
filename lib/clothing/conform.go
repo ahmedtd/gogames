@@ -42,10 +42,12 @@ type Garment struct {
 	// they need not be drawn.
 	Covered []bool
 
-	// Stitches are the pattern's stitched edges; Decor its decorations.
-	// Dress draws them.
+	// Stitches are the pattern's stitched edges; Decor its decorations;
+	// Trimmed its trimmed edges, in Trims. Dress draws them.
 	Stitches []Stitch
 	Decor    []Decoration
+	Trims    []Trim
+	Trimmed  []TrimSeg
 
 	// Stats describe the cut.
 	Stats ConformStats
@@ -57,6 +59,14 @@ type Garment struct {
 type Stitch struct {
 	UV     [2][2]float64
 	Thread [2]bool
+}
+
+// TrimSeg is a trimmed pattern edge, as a UV segment with the cloth on
+// its left (counter-clockwise from UV[0] to UV[1]), and its index in
+// Garment.Trims.
+type TrimSeg struct {
+	UV   [2][2]float64
+	Trim uint16
 }
 
 // Embedding is a point on the surface: a weighted sum of up to three
@@ -131,6 +141,33 @@ func lerp2(a, b [2]float64, t float64) [2]float64 {
 }
 
 func dist2(a, b [2]float64) float64 { return math.Hypot(a[0]-b[0], a[1]-b[1]) }
+
+// pieceTrims returns a piece's trimmed edges as UV segments, each with the
+// piece on its left.
+func pieceTrims(pc *Piece) []TrimSeg {
+	if len(pc.Trimmed) == 0 {
+		return nil
+	}
+	third := map[[2]int32]int32{}
+	for _, t := range pc.Tris {
+		for k := range 3 {
+			third[edgeKey(t[k], t[(k+1)%3])] = t[(k+2)%3]
+		}
+	}
+	var out []TrimSeg
+	for _, te := range pc.Trimmed {
+		a, b := te.Edge[0], te.Edge[1]
+		c, ok := third[edgeKey(a, b)]
+		if !ok {
+			continue
+		}
+		if cross2(pc.UV[a], pc.UV[b], pc.UV[c]) < 0 {
+			a, b = b, a
+		}
+		out = append(out, TrimSeg{UV: [2][2]float64{pc.UV[a], pc.UV[b]}, Trim: te.Trim})
+	}
+	return out
+}
 
 // flatten welds the pieces' vertices, drops non-geometry materials and
 // degenerate triangles, makes every triangle counter-clockwise, and splits
@@ -334,8 +371,10 @@ func Conform(p *Pattern, s *Surface) (*Garment, error) {
 		Materials: slices.Clone(p.Materials),
 		Covered:   make([]bool, len(s.Tris)),
 	}
+	g.Trims = slices.Clone(p.Trims)
 	for _, pc := range p.Pieces {
 		g.Decor = append(g.Decor, pc.Decor...)
+		g.Trimmed = append(g.Trimmed, pieceTrims(&pc)...)
 	}
 	seen := map[[2]int32]bool{}
 	for _, t := range f.tris {
