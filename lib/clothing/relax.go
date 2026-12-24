@@ -37,11 +37,14 @@ type RelaxSpec struct {
 	// as if filled with air: each free vertex settles this much times its
 	// edges' squared length above its neighbours' mean, so a span w wide
 	// rises about Loft*w*w/2 in the middle, as far as its stretch limit
-	// lets it, easing off as it nears MaxLift. Cloth that lofts is relaxed wherever it is, the relax
-	// flag or not, but held to the skin in a band along its borders, where
-	// it is sewn, gathered or tucked. A gathered edge gives it slack: near one
-	// its edges may stretch to the gather's fullness, falling back to
-	// MaxStretch over three times the gather's run.
+	// lets it, easing off as it nears MaxLift. The push is full only where
+	// something holds the cloth up: where the body under it is rounded,
+	// such as a bust, or near a gathered edge; across flat skin, such as a
+	// back, it is a tenth of that. Cloth that lofts is relaxed wherever it
+	// is, the relax flag or not, but held to the skin in a band along its
+	// borders, where it is sewn, gathered or tucked. A gathered edge gives
+	// it slack: near one its edges may stretch to the gather's fullness,
+	// falling back to MaxStretch over three times the gather's run.
 	Loft float64
 }
 
@@ -58,6 +61,21 @@ const (
 	// stretchPasses is how many times each iteration enforces lofting
 	// cloth's stretch limits.
 	stretchPasses = 4
+	// loftRadius is the radius of the bed under lofting cloth at or
+	// below which it gets its full push; at loftFlatRadius or more it
+	// gets loftFlat of it. loftSmoothing is how many passes smooth how
+	// rounded it is.
+	loftRadius     = 0.1
+	loftFlatRadius = 0.2
+	loftFlat       = 0.1
+	// loftSlack is the slack, past 1, from a gather that gives lofting
+	// cloth its full push wherever it is; less gives it the square of its
+	// fraction, so the push dies out well inside the slack's reach.
+	loftSlack = 0.8
+	// loftGathered is the most of its push that gathering alone gives
+	// lofting cloth.
+	loftGathered  = 0.4
+	loftSmoothing = 60
 )
 
 // Relaxation is a garment lifted off the skin where its pattern allows,
@@ -210,7 +228,8 @@ func (g *Garment) Relax(skin []mh.V3) *Relaxation {
 		}
 	}
 	// Slack from gathered edges, in lofting cloth only.
-	if slack := g.slack(onSkin, edgeAt, func(i int) bool { return edges[i].lofts }); slack != nil {
+	slack := g.slack(onSkin, edgeAt, func(i int) bool { return edges[i].lofts })
+	if slack != nil {
 		for i := range edges {
 			e := &edges[i]
 			if s := min(slack[e.a], slack[e.b]); e.lofts && s > 1 {
@@ -352,6 +371,47 @@ func (g *Garment) Relax(skin []mh.V3) *Relaxation {
 			}
 			push[v] = loft[v] * sq / float64(len(nbrs[v]))
 		}
+	}
+	// Air doesn't hold cloth up: what does is the body, where it is
+	// rounded, such as a bust, or the fabric gathered in. So the push
+	// follows how rounded the bed is under the cloth, its mean curvature
+	// from the bed's umbrella Laplacian (mean - x = -H h^2/2 n for edges
+	// h), smoothed over the free region and full for a radius of
+	// loftRadius or less; and a gather's slack, full for loftSlack.
+	round := make([]float64, n)
+	for v := range n {
+		if push[v] > 0 {
+			sq := 0.0
+			for _, w := range nbrs[v] {
+				sq += x0[v].Sub(x0[w]).Dot(x0[v].Sub(x0[w]))
+			}
+			sq /= float64(len(nbrs[v]))
+			round[v] = -2 * laplacian(v, x0).Dot(normal[v]) / sq
+		}
+	}
+	next := make([]float64, n)
+	for range loftSmoothing {
+		for v := range n {
+			next[v] = round[v]
+			if push[v] > 0 {
+				c, k := round[v], 1.0
+				for _, w := range nbrs[v] {
+					if push[w] > 0 {
+						c, k = c+round[w], k+1
+					}
+				}
+				next[v] = c / k
+			}
+		}
+		round, next = next, round
+	}
+	for v := range n {
+		f := (round[v] - 1/loftFlatRadius) / (1/loftRadius - 1/loftFlatRadius)
+		if slack != nil {
+			// Gathered fullness puffs out wherever it is.
+			f = max(f, loftGathered*math.Pow(max(0, slack[v]-1)/loftSlack, 2))
+		}
+		push[v] *= loftFlat + (1-loftFlat)*min(1, max(0, f))
 	}
 	step := make([]float64, n)
 	anyBend := false

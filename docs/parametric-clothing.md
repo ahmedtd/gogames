@@ -500,7 +500,13 @@ same shape every time.
   borders. Each membrane step pushes its free vertices out by Loft times
   their mean squared edge length (on the skin), eased off towards the
   lift cap: a pressure, so the cloth settles into a curve tighter than the
-  body's. Its stretch limit is its ease (cotton 1.25), raised near a
+  body's. The push is scaled by what holds the cloth up. One part is how
+  rounded the bed is under it: its mean curvature from the umbrella
+  Laplacian, smoothed over 60 passes, full for a radius of 10 cm or less
+  and a tenth for 20 cm or more. The other is a gather's slack: 40% times
+  the square of (slack - 1)/0.8. The larger of the two applies. So cloth
+  puffs over a bust and near a gathered edge, and lies close across a
+  flat back. Its stretch limit is its ease (cotton 1.25), raised near a
   gathered edge to the gather's fullness, falling back linearly over three
   times its run (geodesic over the lofting edges). Lofting edges' stretch
   limits are solved exactly along the normals, 4 passes an iteration

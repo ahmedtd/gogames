@@ -125,6 +125,19 @@ Each step ends with tests passing and a capture.
      lofting edges the stretch limit is solved exactly along the normals,
      4 passes an iteration, as the push would otherwise outrun it.
      The loft's strength may need tuning later.
+   - Loft follows the body: air doesn't hold a blouse up, the body and
+     the gathered fabric do. With an even push the flat back puffed
+     into two cushions higher than the front. The push is now full where
+     the bed under the cloth is rounded (a radius of 10 cm or less,
+     smoothed so it spreads from the bust to the cloth hanging off it)
+     and a tenth where it is flat (20 cm or more). Near a gathered edge it
+     gets up to 40% from the gather's slack, falling off as its square.
+     `TestRelaxLoft` checks that the ungathered tube top puffs at least
+     twice as much in front as at the back, and that gathering adds to
+     the mean lift.
+     - Tried first: capping the lift by distance from the held edges.
+       It flattened the back, but the bust sits a few cm above the
+       bodice's edge, so the front clung again.
    - Gathered edges: `Pattern.Gathers` (fullness, run) and
      `Piece.Gathered`, set with the gather tool (key H) on runs of edges,
      a seam's clicked side only. Format version 5.

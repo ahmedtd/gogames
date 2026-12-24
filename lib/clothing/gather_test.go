@@ -224,9 +224,34 @@ func TestRelaxLoft(t *testing.T) {
 		if r.MaxLift < 0.005 || r.MaxLift > spec.Relax.MaxLift+1e-9 {
 			t.Errorf("both %v: puffs %.1f mm, want 5 to %.0f", both, r.MaxLift*1000, spec.Relax.MaxLift*1000)
 		}
-		tops[i] = r.MaxLift
+		// How much it puffs: its mean lift, as the highest point is at the
+		// bust, where the body holds the cloth up gathered or not.
+		sum := 0.0
+		for _, o := range r.Offsets {
+			sum += o.Len()
+		}
+		tops[i] = sum / float64(r.Free)
 		if !both {
 			on, x := g.Fit(s.Rest), g.FitRelaxed(s.Rest, r)
+			// The body holds the cloth up where it is rounded: it puffs
+			// over the bust, not across the flat back.
+			var lifts [2]float64
+			var counts [2]int
+			for v, o := range r.Offsets {
+				if l := o.Len(); l > 0 {
+					k := 0
+					if on[v][2] < 0 {
+						k = 1
+					}
+					lifts[k] += l
+					counts[k]++
+				}
+			}
+			front, back := lifts[0]/float64(counts[0]), lifts[1]/float64(counts[1])
+			t.Logf("front %.1f mm, back %.1f mm", front*1000, back*1000)
+			if front < 2*back {
+				t.Errorf("puffs %.1f mm in front, %.1f across the back", front*1000, back*1000)
+			}
 			var over []float64
 			for _, tr := range g.Tris {
 				for k := range 3 {
@@ -239,9 +264,9 @@ func TestRelaxLoft(t *testing.T) {
 				t.Errorf("edges stretch %.3f, past %.2f", q, spec.Relax.MaxStretch)
 			}
 		}
-		t.Logf("both %v: free %d, puff %.1f mm", both, r.Free, r.MaxLift*1000)
+		t.Logf("both %v: free %d, puff %.1f mm, mean %.1f mm", both, r.Free, r.MaxLift*1000, tops[i]*1000)
 	}
 	if tops[1] <= tops[0] {
-		t.Errorf("gathered puffs %.1f mm, no more than ungathered %.1f", tops[1]*1000, tops[0]*1000)
+		t.Errorf("gathered puffs %.1f mm on average, no more than ungathered %.1f", tops[1]*1000, tops[0]*1000)
 	}
 }
