@@ -34,9 +34,9 @@ func softwareDevice(t *testing.T) *wgpu.Device {
 	return dev
 }
 
-// render draws one frame of ui into a w x h texture of format and reads
-// it back.
-func render(t *testing.T, dev *wgpu.Device, format gputypes.TextureFormat, w, h int, c *imui.Context, ui func(r *Renderer)) *image.RGBA {
+// render draws one frame of ui, with input in, into a w x h texture of
+// format and reads it back.
+func render(t *testing.T, dev *wgpu.Device, format gputypes.TextureFormat, w, h int, c *imui.Context, in imui.Input, ui func(r *Renderer)) *image.RGBA {
 	t.Helper()
 	r, err := New(dev, dev.Queue(), format)
 	if err != nil {
@@ -58,7 +58,7 @@ func render(t *testing.T, dev *wgpu.Device, format gputypes.TextureFormat, w, h 
 	}
 	defer view.Release()
 
-	c.NewFrame(imui.Input{}, float32(w), float32(h))
+	c.NewFrame(in, float32(w), float32(h))
 	ui(r)
 	dl := c.EndFrame()
 
@@ -127,7 +127,7 @@ func TestRender(t *testing.T) {
 	var btn imui.Rect
 	for _, format := range []gputypes.TextureFormat{gputypes.TextureFormatRGBA8Unorm, gputypes.TextureFormatRGBA8UnormSrgb} {
 		t.Run(format.String(), func(t *testing.T) {
-			img := render(t, dev, format, 160, 80, c, func(*Renderer) {
+			img := render(t, dev, format, 160, 80, c, imui.Input{}, func(*Renderer) {
 				c.Begin("w", imui.Rect{X0: 0, Y0: 0, X1: 120, Y1: 80}, 0)
 				c.Button("Hello")
 				btn = c.LastItem().Rect
@@ -192,7 +192,7 @@ func TestRenderImageAndClip(t *testing.T) {
 	}
 	defer view.Release()
 
-	img := render(t, dev, gputypes.TextureFormatRGBA8Unorm, 64, 64, c, func(r *Renderer) {
+	img := render(t, dev, gputypes.TextureFormatRGBA8Unorm, 64, 64, c, imui.Input{}, func(r *Renderer) {
 		id, err := r.RegisterTexture(view)
 		if err != nil {
 			t.Fatal(err)

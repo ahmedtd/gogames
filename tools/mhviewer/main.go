@@ -147,6 +147,8 @@ type viewer struct {
 	uiScale   float64 // 0: follow the window
 
 	devScale float64 // framebuffer pixels per window (pointer) unit
+	dt       float64 // since the last frame
+	typed    typedText
 
 	// Posing.
 	pose          mh.Pose
@@ -317,7 +319,8 @@ func run(dataDir string, width, height int, o options) error {
 	if v.ui, err = newUI(); err != nil {
 		return err
 	}
-	v.panel.addTop("Clothing", v.materialBar)
+	v.panel.addTop("Clothing", v.clothingTab)
+	v.panel.addTop("View", v.viewTab)
 	if err := parseSettings(v.panel, v.vals, o.set); err != nil {
 		return err
 	}
@@ -379,6 +382,7 @@ func run(dataDir string, width, height int, o options) error {
 		WithSize(width, height).
 		WithContinuousRender(true).
 		WithGraphicsAPI(types.GraphicsAPIVulkan))
+	app.EventSource().OnTextInput(v.typed.add)
 	app.OnDraw(func(dc *gogpu.Context) {
 		if err := v.frame(app, dc); err != nil {
 			log.Printf("frame: %v", err)
@@ -455,7 +459,7 @@ func (v *viewer) drawFrame(enc *wgpu.CommandEncoder, target *wgpu.TextureView, f
 // buildUI lays out the frame's UI, with in's pointer (in may be nil):
 // the UV view in construction mode, and the panel.
 func (v *viewer) buildUI(fbW, fbH int, in *input.State) {
-	ui := imui.Input{MouseX: -1, MouseY: -1}
+	ui := imui.Input{MouseX: -1, MouseY: -1, Dt: float32(v.dt), Text: v.typed.take()}
 	if in != nil {
 		ms := in.Mouse()
 		x, y := ms.Position()
@@ -463,6 +467,11 @@ func (v *viewer) buildUI(fbW, fbH int, in *input.State) {
 		ui.MouseX, ui.MouseY = x*s, y*s
 		ui.Down = [3]bool{ms.Pressed(input.MouseButtonLeft), ms.Pressed(input.MouseButtonRight), ms.Pressed(input.MouseButtonMiddle)}
 		_, ui.Wheel = ms.Scroll()
+		kb := in.Keyboard()
+		for k, key := range uiKeys {
+			ui.Keys[k] = kb.Pressed(key)
+		}
+		ui.Keys[imui.KeyEnter] = ui.Keys[imui.KeyEnter] || kb.Pressed(input.KeyNumpadEnter)
 	}
 	v.ui.NewFrame(ui, float32(fbW), float32(fbH))
 	if _, uvX, uvW := v.layout(fbW, fbH); uvW > 0 && v.con.uvID != 0 {
@@ -497,6 +506,7 @@ func (v *viewer) update(fbW, fbH int, dt float64, in *input.State) (bool, error)
 	if err := v.compileGarment(); err != nil {
 		return false, err
 	}
+	v.dt = dt
 	v.syncMaterialTab()
 	if err := v.syncUV(fbW, fbH); err != nil {
 		return false, err
@@ -697,6 +707,9 @@ func (v *viewer) skinLine() string {
 
 func (v *viewer) handleInput(in *input.State, scale float32, fbW, fbH int, dt float64) {
 	ms, kb := in.Mouse(), in.Keyboard()
+	if v.ui.WantKeyboard() {
+		kb = &input.KeyboardState{} // a text field has the keys
+	}
 	mx, my := ms.Position()
 	mx, my = mx*scale, my*scale
 	dx, dy := mx-v.lastX, my-v.lastY
@@ -757,32 +770,23 @@ func (v *viewer) handleInput(in *input.State, scale float32, fbW, fbH int, dt fl
 	case kb.JustPressed(input.KeyC):
 		v.toggleConstruct()
 	case kb.JustPressed(input.KeyR):
-		v.vals = copyValues(v.baseline)
-		v.requestMorph()
+		v.resetSliders()
 	case kb.JustPressed(input.KeyF):
-		v.baseline = femalePreset()
-		v.vals = copyValues(v.baseline)
-		v.requestMorph()
+		v.usePreset(false)
 	case kb.JustPressed(input.KeyM):
-		v.baseline = malePreset()
-		v.vals = copyValues(v.baseline)
-		v.requestMorph()
+		v.usePreset(true)
 	case kb.JustPressed(input.Key1):
-		v.cam.yaw, v.cam.pitch = 0, 0.08
+		v.viewFrom(0)
 	case kb.JustPressed(input.Key3):
-		v.cam.yaw, v.cam.pitch = math.Pi/2, 0.08
+		v.viewFrom(1)
 	case kb.JustPressed(input.Key7):
-		v.cam.yaw, v.cam.pitch = math.Pi, 0.08
+		v.viewFrom(2)
 	case kb.JustPressed(input.KeySpace):
 		v.spin = !v.spin
 	case kb.JustPressed(input.KeyK):
 		v.setSkin((v.skin + 1) % len(v.skins))
 	case kb.JustPressed(input.KeyB):
-		v.showBones = !v.showBones
-		v.selected, v.grab = -1, nil
-		if v.showBones && v.jig.hop >= 0 {
-			v.toggleHop() // bones are posed standing
-		}
+		v.setShowBones(!v.showBones)
 	case kb.JustPressed(input.KeyJ):
 		v.toggleJiggle()
 	case kb.JustPressed(input.KeyH):
@@ -790,31 +794,15 @@ func (v *viewer) handleInput(in *input.State, scale float32, fbW, fbH int, dt fl
 			v.toggleHop()
 		}
 	case kb.JustPressed(input.KeyP):
-		if v.rag != nil {
-			v.stopRagdoll()
-		}
-		v.applyPreset((v.poseIdx + 1) % len(poses))
+		v.choosePose((v.poseIdx + 1) % len(poses))
 	case kb.JustPressed(input.KeyO):
-		if v.rag != nil {
-			v.stopRagdoll()
-		}
-		v.applyPreset(0)
+		v.choosePose(0)
 	case kb.JustPressed(input.KeyG):
-		if v.rag != nil {
-			v.stopRagdoll()
-		} else if err := v.startRagdoll(); err != nil {
-			log.Printf("ragdoll: %v", err)
-		}
+		v.toggleRagdoll()
 	case kb.JustPressed(input.KeyL):
-		v.useLimits = !v.useLimits
-		if v.useLimits && v.limits != nil {
-			pose := maps2(v.pose)
-			v.limits.ClampAll(pose)
-			v.setPose(pose)
-		}
+		v.setLimits(!v.useLimits)
 	case kb.JustPressed(input.KeyW):
-		v.wear.worn = !v.wear.worn
-		v.setSkin(v.skin)
+		v.setWorn(!v.wear.worn)
 	case kb.JustPressed(input.KeyE):
 		if v.eyeMesh != nil {
 			v.eyeMesh.visible = !v.eyeMesh.visible

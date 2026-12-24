@@ -164,7 +164,10 @@ type editor struct {
 	paint                           []clothing.PaintStroke
 	paintGen                        int
 	paintCol, paintGloss, paintOpac int
-	painting                        []int
+	// paintCustom, when set, is the paint colour in place of
+	// paintColors[paintCol]: linear RGB.
+	paintCustom *[3]float64
+	painting    []int
 
 	hover     [2]float64 // snapped pointer, in UV
 	hoverOK   bool

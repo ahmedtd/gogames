@@ -364,15 +364,38 @@ func (v *viewer) syncMaterialTab() {
 	v.con.lastTool = e.tool
 }
 
-// materialBar is the top of the Clothing tab: buttons choosing the
-// material of the region selected with the material tool.
-func (v *viewer) materialBar(ui *imui.Context) {
-	ui.SeparatorText("Material of the selected region")
+// clothingTab is the top of the Clothing tab: the garment's file, the
+// material of the region selected with the material tool, and the
+// paint.
+func (v *viewer) clothingTab(ui *imui.Context) {
 	e := v.con.ed
 	if e == nil {
+		ui.SeparatorText("Garment")
 		ui.TextWrappedColored(ui.Style.Colors.TextDim, "Open the construction mode (C)")
 		return
 	}
+	ui.SeparatorText("Garment")
+	ui.InputText("File", &e.path)
+	ui.SetItemTooltip("Where Save writes the garment; Enter keeps an edit, Escape drops it")
+	if ui.InputText("Name", &e.name) {
+		e.modified, e.redraw = true, true
+	}
+	if ui.Button("Save") {
+		if err := e.save(); err != nil {
+			e.msg = "save failed: " + err.Error()
+		}
+		e.redraw = true
+	}
+	ui.SetItemTooltip("Ctrl+S")
+	v.materialBar(ui)
+	v.paintSettings(ui)
+}
+
+// materialBar has buttons choosing the material of the region selected
+// with the material tool.
+func (v *viewer) materialBar(ui *imui.Context) {
+	ui.SeparatorText("Material of the selected region")
+	e := v.con.ed
 	cur := -1
 	if e.tool == toolMaterial {
 		cur = e.regionMaterial()
@@ -389,6 +412,42 @@ func (v *viewer) materialBar(ui *imui.Context) {
 		}
 	}
 	ui.EndFlow()
+	ui.PopID()
+}
+
+// paintSettings choose the paint tool's colour, gloss and opacity.
+func (v *viewer) paintSettings(ui *imui.Context) {
+	e := v.con.ed
+	ui.SeparatorText("Paint")
+	ui.PushID("paint")
+	ui.BeginFlow()
+	for i, pc := range paintColors {
+		if ui.ColorButton(pc.name, toSRGB(pc.c), e.paintCustom == nil && e.paintCol == i, 2*ui.FrameHeight()) {
+			e.setPaintColor(i)
+		}
+		ui.SetItemTooltip(pc.name + " (M cycles, with the paint tool)")
+	}
+	ui.EndFlow()
+	col := toSRGB(e.paintColor())
+	if ui.ColorEdit("Colour", &col) {
+		e.setCustomPaint(toLinear(col))
+	}
+	var glosses []string
+	for _, g := range paintGlosses {
+		glosses = append(glosses, g.name)
+	}
+	if ui.Combo("Finish", &e.paintGloss, glosses) {
+		e.msg, e.redraw = "paint "+e.paintLabel(), true
+	}
+	ui.SetItemTooltip("O cycles, with the paint tool")
+	var opac []string
+	for _, o := range paintOpacities {
+		opac = append(opac, fmt.Sprintf("%.0f%%", 100*o))
+	}
+	if ui.Combo("Opacity", &e.paintOpac, opac) {
+		e.msg, e.redraw = "paint "+e.paintLabel(), true
+	}
+	ui.SetItemTooltip("I cycles, with the paint tool")
 	ui.PopID()
 }
 

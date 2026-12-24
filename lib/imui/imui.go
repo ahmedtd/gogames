@@ -14,6 +14,13 @@
 // "Reset". PushID scopes the IDs of everything until the matching PopID,
 // for lists of widgets with the same labels.
 //
+// Popups (Combo's list, ColorEdit's picker) and tooltips are drawn on
+// an overlay, after everything else, and have the mouse first. One popup
+// is open at a time; a click outside it closes it.
+//
+// Text fields take the keyboard while they have focus: WantKeyboard
+// says so, and the program should then leave the keys alone.
+//
 // Coordinates are framebuffer pixels, y down. Sizes in Style are at
 // scale 1; SetScale sets the scale, and the font with it.
 package imui
@@ -34,6 +41,21 @@ const (
 	MouseMiddle
 )
 
+// Key is a key text fields use.
+type Key int
+
+const (
+	KeyLeft Key = iota
+	KeyRight
+	KeyHome
+	KeyEnd
+	KeyBackspace
+	KeyDelete
+	KeyEnter
+	KeyEscape
+	NumKeys
+)
+
 // Input is the input state at the start of a frame.
 type Input struct {
 	MouseX, MouseY float32
@@ -43,7 +65,22 @@ type Input struct {
 	// Wheel is the vertical scroll since the last frame, in notches;
 	// positive scrolls the content down (shows what is above).
 	Wheel float32
+	// Dt is the time since the last frame, in seconds: for tooltips'
+	// delay, key repeat and the text cursor's blink.
+	Dt float32
+	// Text is the text typed since the last frame.
+	Text string
+	// Keys holds the keys held. A held key repeats.
+	Keys [NumKeys]bool
 }
+
+// Timings, in seconds.
+const (
+	tooltipDelay = 0.5
+	repeatDelay  = 0.4
+	repeatRate   = 0.04
+	blinkPeriod  = 1.0
+)
 
 // ID names a widget across frames.
 type ID uint64
@@ -93,12 +130,42 @@ type Context struct {
 	wheel    float32 // not yet taken by a scroll region
 
 	display Rect
-	dl      DrawList
+	// The main list, the overlay for popups, and tooltips over that; dl
+	// is the one being drawn on.
+	lists   [3]DrawList
+	dl      *DrawList
 	inFrame bool
+	time    float64
+	labelW  float32
 
 	active     ID
 	activeSeen bool
 	wantMouse  bool
+
+	// The item hovered this frame and last, and for how long it has
+	// been.
+	hoverID, hoverPrev ID
+	hoverTime          float32
+
+	// The open popup, where it was drawn this frame and last, and
+	// whether the mouse is over it (so not over what is under it).
+	popup                    ID
+	popupSeen                bool
+	popupRect, prevPopupRect Rect
+	popupBlock               bool
+	pickHSV                  [3]float64 // ColorEdit's picker
+
+	// The keyboard: keys pressed (or repeated) this frame, how long each
+	// held one has been, and the text field with focus.
+	keyPress  [NumKeys]bool
+	keyHeld   [NumKeys]float32 // < 0: up
+	focus     ID
+	focusSeen bool
+	// A field clicked while another had focus, which takes it a frame
+	// later.
+	focusNext, focusNow focusReq
+	wantKeyboard        bool
+	edit                textEdit
 
 	ids     []ID
 	windows []*window
@@ -112,6 +179,10 @@ type Context struct {
 // New makes a context drawing text with fc.
 func New(fc FontConfig) (*Context, error) {
 	c := &Context{Style: DefaultStyle(), fontCfg: fc, scrolls: map[ID]*scrollState{}, tabs: map[ID]int{}}
+	c.dl = &c.lists[0]
+	for i := range c.keyHeld {
+		c.keyHeld[i] = -1
+	}
 	if err := c.SetScale(1); err != nil {
 		return nil, err
 	}
@@ -170,9 +241,14 @@ func (c *Context) NewFrame(in Input, w, h float32) {
 		c.released[i] = !c.in.Down[i] && c.prevDown[i]
 	}
 	c.wheel = in.Wheel
+	c.time += float64(in.Dt)
 	c.display = Rect{0, 0, w, h}
 	c.m = c.Style.metrics(c)
-	c.dl.reset(c.display, c.font)
+	for i := range c.lists {
+		c.lists[i].reset(c.display, c.font)
+	}
+	c.dl = &c.lists[0]
+	c.labelW = 0
 	// An item that was not drawn last frame can't stay active.
 	if !c.activeSeen {
 		c.active = 0
@@ -182,6 +258,54 @@ func (c *Context) NewFrame(in Input, w, h float32) {
 	c.ids = c.ids[:0]
 	c.items = c.items[:0]
 	c.last = Item{}
+
+	if c.hoverID != 0 && c.hoverID == c.hoverPrev {
+		c.hoverTime += in.Dt
+	} else {
+		c.hoverTime = 0
+	}
+	c.hoverPrev, c.hoverID = c.hoverID, 0
+
+	// A popup not drawn last frame is closed; a press outside the open
+	// one closes it, and goes no further.
+	if !c.popupSeen {
+		c.popup = 0
+	}
+	c.popupSeen = false
+	c.prevPopupRect, c.popupRect = c.popupRect, Rect{}
+	inPopup := c.popup != 0 && c.prevPopupRect.Contains(in.MouseX, in.MouseY)
+	if c.popup != 0 && !inPopup && (c.pressed[MouseLeft] || c.pressed[MouseRight] || c.pressed[MouseMiddle]) {
+		c.popup = 0
+		c.pressed = [3]bool{}
+	}
+	c.popupBlock = c.popup != 0 && inPopup
+	if c.popupBlock {
+		c.wantMouse = true
+	}
+
+	for k := range NumKeys {
+		c.keyPress[k] = false
+		if !in.Keys[k] {
+			c.keyHeld[k] = -1
+			continue
+		}
+		prev := c.keyHeld[k]
+		if prev < 0 {
+			c.keyPress[k], c.keyHeld[k] = true, 0
+			continue
+		}
+		t := prev + in.Dt
+		if t >= repeatDelay && (prev < repeatDelay || int((t-repeatDelay)/repeatRate) > int((prev-repeatDelay)/repeatRate)) {
+			c.keyPress[k] = true
+		}
+		c.keyHeld[k] = t
+	}
+	if !c.focusSeen {
+		c.focus = 0
+	}
+	c.focusSeen = false
+	c.focusNow, c.focusNext = c.focusNext, focusReq{}
+	c.wantKeyboard = c.focus != 0
 }
 
 // EndFrame finishes the frame and returns what to draw. The list is
@@ -197,12 +321,25 @@ func (c *Context) EndFrame() *DrawList {
 		panic("imui: EndFrame with IDs pushed (missing PopID)")
 	}
 	c.inFrame = false
-	return &c.dl
+	c.lists[0].append(&c.lists[1])
+	c.lists[0].append(&c.lists[2])
+	return &c.lists[0]
 }
 
 // DrawList is the frame's draw list, to draw on directly. Outside a
 // window it clips to the display.
-func (c *Context) DrawList() *DrawList { return &c.dl }
+func (c *Context) DrawList() *DrawList { return &c.lists[0] }
+
+// WantKeyboard reports whether a text field has the keyboard.
+func (c *Context) WantKeyboard() bool { return c.wantKeyboard }
+
+// IsItemHovered reports whether the mouse is over the last item.
+func (c *Context) IsItemHovered() bool { return c.last.ID != 0 && c.hoverID == c.last.ID }
+
+// SetLabelWidth sets the width of the label column of labelled rows
+// (Slider, Combo, InputText, ColorEdit) for the rest of the frame; 0, the
+// default, is two fifths of the row.
+func (c *Context) SetLabelWidth(w float32) { c.labelW = w }
 
 // WantMouse reports whether the UI has the mouse so far this frame: it
 // is over a window (one without NoInputs), or dragging something. The
@@ -299,6 +436,8 @@ type window struct {
 	flow                bool
 	child               *scrollState // for a child
 	pad                 float32      // below the content, for a child
+	popup               bool
+	last                Item // the item before a popup, restored after
 }
 
 // Begin starts a window filling r. Widgets until End are laid out in it,
@@ -308,7 +447,7 @@ func (c *Context) Begin(name string, r Rect, flags WindowFlags) {
 		panic("imui: Begin outside a frame")
 	}
 	id := c.GetID(name)
-	hovered := flags&NoInputs == 0 && r.Contains(c.in.MouseX, c.in.MouseY)
+	hovered := flags&NoInputs == 0 && !c.popupBlock && r.Contains(c.in.MouseX, c.in.MouseY)
 	if hovered {
 		c.wantMouse = true
 	}
@@ -424,7 +563,11 @@ func (c *Context) hovered(id ID, r Rect) bool {
 	if !w.hovered || (c.active != 0 && c.active != id) {
 		return false
 	}
-	return r.Intersect(c.dl.Clip()).Contains(c.in.MouseX, c.in.MouseY)
+	if !r.Intersect(c.dl.Clip()).Contains(c.in.MouseX, c.in.MouseY) {
+		return false
+	}
+	c.hoverID = id
+	return true
 }
 
 // press handles a widget held with the left button: it becomes active on
@@ -496,6 +639,16 @@ func (c *Context) BeginChild(name string, h float32) {
 	c.ids = append(c.ids, id)
 }
 
+// BeginChildFit is BeginChild as high as its content (as last laid
+// out), up to maxH.
+func (c *Context) BeginChildFit(name string, maxH float32) {
+	h := maxH
+	if s := c.scrolls[c.GetID(name)]; s != nil && s.contentH > 0 {
+		h = min(s.contentH, maxH)
+	}
+	c.BeginChild(name, h)
+}
+
 func (s *scrollState) clamp() {
 	s.y = min(s.y, s.contentH-s.viewH)
 	s.y = max(s.y, 0)
@@ -550,6 +703,9 @@ type Colors struct {
 	ActiveRow color.RGBA // behind a dragged slider
 	Marker    color.RGBA // a marked tab's dot
 	Scrollbar color.RGBA
+	PopupBg   color.RGBA // popups and tooltips
+	Check     color.RGBA // a checkbox's mark
+	Cursor    color.RGBA // a text field's
 }
 
 // Style is the UI's look. Sizes are pixels at scale 1.
@@ -593,6 +749,9 @@ func DefaultStyle() Style {
 			ActiveRow: color.RGBA{36, 40, 48, 255},
 			Marker:    color.RGBA{230, 190, 120, 255},
 			Scrollbar: color.RGBA{55, 59, 68, 255},
+			PopupBg:   color.RGBA{33, 36, 42, 255},
+			Check:     color.RGBA{140, 185, 245, 255},
+			Cursor:    color.RGBA{235, 238, 242, 255},
 		},
 		WindowPadding:  8,
 		ItemSpacingX:   4,
@@ -615,7 +774,7 @@ type metrics struct {
 	windowPad, spacingX, spacingY, padX, frameH float32
 	scrollbarW, sepGap                          float32
 	sliderH, trackH, knobW, knobH, sliderGap    float32
-	marker                                      float32
+	marker, popupPad                            float32
 }
 
 func (s *Style) metrics(c *Context) metrics {
@@ -642,5 +801,6 @@ func (s *Style) metrics(c *Context) metrics {
 		knobH:      px(s.KnobHeight),
 		sliderGap:  px(s.SliderGap),
 		marker:     px(s.MarkerSize),
+		popupPad:   px(2),
 	}
 }

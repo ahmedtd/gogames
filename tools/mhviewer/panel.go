@@ -9,6 +9,7 @@ import (
 	"github.com/ahmedtd/gogames/embeddedassets/departuremonofont"
 	"github.com/ahmedtd/gogames/lib/imui"
 	mh "github.com/ahmedtd/gogames/lib/makehuman"
+	"github.com/gogpu/gogpu/input"
 	"golang.org/x/image/font/opentype"
 )
 
@@ -143,6 +144,7 @@ func (p *panel) draw(ui *imui.Context, r imui.Rect, info []string, vals, baselin
 	isModified := func(d *mh.Modifier) bool { return math.Abs(vals.Value(d)-baseValue(d, baseline)) > 1e-6 }
 	ui.Begin("panel", r, 0)
 	defer ui.End()
+	ui.SetLabelWidth(g.label)
 
 	// Tabs, marked when a slider in them is off its baseline.
 	modified := map[string]bool{}
@@ -158,7 +160,10 @@ func (p *panel) draw(ui *imui.Context, r imui.Rect, info []string, vals, baselin
 	ui.TabBar("tabs", tabs, &p.tab)
 	ui.Spacing()
 
+	// The status lines scroll on their own when they are long, leaving
+	// most of the panel to the tab.
 	dim, bright := ui.Style.Colors.TextDim, ui.Style.Colors.Text
+	ui.BeginChildFit("info", float32(math.Round(float64(r.H()*2/5))))
 	for i, l := range info {
 		c := dim
 		if i == 0 || strings.HasSuffix(l, ":") {
@@ -166,6 +171,7 @@ func (p *panel) draw(ui *imui.Context, r imui.Rect, info []string, vals, baselin
 		}
 		ui.TextWrappedColored(c, l)
 	}
+	ui.EndChild()
 
 	tab := p.tabs[p.tab]
 	ui.BeginChild("list/"+tab, 0)
@@ -194,6 +200,7 @@ func (p *panel) draw(ui *imui.Context, r imui.Rect, info []string, vals, baselin
 			p.set(vals, m, x)
 			changed = true
 		}
+		ui.SetItemTooltip(m.ID + "\nRight-click resets it.")
 	}
 	return changed
 }
@@ -227,4 +234,37 @@ func ageYears(a float64) float64 {
 	default:
 		return 25 + (a-0.5)/0.5*65
 	}
+}
+
+// uiKeys are the keys the UI's text fields use, by imui.Key.
+var uiKeys = [imui.NumKeys]input.Key{
+	imui.KeyLeft:      input.KeyLeft,
+	imui.KeyRight:     input.KeyRight,
+	imui.KeyHome:      input.KeyHome,
+	imui.KeyEnd:       input.KeyEnd,
+	imui.KeyBackspace: input.KeyBackspace,
+	imui.KeyDelete:    input.KeyDelete,
+	imui.KeyEnter:     input.KeyEnter,
+	imui.KeyEscape:    input.KeyEscape,
+}
+
+// typedText gathers the text typed between frames; the platform hands
+// it over in a callback.
+type typedText struct {
+	mu  sync.Mutex
+	buf strings.Builder
+}
+
+func (t *typedText) add(s string) {
+	t.mu.Lock()
+	t.buf.WriteString(s)
+	t.mu.Unlock()
+}
+
+func (t *typedText) take() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	s := t.buf.String()
+	t.buf.Reset()
+	return s
 }

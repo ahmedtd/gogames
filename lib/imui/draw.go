@@ -122,6 +122,57 @@ func (d *DrawList) quad(tex TextureID, r Rect, u0, v0, u1, v1 float32, col uint3
 	c.Count += 6
 }
 
+// append adds o's triangles after d's.
+func (d *DrawList) append(o *DrawList) {
+	base, first := uint32(len(d.Vtx)), uint32(len(d.Idx))
+	d.Vtx = append(d.Vtx, o.Vtx...)
+	for _, i := range o.Idx {
+		d.Idx = append(d.Idx, i+base)
+	}
+	for _, c := range o.Cmds {
+		if c.Count > 0 {
+			c.First += first
+			d.Cmds = append(d.Cmds, c)
+		}
+	}
+}
+
+// RectGradient fills r with colors at its corners, from the top left
+// clockwise, blended between.
+func (d *DrawList) RectGradient(r Rect, tl, tr, br, bl color.RGBA) {
+	if !r.Overlaps(d.Clip()) {
+		return
+	}
+	c := d.cmd(FontTexture)
+	i := uint32(len(d.Vtx))
+	d.Vtx = append(d.Vtx,
+		Vertex{r.X0, r.Y0, whiteU, whiteV, Pack(tl)},
+		Vertex{r.X1, r.Y0, whiteU, whiteV, Pack(tr)},
+		Vertex{r.X1, r.Y1, whiteU, whiteV, Pack(br)},
+		Vertex{r.X0, r.Y1, whiteU, whiteV, Pack(bl)},
+	)
+	d.Idx = append(d.Idx, i, i+1, i+2, i, i+2, i+3)
+	c.Count += 6
+}
+
+// Triangle fills the triangle with corners (x0, y0), (x1, y1), (x2, y2).
+func (d *DrawList) Triangle(x0, y0, x1, y1, x2, y2 float32, col color.RGBA) {
+	bound := Rect{min(x0, x1, x2), min(y0, y1, y2), max(x0, x1, x2), max(y0, y1, y2)}
+	if !bound.Overlaps(d.Clip()) || col.A == 0 {
+		return
+	}
+	p := Pack(col)
+	c := d.cmd(FontTexture)
+	i := uint32(len(d.Vtx))
+	d.Vtx = append(d.Vtx,
+		Vertex{x0, y0, whiteU, whiteV, p},
+		Vertex{x1, y1, whiteU, whiteV, p},
+		Vertex{x2, y2, whiteU, whiteV, p},
+	)
+	d.Idx = append(d.Idx, i, i+1, i+2)
+	c.Count += 3
+}
+
 // RectFilled fills r.
 func (d *DrawList) RectFilled(r Rect, c color.RGBA) {
 	d.quad(FontTexture, r, whiteU, whiteV, whiteU, whiteV, Pack(c))

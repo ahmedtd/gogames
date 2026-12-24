@@ -9,7 +9,17 @@ import (
 	"slices"
 
 	"github.com/ahmedtd/gogames/lib/clothing"
+	"github.com/ahmedtd/gogames/lib/imui"
 )
+
+// toSRGB and toLinear convert colours for the UI, which works in sRGB.
+func toSRGB(c [3]float64) [3]float64 {
+	return [3]float64{linearToSRGB(c[0]), linearToSRGB(c[1]), linearToSRGB(c[2])}
+}
+
+func toLinear(c [3]float64) [3]float64 {
+	return [3]float64{srgbToLinear(c[0]), srgbToLinear(c[1]), srgbToLinear(c[2])}
+}
 
 // Paint palettes. Colours are linear RGB.
 var (
@@ -42,9 +52,31 @@ const (
 	paintJump = 0.05
 )
 
+// paintColor is the current paint colour, linear RGB.
+func (e *editor) paintColor() [3]float64 {
+	if e.paintCustom != nil {
+		return *e.paintCustom
+	}
+	return paintColors[e.paintCol].c
+}
+
+// setPaintColor picks palette colour i.
+func (e *editor) setPaintColor(i int) {
+	e.paintCol, e.paintCustom = i, nil
+	e.msg = "paint " + e.paintLabel()
+	e.redraw = true
+}
+
+// setCustomPaint paints in c, linear RGB.
+func (e *editor) setCustomPaint(c [3]float64) {
+	e.paintCustom = &c
+	e.msg = "paint " + e.paintLabel()
+	e.redraw = true
+}
+
 // paintStroke is a stroke in the current colour, gloss and opacity.
 func (e *editor) newStroke(at [2]float64) clothing.PaintStroke {
-	c := paintColors[e.paintCol].c
+	c := e.paintColor()
 	return clothing.PaintStroke{
 		Color:  [4]float64{c[0], c[1], c[2], paintOpacities[e.paintOpac]},
 		Gloss:  paintGlosses[e.paintGloss].g,
@@ -142,9 +174,7 @@ func (e *editor) paintCommit() {
 }
 
 func (e *editor) cyclePaintColor() {
-	e.paintCol = (e.paintCol + 1) % len(paintColors)
-	e.msg = "paint " + e.paintLabel()
-	e.redraw = true
+	e.setPaintColor((e.paintCol + 1) % len(paintColors))
 }
 
 func (e *editor) cyclePaintGloss() {
@@ -161,7 +191,11 @@ func (e *editor) cyclePaintOpacity() {
 
 // paintLabel names the current paint.
 func (e *editor) paintLabel() string {
-	return fmt.Sprintf("%s, %s, %.0f%% opaque", paintColors[e.paintCol].name, paintGlosses[e.paintGloss].name, 100*paintOpacities[e.paintOpac])
+	name := paintColors[e.paintCol].name
+	if e.paintCustom != nil {
+		name = imui.Hex(toSRGB(*e.paintCustom))
+	}
+	return fmt.Sprintf("%s, %s, %.0f%% opaque", name, paintGlosses[e.paintGloss].name, 100*paintOpacities[e.paintOpac])
 }
 
 // clonePaint copies strokes and their points.

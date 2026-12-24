@@ -2,6 +2,7 @@ package main
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/ahmedtd/gogames/lib/imui"
@@ -113,7 +114,8 @@ func clickItem(t *testing.T, v *viewer, label string) {
 }
 
 // TestPanelMaterials: the Clothing tab's buttons set the selected
-// region's material, and its sliders set the editor's values.
+// region's material, its sliders the editor's values, and its fields
+// the file and paint.
 func TestPanelMaterials(t *testing.T) {
 	e := testEditor(t)
 	e.scale = 1e6
@@ -128,7 +130,7 @@ func TestPanelMaterials(t *testing.T) {
 	}
 	v := &viewer{panel: newPanel(&mh.Modifiers{}, clothingSliders), ui: ui, vals: mh.Values{}, baseline: mh.Values{}}
 	v.con.ed = e
-	v.panel.addTop("Clothing", v.materialBar)
+	v.panel.addTop("Clothing", v.clothingTab)
 	v.panel.tab = slices.Index(v.panel.tabs, "Clothing")
 
 	panelFrame(v, imui.Input{})
@@ -170,5 +172,32 @@ func TestPanelMaterials(t *testing.T) {
 	panelFrame(v, in)
 	if got := v.vals["clothing/brush"]; got != defBrush {
 		t.Errorf("brush %v after a right-click, want %v", got, defBrush)
+	}
+
+	// The file field: click, type at the end, Enter.
+	clickItem(t, v, "File")
+	in = imui.Input{MouseX: -1, MouseY: -1}
+	in.Keys[imui.KeyEnd] = true
+	panelFrame(v, in)
+	panelFrame(v, imui.Input{MouseX: -1, MouseY: -1, Text: "2"})
+	in = imui.Input{MouseX: -1, MouseY: -1}
+	in.Keys[imui.KeyEnter] = true
+	panelFrame(v, in)
+	if !strings.HasSuffix(e.path, ".garment2") {
+		t.Errorf("path %q after typing", e.path)
+	}
+
+	// A palette swatch picks its colour; a custom one replaces it.
+	panelFrame(v, imui.Input{})
+	clickItem(t, v, "gold")
+	if e.paintCol != 3 || e.paintCustom != nil {
+		t.Errorf("paint %d %v after clicking gold", e.paintCol, e.paintCustom)
+	}
+	e.setCustomPaint([3]float64{0.1, 0.2, 0.3})
+	if c := e.newStroke([2]float64{}).Color; c[0] != 0.1 || c[2] != 0.3 {
+		t.Errorf("stroke colour %v", c)
+	}
+	if !strings.Contains(e.paintLabel(), "#") {
+		t.Errorf("custom paint label %q", e.paintLabel())
 	}
 }

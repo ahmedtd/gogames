@@ -147,8 +147,8 @@ type SliderOpts struct {
 	// dimmed, for instance when the value is not its default.
 	Bright bool
 	// LabelWidth and ValueWidth are the columns left and right of the
-	// groove, in pixels. 0: two fifths of the row, and the width of
-	// "-0.00".
+	// groove, in pixels. 0: the label column (SetLabelWidth), and the
+	// width of "-0.00".
 	LabelWidth, ValueWidth float32
 }
 
@@ -161,7 +161,7 @@ func (c *Context) Slider(label string, v *float64, lo, hi float64, o SliderOpts)
 	c.item(id, txt, r)
 	lw, vw := o.LabelWidth, o.ValueWidth
 	if lw <= 0 {
-		lw = float32(math.Round(float64(r.W() * 2 / 5)))
+		lw = c.labelWidth(r)
 	}
 	if vw <= 0 {
 		vw = c.font.Measure("-0.00")
