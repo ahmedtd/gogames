@@ -175,6 +175,14 @@ func (v *uvView) draw(e *editor) {
 	}
 	if e.hoverOK {
 		switch {
+		case e.tool == toolStitch && !e.sewing:
+			// What a click would stitch.
+			if t, ok := e.stitchTargetAt(e.rawHover, e.hoverCtrl); ok {
+				for _, sg := range t.segs() {
+					v.line(sg[0], sg[1], 4, uvBrushRing, 0)
+				}
+			}
+			v.dot(e.hover, 2, uvSnap)
 		case e.tool == toolMaterial:
 			if r, ok := e.regionAt(e.hover); ok {
 				if p, tris := e.regionTris(r); p != nil {

@@ -326,33 +326,42 @@ func (e *editor) nearestLine(uv [2]float64) (p *edPiece, l, i int, d float64) {
 	return
 }
 
-// toggleLineStitch steps the stitching of segment i of line l of p: from
-// unstitched to thread on both sides, then on the side of uv only, then on
-// the other side only, then unstitched again.
-func (e *editor) toggleLineStitch(p *edPiece, l, i int, uv [2]float64) {
+// toggleLineStitch steps the stitching of t's segments of one of its
+// piece's lines: from unstitched to thread on both sides, then on the side
+// of uv only, then on the other side only, then unstitched again. The
+// segments take the clicked one's next state. (A line's sides are to the
+// left and right of its direction, the same all along it.)
+func (e *editor) toggleLineStitch(t stitchTarget, uv [2]float64) {
 	before := e.snapshot()
-	ln := p.out.Lines[l].Clone()
+	p, i := t.q, t.k
+	ln := p.out.Lines[t.line].Clone()
 	this := 0 // uv's side: 0 left, 1 right
 	if cross2v(ln.Pts[i], ln.Pts[i+1], uv) < 0 {
 		this = 1
 	}
 	other := 1 - this
+	var stitched bool
+	var bare [2]bool
 	switch {
 	case !ln.Stitched[i]:
-		ln.Stitched[i], ln.Bare[i] = true, [2]bool{}
+		stitched = true
 		e.msg = "line stitched: thread on both sides"
 	case !ln.Bare[i][0] && !ln.Bare[i][1]:
-		ln.Bare[i][other] = true
+		stitched, bare[other] = true, true
 		e.msg = "line: thread on this side only"
 	case ln.Bare[i][other]:
-		ln.Bare[i] = [2]bool{}
-		ln.Bare[i][this] = true
+		stitched, bare[this] = true, true
 		e.msg = "line: thread on the other side only"
 	default:
-		ln.Stitched[i], ln.Bare[i] = false, [2]bool{}
 		e.msg = "stitch removed"
 	}
-	p.out.Lines[l] = ln
+	for _, k := range t.run {
+		ln.Stitched[k], ln.Bare[k] = stitched, bare
+	}
+	if len(t.run) > 1 {
+		e.msg += fmt.Sprintf(" (%d segments)", len(t.run))
+	}
+	p.out.Lines[t.line] = ln
 	if err := e.remeshAll([]*edPiece{p}); err != nil {
 		e.restore(before)
 		e.msg = err.Error()

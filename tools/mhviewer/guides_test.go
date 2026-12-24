@@ -254,3 +254,74 @@ func TestGuideParallel(t *testing.T) {
 		t.Errorf("mirrored lock: %v %v / %v %v", n0, n2, n1, n3)
 	}
 }
+
+// TestStitchRun: a click in the stitch tool on a band's edge along a
+// guide stitches the whole side, from corner to corner; Ctrl+click
+// stitches one edge.
+func TestStitchRun(t *testing.T) {
+	e := guideEditor(t)
+	click(e, frontUV(t, e, "spine03", 0.2), false)
+	click(e, frontUV(t, e, "spine02", 0.6), false)
+	e.gsel = []int{0, 1}
+	e.enter()
+	if len(e.pieces) == 0 {
+		t.Fatalf("no band: %s", e.msg)
+	}
+	p := e.pieces[0]
+	poly := p.out.Poly
+	n := len(poly)
+	// An edge in the middle of the longest side between corners.
+	corner := func(i int) bool { return turn(poly[(i+n-1)%n], poly[i], poly[(i+1)%n]) >= cornerTurn }
+	best, bestLen := -1, 0
+	for i := range n {
+		if !corner(i) {
+			continue
+		}
+		l := 1
+		for !corner((i + l) % n) {
+			l++
+		}
+		if l > bestLen {
+			best, bestLen = i, l
+		}
+	}
+	if bestLen < 10 {
+		t.Fatalf("longest side has %d edges", bestLen)
+	}
+	k := (best + bestLen/2) % n
+	mid := func(k int) [2]float64 { return lerp2v(poly[k], poly[(k+1)%n], 0.5) }
+	stitched := func() int {
+		c := 0
+		for _, s := range e.piece(p.id).out.Stitched {
+			if s {
+				c++
+			}
+		}
+		return c
+	}
+
+	e.setTool(toolStitch)
+	click(e, mid(k), false)
+	got := e.piece(p.id).out
+	if c := stitched(); c != bestLen {
+		t.Fatalf("%d edges stitched, want the side's %d (%s)", c, bestLen, e.msg)
+	}
+	for j := range bestLen {
+		if !got.Stitched[(best+j)%n] {
+			t.Errorf("edge %d of the side not stitched", j)
+		}
+	}
+	click(e, mid(k), false)
+	if c := stitched(); c != 0 {
+		t.Errorf("a second click left %d edges stitched", c)
+	}
+	click(e, mid(k), true)
+	if c := stitched(); c != 1 || !e.piece(p.id).out.Stitched[k] {
+		t.Errorf("Ctrl+click stitched %d edges", c)
+	}
+	// One undo step per click.
+	e.undoEdit()
+	if c := stitched(); c != 0 {
+		t.Errorf("undo left %d edges stitched", c)
+	}
+}

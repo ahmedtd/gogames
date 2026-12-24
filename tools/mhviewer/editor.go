@@ -135,9 +135,11 @@ type editor struct {
 	dragFrom *edSnapshot // state before the drag or stroke
 	stroke   bool        // a brush stroke is under way
 	// A drag in the stitch tool, sewing a seam across a piece: where it
-	// started (snapped), and where the button went down.
+	// started (snapped), and where the button went down; sewSingle is
+	// set if Ctrl was held, for a click to stitch one edge alone.
 	sewing           bool
 	sewFrom, sewDown [2]float64
+	sewSingle        bool
 	// trace is a path of new edges being drawn in the edit tool.
 	trace [][2]float64
 	// A decoration being dragged, and where it started.
@@ -172,6 +174,10 @@ type editor struct {
 	hover     [2]float64 // snapped pointer, in UV
 	hoverOK   bool
 	hoverKind string // what it snapped to, or ""
+	// rawHover is the pointer unsnapped, and hoverCtrl whether Ctrl is
+	// held, for the stitch tool's preview.
+	rawHover  [2]float64
+	hoverCtrl bool
 	partner   [2]float64
 	partnerOK bool
 
@@ -601,8 +607,8 @@ func (e *editor) toggleMirror() {
 
 // pointer handles the pointer for the current tool.
 func (e *editor) pointer(p edPointer) {
-	prevOK, prev := e.hoverOK, e.hover
-	e.hoverOK = p.ok
+	prevOK, prev, prevCtrl := e.hoverOK, e.rawHover, e.hoverCtrl
+	e.hoverOK, e.rawHover, e.hoverCtrl = p.ok, p.uv, p.ctrl
 	if p.ok {
 		var skip []dragRef
 		if e.drag != nil {
@@ -614,7 +620,7 @@ func (e *editor) pointer(p edPointer) {
 		}
 		e.partner, e.partnerOK = e.partnerOf(e.hover)
 	}
-	if prevOK != e.hoverOK || prev != e.hover {
+	if prevOK != e.hoverOK || prev != e.rawHover || prevCtrl != e.hoverCtrl {
 		e.redraw = true
 	}
 	switch e.tool {
@@ -1104,18 +1110,19 @@ func (e *editor) sameAttrs(s *edSnapshot) bool {
 	return true
 }
 
-// stitchTool: a click on an edge steps its stitching on; a drag from one
-// point of a piece's outline to another sews a seam across the piece.
+// stitchTool: a click on an edge steps the stitching of it and the edges
+// running on from it (Ctrl+click: of it alone); a drag from one point of a
+// piece's outline to another sews a seam across the piece.
 func (e *editor) stitchTool(p edPointer) {
 	switch {
 	case p.ok && p.leftPressed:
-		e.sewing, e.sewFrom, e.sewDown = true, e.hover, p.uv
+		e.sewing, e.sewFrom, e.sewDown, e.sewSingle = true, e.hover, p.uv, p.ctrl
 	case e.sewing && (p.leftReleased || !p.left):
 		e.sewing = false
 		e.redraw = true
 		to := e.hover
 		if !p.ok || dist2(to, e.sewFrom) <= snapPx/e.scale {
-			e.toggleStitch(e.sewDown)
+			e.toggleStitch(e.sewDown, e.sewSingle)
 			return
 		}
 		e.sew(e.sewFrom, to)
@@ -1130,86 +1137,220 @@ type edgeRef struct {
 	k int
 }
 
-// toggleStitch steps the stitching of the outline edge nearest uv, on
-// every piece sharing that edge. A border edge is stitched or not. A seam
-// between two pieces goes from unstitched to thread on both sides, then on
-// the side clicked (the piece under uv) only, then on the other side only,
-// then unstitched again.
-func (e *editor) toggleStitch(uv [2]float64) {
+// cornerTurn is the turn between edges, in radians, at which a run of
+// them (stitchTarget) ends. Along a guide's curve the edges turn a few
+// degrees; at a band's corners, near 90.
+const cornerTurn = 30 * math.Pi / 180
+
+// turn is the angle between ab and bc.
+func turn(a, b, c [2]float64) float64 {
+	d1, d2 := sub2(b, a), sub2(c, b)
+	return math.Abs(math.Atan2(d1[0]*d2[1]-d1[1]*d2[0], d1[0]*d2[0]+d1[1]*d2[1]))
+}
+
+// stitchTarget is what a click in the stitch tool changes: a run of edges
+// of q's outline, or of segments of one of its lines, that stitch as one.
+type stitchTarget struct {
+	q    *edPiece
+	line int   // the line, or -1 for the outline
+	k    int   // the edge or segment clicked
+	run  []int // the edges or segments changed, k among them
+}
+
+// stitchTargetAt finds what a click at uv stitches: the outline edge or
+// line segment nearest uv, and the edges or segments that run on from it
+// without a corner (or, on the outline, without a change in the pieces
+// sharing the edge), unless single. An outline edge is taken on the side
+// of the piece under uv, if that piece has it.
+func (e *editor) stitchTargetAt(uv [2]float64, single bool) (stitchTarget, bool) {
+	r := snapPx / e.scale
 	id, i, _, d := e.nearestEdge(uv)
-	if lp, l, li, ld := e.nearestLine(uv); ld <= snapPx/e.scale && ld < d {
-		e.toggleLineStitch(lp, l, li, uv)
-		return
+	if lp, l, li, ld := e.nearestLine(uv); ld <= r && ld < d {
+		t := stitchTarget{q: lp, line: l, k: li, run: []int{li}}
+		if !single {
+			t.run = lineRun(lp.out.Lines[l].Pts, li)
+		}
+		return t, true
 	}
-	if d > snapPx/e.scale {
-		e.msg = "click on a piece's edge or line to stitch it"
-		return
+	if d > r {
+		return stitchTarget{}, false
 	}
-	before := e.snapshot()
-	p := e.piece(id)
-	a, b := p.out.Poly[i], p.out.Poly[(i+1)%len(p.out.Poly)]
-	var refs []edgeRef
-	for _, q := range e.pieces {
-		poly := q.out.Poly
-		for k := range poly {
-			c, d := poly[k], poly[(k+1)%len(poly)]
-			if (dist2(a, c) < sameUV && dist2(b, d) < sameUV) || (dist2(a, d) < sameUV && dist2(b, c) < sameUV) {
-				refs = append(refs, edgeRef{q, k})
+	t := stitchTarget{q: e.piece(id), line: -1, k: i}
+	if at := e.pieceAt(uv); at != id {
+		for _, s := range e.sharers(t.q, i) {
+			if s.q.id == at {
+				t.q, t.k = s.q, s.k
 			}
 		}
 	}
-	// This side is the piece under the pointer, if it has the edge.
-	at := e.pieceAt(uv)
-	for i, r := range refs {
-		if r.q.id == at {
-			refs[0], refs[i] = refs[i], refs[0]
-			break
+	t.run = []int{t.k}
+	if !single {
+		t.run = e.outlineRun(t.q, t.k)
+	}
+	return t, true
+}
+
+// segs returns t's edges or segments, for drawing.
+func (t stitchTarget) segs() [][2][2]float64 {
+	var out [][2][2]float64
+	for _, k := range t.run {
+		if t.line >= 0 {
+			pts := t.q.out.Lines[t.line].Pts
+			out = append(out, [2][2]float64{pts[k], pts[k+1]})
+			continue
+		}
+		poly := t.q.out.Poly
+		out = append(out, [2][2]float64{poly[k], poly[(k+1)%len(poly)]})
+	}
+	return out
+}
+
+// sharers returns the other pieces' outline edges that are edge k of q.
+func (e *editor) sharers(q *edPiece, k int) []edgeRef {
+	poly := q.out.Poly
+	a, b := poly[k], poly[(k+1)%len(poly)]
+	var refs []edgeRef
+	for _, o := range e.pieces {
+		if o == q {
+			continue
+		}
+		op := o.out.Poly
+		for j := range op {
+			c, d := op[j], op[(j+1)%len(op)]
+			if (dist2(a, c) < sameUV && dist2(b, d) < sameUV) || (dist2(a, d) < sameUV && dist2(b, c) < sameUV) {
+				refs = append(refs, edgeRef{o, j})
+			}
 		}
 	}
-	this, others := refs[0], refs[1:]
+	return refs
+}
+
+// outlineRun returns the edges of q's outline that run on from edge k in
+// both directions with no corner between them and shared with the same
+// pieces as k.
+func (e *editor) outlineRun(q *edPiece, k int) []int {
+	poly := q.out.Poly
+	n := len(poly)
+	sharedWith := func(j int) []int {
+		var ids []int
+		for _, s := range e.sharers(q, j) {
+			ids = append(ids, s.q.id)
+		}
+		slices.Sort(ids)
+		return ids
+	}
+	with := sharedWith(k)
+	// joins reports whether edge j+1 continues edge j.
+	joins := func(j int) bool {
+		next := (j + 1) % n
+		return turn(poly[j], poly[next], poly[(next+1)%n]) < cornerTurn && slices.Equal(sharedWith(next), with)
+	}
+	run := []int{k}
+	for j := k; len(run) < n && joins(j); j = (j + 1) % n {
+		run = append(run, (j+1)%n)
+	}
+	for j := k; len(run) < n && joins((j+n-1)%n); j = (j + n - 1) % n {
+		run = append(run, (j+n-1)%n)
+	}
+	return run
+}
+
+// lineRun returns the segments of the polyline pts that run on from
+// segment k with no corner between them.
+func lineRun(pts [][2]float64, k int) []int {
+	run := []int{k}
+	for j := k + 1; j+1 < len(pts) && turn(pts[j-1], pts[j], pts[j+1]) < cornerTurn; j++ {
+		run = append(run, j)
+	}
+	for j := k - 1; j >= 0 && turn(pts[j], pts[j+1], pts[j+2]) < cornerTurn; j-- {
+		run = append(run, j)
+	}
+	return run
+}
+
+// stitchStep is a stitching state, which a click steps to the next.
+type stitchStep int
+
+const (
+	stitchOff stitchStep = iota
+	stitchBoth
+	stitchThis  // thread on the clicked side only
+	stitchOther // on the other side only
+)
+
+func (s stitchStep) next(shared bool) stitchStep {
+	if !shared && s == stitchBoth {
+		return stitchOff
+	}
+	return (s + 1) % 4
+}
+
+// toggleStitch steps the stitching of what a click at uv stitches
+// (stitchTargetAt). A border edge is stitched or not. A seam between two
+// pieces, or a line, goes from unstitched to thread on both sides, then on
+// the side clicked only, then on the other side only, then unstitched
+// again. The run takes the clicked edge's next state, all of it.
+func (e *editor) toggleStitch(uv [2]float64, single bool) {
+	t, ok := e.stitchTargetAt(uv, single)
+	if !ok {
+		e.msg = "click on a piece's edge or line to stitch it"
+		return
+	}
+	if t.line >= 0 {
+		e.toggleLineStitch(t, uv)
+		return
+	}
+	before := e.snapshot()
+	o := t.q.out
+	// The clicked edge's state.
+	others := e.sharers(t.q, t.k)
 	bareOther := false
 	for _, r := range others {
 		bareOther = bareOther || r.q.out.BareAt(r.k)
 	}
+	cur := stitchOff
+	switch {
+	case !o.Stitched[t.k]:
+	case len(others) == 0 || (!o.BareAt(t.k) && !bareOther):
+		cur = stitchBoth
+	case !o.BareAt(t.k):
+		cur = stitchThis
+	default:
+		cur = stitchOther
+	}
+	step := cur.next(len(others) > 0)
+
 	set := func(r edgeRef, stitched, bare bool) {
 		if r.q.out.Bare == nil {
 			r.q.out.Bare = make([]bool, len(r.q.out.Poly))
 		}
 		r.q.out.Stitched[r.k], r.q.out.Bare[r.k] = stitched, bare
 	}
-	setAll := func(stitched bool) {
-		for _, r := range refs {
-			set(r, stitched, false)
+	changed := []*edPiece{t.q}
+	for _, k := range t.run {
+		this := edgeRef{t.q, k}
+		set(this, step != stitchOff, step == stitchOther)
+		for _, r := range e.sharers(t.q, k) {
+			set(r, step != stitchOff, step == stitchThis)
+			if !slices.Contains(changed, r.q) {
+				changed = append(changed, r.q)
+			}
 		}
 	}
-	switch stitched, bareThis := this.q.out.Stitched[this.k], this.q.out.BareAt(this.k); {
-	case !stitched:
-		setAll(true)
-		e.msg = "edge stitched"
-		if len(others) > 0 {
-			e.msg = "seam stitched: thread on both sides"
-		}
-	case len(others) > 0 && !bareThis && !bareOther:
-		set(this, true, false)
-		for _, r := range others {
-			set(r, true, true)
-		}
-		e.msg = "seam: thread on this side only"
-	case len(others) > 0 && !bareThis:
-		set(this, true, true)
-		for _, r := range others {
-			set(r, true, false)
-		}
-		e.msg = "seam: thread on the other side only"
-	default:
-		setAll(false)
+	switch {
+	case step == stitchOff:
 		e.msg = "stitch removed"
+	case len(others) == 0:
+		e.msg = "edge stitched"
+	case step == stitchBoth:
+		e.msg = "seam stitched: thread on both sides"
+	case step == stitchThis:
+		e.msg = "seam: thread on this side only"
+	default:
+		e.msg = "seam: thread on the other side only"
 	}
-	var changed []*edPiece
-	for _, r := range refs {
-		if !slices.Contains(changed, r.q) {
-			changed = append(changed, r.q)
-		}
+	if len(t.run) > 1 {
+		e.msg += fmt.Sprintf(" (%d edges)", len(t.run))
 	}
 	if err := e.remeshAll(changed); err != nil {
 		e.restore(before)
@@ -1909,6 +2050,7 @@ func (e *editor) statusLines(compile string) []string {
 	case toolStitch:
 		lines = append(lines,
 			"  Click an edge or a line to stitch it; on a seam between two pieces, or a line, click again for thread only on the side you clicked, again for the other side only, again to unstitch",
+			"  A click takes the edges running on from the one clicked, up to a corner (as along a guide's line); Ctrl+click takes the one edge",
 			"  Drag from one point of a piece's outline to another to sew a seam across it: the piece splits in two there",
 			"  Stitched edges get thread on the body, and a raised seam where two pieces meet")
 	case toolDecor:
