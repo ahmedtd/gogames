@@ -74,12 +74,20 @@ fn pebbles(p: vec2<f32>) -> f32 {
 
 // weave is a plain weave's height in [0, 1]: in each cell the warp (along
 // v) or the weft (along u) is on top, alternating like a checkerboard,
-// each a rounded thread.
+// each a rounded thread. Threads are uneven, as spun yarn is: each is
+// thicker or thinner, and swells and thins along its length (slubs).
 fn weave(p: vec2<f32>) -> f32 {
     let i = vec2<i32>(floor(p));
     let f = fract(p);
-    let warp = sin(3.14159265 * f.x);
-    let weft = sin(3.14159265 * f.y);
+    // Along a thread, a slub every few cells, eased between cells.
+    let along = vec2<f32>(p.y / 5.0, p.x / 5.0);
+    let a0 = vec2<i32>(floor(along));
+    let t = fract(along);
+    let s = t * t * (3.0 - 2.0 * t);
+    let warpSlub = mix(hash2(vec2<i32>(i.x, a0.x), 3u), hash2(vec2<i32>(i.x, a0.x + 1), 3u), s.x);
+    let weftSlub = mix(hash2(vec2<i32>(a0.y, i.y), 4u), hash2(vec2<i32>(a0.y + 1, i.y), 4u), s.y);
+    let warp = sin(3.14159265 * f.x) * (0.55 + 0.25 * hash2(vec2<i32>(i.x, 0), 1u) + 0.2 * warpSlub);
+    let weft = sin(3.14159265 * f.y) * (0.55 + 0.25 * hash2(vec2<i32>(0, i.y), 2u) + 0.2 * weftSlub);
     return select(weft, warp, ((i.x + i.y) & 1) == 0);
 }
 
@@ -109,7 +117,7 @@ fn fs_main(in: VSOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
             // would fade it in patches. (UV is about 0.62 units a meter.)
             let px = max(length(dpdx(in.world)), length(dpdy(in.world)));
             let pitch = 1.0 / (mat.grain.y * 0.62);
-            fade = 1.0 - smoothstep(0.1, 0.22, px / pitch);
+            fade = 1.0 - smoothstep(0.15, 0.4, px / pitch);
             h = weave(g);
         }
         // Heights in meters: the grain is a fraction of a millimeter deep.
@@ -121,7 +129,11 @@ fn fs_main(in: VSOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
         let r2 = cross(nn, dpx);
         bumpDet = dot(dpx, r1);
         bump = sign(bumpDet) * (dpdx(hm) * r1 + dpdy(hm) * r2);
-        crease = mix(1.0, 0.75 + 0.25 * h, fade);
+        // A weave's gaps between threads are dark; pebbles only shade.
+        // Faded, the grain keeps its mean shade (h is about 0.45 on
+        // average), so the cloth's tone doesn't change with distance.
+        let deep = select(0.25, 0.45, mat.grain.w > 0.5);
+        crease = 1.0 - deep + deep * mix(0.45, h, fade);
     }
     if (texel.a < mat.params.x) {
         discard;

@@ -401,7 +401,25 @@ skinning. It differs from the design below where that did not work:
   vertex is checked again only once it has moved further than its last
   clearance. The offset is 1.5 mm for nylon and 2 mm for leather: at
   0.5 mm, faces between vertices on the curved skin dipped 1 mm into it.
-- **Cost:** about 23 ms for a 92-vertex cleavage region on the female skin.
+- **Bed:** free vertices start on, and never go below, a bed rather than
+  the skin itself. Slits are closed: skin that a 4 or 8 mm ball rolled
+  over the region can't touch (the vulva's walls, which take a band of UV
+  though the slit has no width in 3D) folds onto the nearest touchable
+  skin, its lips; patches of a single vertex are left alone (a crease
+  the ball barely misses). Pattern vertices that fell on the walls, up to
+  25 mm deep, would otherwise stay there, as moves along normals can't
+  bring them out. Folded onto the lips the cloth is crumpled, so those
+  vertices are first spread evenly over the bed (`unfold`: 100 passes to
+  the neighbours' mean, put back on the bed, the others held); a
+  full-vector membrane in the solve instead shrank the sheet. For
+  materials with a `Bridge` (canvas 8 mm, leather 10 mm) the bed also has
+  its small hollows filled, by lift-only smoothing (40 passes, after
+  spreading a closed slit's walls between its lips): stiff cloth spans the
+  groove between the lips rather than following the skin into it. A strip
+  of canvas down the vulva dipped 7 mm into it before; now under 1 mm
+  (`TestRelaxSpansSlit`).
+- **Cost:** about 27 ms for a 92-vertex cleavage region on the female skin
+  (23 ms before the bed).
 - **Offsets are in rest space,** not a local frame: the viewer re-solves
   whenever the body shape changes (the morpher numbers each rest body, and
   the wardrobe caches one solve per garment and shape), and poses reuse

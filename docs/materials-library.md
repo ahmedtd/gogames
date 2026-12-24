@@ -36,10 +36,12 @@ Each step ends with tests passing and a capture.
      instance's (its colour, and thread dyed to match where the kind's
      `StitchSpec.Tone` is set). Format version 2.
    - Canvas: opaque, 1.2 mm thick, stretch cap 1.02, tension 0.6, bend
-     0.08; matte (wrap 0.25, specular 0.06); a plain weave bump of threads
-     about 0.6 mm apart, which fades by the pixel's size on the body
-     (it shows only close up; nearer to a pixel it beats into moiré);
-     thread a 0.6 shade of the cloth. Default colour a dirndl red.
+     0.08, bridge 8 mm; matte (wrap 0.25, specular 0.06); a coarse plain
+     weave of threads about 1 mm apart, uneven (each thread thicker or
+     thinner, with slubs along it), as a bump and a darkening between
+     threads, which fades by the pixel's size on the body (nearer to a
+     pixel it beats into moiré) to its mean shade; thread a 0.6 shade of
+     the cloth. Default colour a dirndl red.
    - Editor: the material tool's buttons choose the region's kind, a
      colour picker its colour, and "Usual colour" resets it. A new kind
      keeps a region's own colour; a region in its kind's usual colour
@@ -49,6 +51,12 @@ Each step ends with tests passing and a capture.
      their colour.
    - Tests: `TestMaterialSpec`, `TestValidateMaterials`, `TestDressColors`
      (lib/clothing); `TestRegionColor` (viewer).
+   - Follow-ups (done): stiff cloth no longer creases into the vulva (the
+     relax solver's bed: slits closed, small hollows filled up to a
+     material's `Bridge`; see the design doc's relaxation notes), and the
+     weave is coarser and uneven so it reads at a normal viewing distance.
+   - Follow-up (open): stiff cloth squashing soft tissue. See the open
+     points.
 2. **Edge trim: lace.** (next)
    - An edge option beside stitching, set on runs of edges as stitching
      is (a click takes the run to the next corner, Ctrl+click one edge).
@@ -79,6 +87,16 @@ Each step ends with tests passing and a capture.
    folds.
 
 ## Open points
+
+- **Squash under stiff cloth.** Canvas and leather should flatten the
+  nipples and press the breasts slightly. The relax bed is the place: it
+  is the skin smoothed, so far only upwards (filling hollows); letting it
+  also go down, by up to a per-material depth (a few millimetres for
+  nipples, less for the breast), would press stiff cloth into soft tissue
+  where the skin pokes up. Needed with it: the depth tapering to nothing
+  at the region's pinned border; and the skin under the cloth hidden (the
+  coverage cull) or pushed in with it, or it pokes through. Only relaxed
+  regions would squash, unless stiff materials are made free everywhere.
 
 - Canvas weave and leather grain follow body UV, so their direction and
   scale bend with the UV layout's distortion; a per-piece flattening would

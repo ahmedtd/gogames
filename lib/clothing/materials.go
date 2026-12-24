@@ -63,7 +63,7 @@ var materials = map[string]MaterialSpec{
 	// Leather hardly stretches and resists bending: a smooth curved
 	// plate. Its saddle stitching is a contrasting waxed thread.
 	Leather: {Name: Leather, Geometry: true, Opaque: true, Color: [3]float64{0.16, 0.07, 0.03},
-		Relax:     RelaxSpec{Tension: 0.5, Bend: 0.15, MaxStretch: 1.01, MaxLift: 0.04, Offset: 0.002},
+		Relax:     RelaxSpec{Tension: 0.5, Bend: 0.15, MaxStretch: 1.01, MaxLift: 0.04, Offset: 0.002, Bridge: 0.01},
 		Thickness: 0.0025,
 		Stitch:    StitchSpec{Color: [3]float64{0.62, 0.5, 0.32}, Width: 0.0012, Length: 0.004, Gap: 0.002, Inset: 0.004},
 		Ridge:     RidgeSpec{Height: 0.001, Width: 0.003}},
@@ -71,7 +71,7 @@ var materials = map[string]MaterialSpec{
 	// it hardly stretches and is fairly stiff, though less than leather,
 	// and is matte. Its stitches are thread dyed a shade darker.
 	Canvas: {Name: Canvas, Geometry: true, Opaque: true, Color: [3]float64{0.45, 0.02, 0.025},
-		Relax:     RelaxSpec{Tension: 0.6, Bend: 0.08, MaxStretch: 1.02, MaxLift: 0.04, Offset: 0.0015},
+		Relax:     RelaxSpec{Tension: 0.6, Bend: 0.08, MaxStretch: 1.02, MaxLift: 0.04, Offset: 0.0015, Bridge: 0.008},
 		Thickness: 0.0012,
 		Stitch:    StitchSpec{Width: 0.0007, Length: 0.0025, Gap: 0.0012, Inset: 0.003, Tone: 0.6},
 		Ridge:     RidgeSpec{Height: 0.0008, Width: 0.0025}},

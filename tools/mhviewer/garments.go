@@ -199,9 +199,9 @@ func garmentMaterial(p *clothing.DressPart) material {
 		mat.wrap, mat.spec, mat.shininess = 0.1, 0.25, 40
 		mat.grain, mat.grainScale = 0.35, 1400
 	case clothing.Canvas:
-		// Matte, with a plain weave of threads about 0.6 mm apart.
+		// Matte, with a coarse plain weave of threads about 1 mm apart.
 		mat.wrap, mat.spec, mat.shininess = 0.25, 0.06, 10
-		mat.grain, mat.grainScale, mat.weave = 0.5, 2700, true
+		mat.grain, mat.grainScale, mat.weave = 1, 1600, true
 	case clothing.Thread:
 		mat.wrap, mat.spec, mat.shininess = 0.3, 0.08, 12
 	case clothing.Metal:

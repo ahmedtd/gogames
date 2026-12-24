@@ -190,3 +190,74 @@ func BenchmarkRelaxCleavage(b *testing.B) {
 		g.Relax(skin)
 	}
 }
+
+// slitStrip is a strip of canvas down the vulva, all relaxed, as a grid in
+// UV about as coarse as the editor meshes.
+func slitStrip(s *Surface) *Pattern {
+	const rows, cols = 24, 6
+	const u0, v0, u1, v1 = 0.368, 0.36, 0.393, 0.47
+	pc := Piece{Name: "strip"}
+	for r := 0; r <= rows; r++ {
+		for c := 0; c <= cols; c++ {
+			pc.UV = append(pc.UV, [2]float64{u0 + (u1-u0)*float64(c)/cols, v0 + (v1-v0)*float64(r)/rows})
+		}
+	}
+	at := func(r, c int) int32 { return int32(r*(cols+1) + c) }
+	for r := range rows {
+		for c := range cols {
+			pc.Tris = append(pc.Tris, [3]int32{at(r, c), at(r, c+1), at(r+1, c+1)}, [3]int32{at(r, c), at(r+1, c+1), at(r+1, c)})
+		}
+	}
+	pc.TriMat = make([]uint16, len(pc.Tris))
+	pc.Relax = slices.Repeat([]bool{true}, len(pc.Tris))
+	return &Pattern{Name: "strip", Skin: s.Name, Materials: DefaultMaterials(Canvas), Pieces: []Piece{pc}}
+}
+
+// meshSlice is where the mesh crosses the plane y = y0, as (x, z) points.
+func meshSlice(verts []mh.V3, tris [][3]int32, y0 float64) [][2]float64 {
+	var out [][2]float64
+	for _, tr := range tris {
+		for k := range 3 {
+			a, b := verts[tr[k]], verts[tr[(k+1)%3]]
+			if (a[1]-y0)*(b[1]-y0) < 0 {
+				f := (y0 - a[1]) / (b[1] - a[1])
+				out = append(out, [2]float64{a[0] + f*(b[0]-a[0]), a[2] + f*(b[2]-a[2])})
+			}
+		}
+	}
+	return out
+}
+
+// Canvas over the vulva spans it: no crease down into the slit, wherever
+// the pattern's vertices fell on its walls.
+func TestRelaxSpansSlit(t *testing.T) {
+	_, ss := testSurfaces(t)
+	s := ss["female"]
+	g, err := Conform(slitStrip(s), s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := g.Relax(s.Rest)
+	x := g.FitRelaxed(s.Rest, r)
+	for _, y0 := range []float64{-0.03, -0.04, -0.05} {
+		// The notch is how far the cloth's centre line sits below the
+		// highest cloth beside it, over the lips.
+		centre, lips := math.Inf(1), math.Inf(-1)
+		for _, q := range meshSlice(x, g.Tris, y0) {
+			switch ax := math.Abs(q[0]); {
+			case ax < 0.0015:
+				centre = min(centre, q[1])
+			case ax > 0.0025 && ax < 0.006:
+				lips = max(lips, q[1])
+			}
+		}
+		if math.IsInf(centre, 0) || math.IsInf(lips, 0) {
+			t.Fatalf("y %.3f: the strip doesn't cross the slit", y0)
+		}
+		notch := lips - centre
+		t.Logf("y %.3f: notch %.1f mm", y0, 1000*notch)
+		if notch > 0.0015 {
+			t.Errorf("y %.3f: the cloth dips %.1f mm into the slit", y0, 1000*notch)
+		}
+	}
+}

@@ -2,6 +2,7 @@ package clothing
 
 import (
 	"cmp"
+	"container/heap"
 	"math"
 	"slices"
 
@@ -27,6 +28,11 @@ type RelaxSpec struct {
 	// Offset is the gap, in meters, kept between the cloth and the skin
 	// (the material's thickness, for now a small constant).
 	Offset float64
+	// Bridge is how far, in meters, the cloth may stand over a small
+	// hollow of the skin it can't follow into, such as the groove between
+	// two rounded folds: stiff cloth spans it. Slits are closed whatever
+	// it is.
+	Bridge float64
 }
 
 // relaxIterations is the fixed number of solver iterations, so the result
@@ -58,8 +64,10 @@ type Relaxation struct {
 // the garment has none.
 //
 // It is a static solve, not a simulation. A vertex all of whose faces are
-// relax-flagged is free; the others stay pinned to the skin. Each
-// iteration:
+// relax-flagged is free; the others stay pinned to the skin. Free vertices
+// start on a bed (see bed): the skin with its slits closed and, for
+// materials that bridge, its small hollows filled, cloth folded into a slit
+// spread back out over it. They never go below it. Each iteration:
 //   - the membrane moves free vertices towards their neighbours' mean, and
 //     bending towards a smooth curve, both only along the skin's normal at
 //     the vertex, so the cloth lifts off hollows without sliding over the
@@ -73,7 +81,7 @@ type Relaxation struct {
 // same inputs always give the same shape.
 func (g *Garment) Relax(skin []mh.V3) *Relaxation {
 	n := len(g.Embed)
-	x0 := g.Fit(skin)
+	onSkin := g.Fit(skin)
 	// A vertex is free when every face around it is relaxed.
 	faces := make([]int, n)
 	relaxed := make([]int, n)
@@ -111,8 +119,9 @@ func (g *Garment) Relax(skin []mh.V3) *Relaxation {
 	bend := make([]float64, n)
 	lift := make([]float64, n)
 	offset := make([]float64, n)
+	bridge := make([]float64, n)
 	for v := range lift {
-		lift[v] = math.Inf(1)
+		lift[v], bridge[v] = math.Inf(1), math.Inf(1)
 	}
 	type edge struct {
 		a, b int32
@@ -126,6 +135,7 @@ func (g *Garment) Relax(skin []mh.V3) *Relaxation {
 			tension[v] = max(tension[v], sp.Tension)
 			bend[v] = max(bend[v], sp.Bend)
 			lift[v] = min(lift[v], sp.MaxLift)
+			bridge[v] = min(bridge[v], sp.Bridge)
 			offset[v] = max(offset[v], sp.Offset)
 			w := t[(k+1)%3]
 			key := [2]int32{min(v, w), max(v, w)}
@@ -135,13 +145,13 @@ func (g *Garment) Relax(skin []mh.V3) *Relaxation {
 				edgeAt[key] = i
 				edges = append(edges, edge{a: key[0], b: key[1], max: math.Inf(1)})
 			}
-			edges[i].max = min(edges[i].max, x0[key[0]].Sub(x0[key[1]]).Len()*sp.MaxStretch)
+			edges[i].max = min(edges[i].max, onSkin[key[0]].Sub(onSkin[key[1]]).Len()*sp.MaxStretch)
 		}
 	}
 	// Thread doesn't stretch.
 	for key := range g.StitchedEdges() {
 		i := edgeAt[key]
-		edges[i].max = min(edges[i].max, x0[key[0]].Sub(x0[key[1]]).Len()*stitchStretch)
+		edges[i].max = min(edges[i].max, onSkin[key[0]].Sub(onSkin[key[1]]).Len()*stitchStretch)
 	}
 	// Neighbours for the membrane: all of them inside, only those along
 	// the border on it.
@@ -172,15 +182,45 @@ func (g *Garment) Relax(skin []mh.V3) *Relaxation {
 		}
 	}
 
-	// The skin near the free vertices, as an obstacle, and its normal
-	// where each free vertex was conformed.
+	// The skin near the free vertices, as an obstacle, with its slits
+	// closed: cloth spans a slit, whatever of its walls the pattern
+	// covers. The free vertices start on the bed: the closed skin, its
+	// small hollows filled up to their material's bridge.
 	reach := 0.0
 	for v := range n {
 		if free[v] {
 			reach = max(reach, lift[v])
 		}
 	}
-	obs := newObstacle(g.Surface, skin, x0, free, reach+0.02)
+	region := newObstacle(g.Surface, skin, onSkin, free, reach+0.02)
+	fill := false
+	for v := range n {
+		fill = fill || free[v] && bridge[v] > 0
+	}
+	closed, filled, slits := bed(skin, region, fill)
+	obs := region
+	if slits {
+		obs = newObstacle(g.Surface, closed, onSkin, free, reach+0.02)
+		for v, nv := range obs.normals {
+			if nv == (mh.V3{}) { // every face around it folded flat
+				obs.normals[v] = region.normals[v]
+			}
+		}
+	}
+	onClosed, onFilled := g.Fit(closed), g.Fit(filled)
+	x0 := slices.Clone(onSkin)
+	for v := range n {
+		if free[v] {
+			d := onFilled[v].Sub(onClosed[v])
+			if l := d.Len(); l > bridge[v] {
+				d = d.Scale(bridge[v] / l)
+			}
+			x0[v] = onClosed[v].Add(d)
+		}
+	}
+	unfold(x0, onSkin, onClosed, free, bridge, nbrs, obs, func() *obstacle {
+		return newObstacle(g.Surface, filled, onSkin, free, reach+0.02)
+	})
 	normal := make([]mh.V3, n)
 	for v := range n {
 		if free[v] || len(nbrs[v]) > 0 {
@@ -295,16 +335,17 @@ func (g *Garment) Relax(skin []mh.V3) *Relaxation {
 				x[v], clearance[v] = obs.push(x[v], normal[v], offset[v])
 				checked[v] = x[v]
 			}
-			// Every move is along the normal, so the lift is t.
+			// Every move is along the normal, so the lift is t; never
+			// below the bed.
 			t := x[v].Sub(x0[v]).Dot(normal[v])
-			x[v] = x0[v].Add(normal[v].Scale(min(max(t, -lift[v]), lift[v])))
+			x[v] = x0[v].Add(normal[v].Scale(min(max(t, 0), lift[v])))
 		}
 	}
 
 	r := &Relaxation{Offsets: make([]mh.V3, n), Free: nfree}
 	for v := range n {
 		if free[v] {
-			r.Offsets[v] = x[v].Sub(x0[v])
+			r.Offsets[v] = x[v].Sub(onSkin[v])
 			r.MaxLift = max(r.MaxLift, r.Offsets[v].Len())
 		}
 	}
@@ -468,4 +509,270 @@ func closestOnTriangle(p, a, b, c mh.V3) (mh.V3, [3]float64) {
 	den := 1 / (va + vb + vc)
 	v, w := vb*den, vc*den
 	return a.Add(ab.Scale(v)).Add(ac.Scale(w)), [3]float64{1 - v - w, v, w}
+}
+
+// unfold spreads the free vertices that started in a slit (on closed
+// skin, so not where they were on the skin) evenly over the bed, x0: folded
+// onto the slit's lips, the cloth there is crumpled, which moves along
+// normals can't undo. Each, in turn, goes to its neighbours' mean, put back
+// on the bed, the others held: the crumpled cloth becomes a sheet spanning
+// the slit. The filled skin's obstacle, for vertices that bridge, is made
+// only when some vertex needs it.
+func unfold(x0, onSkin, onClosed []mh.V3, free []bool, bridge []float64, nbrs [][]int32, closed *obstacle, filled func() *obstacle) {
+	var loose []int
+	for v := range x0 {
+		if free[v] && onClosed[v] != onSkin[v] && len(nbrs[v]) > 0 {
+			loose = append(loose, v)
+		}
+	}
+	if len(loose) == 0 {
+		return
+	}
+	bed := closed
+	for _, v := range loose {
+		if bridge[v] > 0 {
+			bed = filled()
+			break
+		}
+	}
+	for range unfoldPasses {
+		for _, v := range loose {
+			var m mh.V3
+			for _, w := range nbrs[v] {
+				m = m.Add(x0[w])
+			}
+			m = m.Scale(1 / float64(len(nbrs[v])))
+			o := closed
+			if bridge[v] > 0 {
+				o = bed
+			}
+			if q, _, ok := o.closest(m); ok {
+				m = q
+			}
+			x0[v] = m
+		}
+	}
+}
+
+// slitBall is the radius, in meters, of the ball rolled over the skin to
+// find its slits, and bedSpread and bedFill the passes that smooth the bed:
+// spreading a closed slit's walls across it, then filling hollows.
+const (
+	slitBall  = 0.004
+	bedSpread = 200
+	bedFill   = 40
+	// unfoldPasses is how many passes spread cloth folded into a slit.
+	unfoldPasses = 100
+	// minSlit is the fewest skin vertices a slit hides.
+	minSlit = 2
+)
+
+// bed returns the skin of the obstacle's triangles with its slits closed,
+// and that with its hollows filled too (if fill): the surface stiff cloth
+// rests on; slits is whether it had any.
+//
+// A slit is skin a ball of radius slitBall, or of twice that, can't touch
+// from outside (its centre, that far out along the vertex's normal, is
+// nearer other skin). Each such vertex moves onto the touchable skin nearest
+// it across the skin, so a slit's walls, such as the vulva's, fold onto its
+// lips. For the filled skin they then spread evenly between the lips, a
+// membrane held by the touchable skin, and every vertex not on the region's
+// edge rises (never sinks) towards its neighbours' mean: grooves and
+// hollows a few vertices wide fill up. Other skin is as it was.
+func bed(skin []mh.V3, o *obstacle, fill bool) (closed, filled []mh.V3, slits bool) {
+	adj := map[int32][]int32{}
+	uses := map[[2]int32]int{}
+	for _, t := range o.tris {
+		for k := range 3 {
+			a, b := t[k], t[(k+1)%3]
+			adj[a] = append(adj[a], b)
+			adj[b] = append(adj[b], a)
+			uses[[2]int32{min(a, b), max(a, b)}]++
+		}
+	}
+	verts := make([]int32, 0, len(adj))
+	for v := range adj {
+		verts = append(verts, v)
+		slices.Sort(adj[v])
+		adj[v] = slices.Compact(adj[v])
+	}
+	slices.Sort(verts) // map order must not reach the result
+	edge := map[int32]bool{}
+	for e, c := range uses {
+		if c == 1 {
+			edge[e[0]], edge[e[1]] = true, true
+		}
+	}
+	hidden := map[int32]bool{}
+	for _, v := range verts {
+		for _, b := range [...]struct{ r, near float64 }{{slitBall, 0.7}, {2 * slitBall, 0.7}, {4 * slitBall, 0.7}} {
+			c := skin[v].Add(o.normals[v].Scale(b.r))
+			if q, _, ok := o.closest(c); ok && q.Sub(c).Len() < b.near*b.r {
+				hidden[v] = true
+			}
+		}
+	}
+	// A slit hides a patch of skin; a few vertices alone are a crease
+	// the ball barely misses, left as they are.
+	seen := map[int32]bool{}
+	for _, v := range verts {
+		if !hidden[v] || seen[v] {
+			continue
+		}
+		patch := []int32{v}
+		seen[v] = true
+		for i := 0; i < len(patch); i++ {
+			for _, w := range adj[patch[i]] {
+				if hidden[w] && !seen[w] {
+					seen[w] = true
+					patch = append(patch, w)
+				}
+			}
+		}
+		if len(patch) < minSlit {
+			for _, w := range patch {
+				delete(hidden, w)
+			}
+		}
+	}
+
+	closed = slices.Clone(skin)
+	if len(hidden) > 0 {
+		from := nearestTouchable(skin, verts, adj, hidden)
+		// Onto the nearest point, to where it was, of the touchable edges
+		// at that vertex: along the lip rather than onto its vertices.
+		for _, v := range verts {
+			f, ok := from[v]
+			if !ok {
+				continue
+			}
+			best, bd := skin[f], skin[f].Sub(skin[v]).Len()
+			for _, w := range adj[f] {
+				if hidden[w] {
+					continue
+				}
+				q := closestOnSegment(skin[f], skin[w], skin[v])
+				if d := q.Sub(skin[v]).Len(); d < bd {
+					best, bd = q, d
+				}
+			}
+			closed[v] = best
+		}
+	}
+
+	if !fill {
+		return closed, closed, len(hidden) > 0
+	}
+	filled = slices.Clone(closed)
+	mean := func(v int32) mh.V3 {
+		var c mh.V3
+		for _, w := range adj[v] {
+			c = c.Add(filled[w])
+		}
+		return c.Scale(1 / float64(len(adj[v])))
+	}
+	if len(hidden) > 0 {
+		for range bedSpread {
+			for _, v := range verts {
+				if hidden[v] && !edge[v] {
+					filled[v] = mean(v)
+				}
+			}
+		}
+	}
+	normals := make([]mh.V3, len(skin))
+	for _, t := range o.tris {
+		a, b, c := filled[t[0]], filled[t[1]], filled[t[2]]
+		fn := b.Sub(a).Cross(c.Sub(a))
+		for _, v := range t {
+			normals[v] = normals[v].Add(fn)
+		}
+	}
+	for _, v := range verts {
+		normals[v] = normals[v].Normalize()
+	}
+	for range bedFill {
+		for _, v := range verts {
+			if !edge[v] {
+				if d := mean(v).Sub(filled[v]).Dot(normals[v]); d > 0 {
+					filled[v] = filled[v].Add(normals[v].Scale(d))
+				}
+			}
+		}
+	}
+	return closed, filled, len(hidden) > 0
+}
+
+// nearestTouchable maps each hidden vertex to the touchable one nearest it
+// by path length over the skin: Dijkstra from all of them at once.
+func nearestTouchable(skin []mh.V3, verts []int32, adj map[int32][]int32, hidden map[int32]bool) map[int32]int32 {
+	dist := map[int32]float64{}
+	from := map[int32]int32{}
+	h := &distHeap{}
+	for _, v := range verts {
+		if !hidden[v] {
+			continue
+		}
+		for _, w := range adj[v] {
+			if !hidden[w] {
+				d := skin[v].Sub(skin[w]).Len()
+				if old, ok := dist[v]; !ok || d < old || d == old && w < from[v] {
+					dist[v], from[v] = d, w
+				}
+			}
+		}
+		if d, ok := dist[v]; ok {
+			heap.Push(h, distItem{v, d})
+		}
+	}
+	done := map[int32]bool{}
+	for h.Len() > 0 {
+		it := heap.Pop(h).(distItem)
+		if done[it.v] || it.d > dist[it.v] {
+			continue
+		}
+		done[it.v] = true
+		for _, w := range adj[it.v] {
+			if !hidden[w] || done[w] {
+				continue
+			}
+			d := it.d + skin[it.v].Sub(skin[w]).Len()
+			if old, ok := dist[w]; !ok || d < old || d == old && from[it.v] < from[w] {
+				dist[w], from[w] = d, from[it.v]
+				heap.Push(h, distItem{w, d})
+			}
+		}
+	}
+	return from
+}
+
+type distItem struct {
+	v int32
+	d float64
+}
+
+// distHeap is a min-heap of distItems, ties by vertex.
+type distHeap []distItem
+
+func (h distHeap) Len() int { return len(h) }
+func (h distHeap) Less(i, j int) bool {
+	return h[i].d < h[j].d || h[i].d == h[j].d && h[i].v < h[j].v
+}
+func (h distHeap) Swap(i, j int) { h[i], h[j] = h[j], h[i] }
+func (h *distHeap) Push(x any)   { *h = append(*h, x.(distItem)) }
+func (h *distHeap) Pop() any {
+	old := *h
+	it := old[len(old)-1]
+	*h = old[:len(old)-1]
+	return it
+}
+
+func closestOnSegment(a, b, p mh.V3) mh.V3 {
+	d := b.Sub(a)
+	l2 := d.Dot(d)
+	if l2 == 0 {
+		return a
+	}
+	t := min(max(p.Sub(a).Dot(d)/l2, 0), 1)
+	return a.Add(d.Scale(t))
 }
