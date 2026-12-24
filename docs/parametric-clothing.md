@@ -716,6 +716,31 @@ by creases. Its height bumps the normal through screen-space derivatives
 where cells shrink below a pixel, which would only shimmer. Thread is
 matte, metal sharp and bright.
 
+**Materials for a dirndl's top** (the materials-library work; its open
+points are in [materials-library.md](materials-library.md)):
+- **Instances:** a pattern's materials are kind-and-colour pairs
+  (`Material{Kind, Color}`); `Material.Spec` gives an instance's spec, with
+  thread dyed to match where the kind's `StitchSpec.Tone` is set.
+- **Canvas:** opaque, 1.2 mm thick, stretch cap 1.02, tension 0.6, bend
+  0.08, bridge 8 mm; matte (wrap 0.25, specular 0.06). A coarse, uneven
+  plain weave of threads about 1 mm apart (each thread thicker or thinner,
+  with slubs) bumps the normal and darkens between threads, fading to its
+  mean shade as a thread nears a pixel. Default colour a dirndl red.
+- **Cotton:** thin, soft and matte (off-white), with a `GatherSpec` (folds
+  12 mm apart, 40% varied) and a loft (see Relaxation). Its weave is too
+  fine to show, so its UVs carry the gathers' fold phase and depth for the
+  shader.
+- **Lace** (a trim kind): openwork in the shader, alpha-tested: a scalloped
+  edge, a header with eyelets, a flower motif, and a net that closes up in
+  the distance. It repeats every 6 cm, a whole number of times on a closed
+  loop.
+- **Frill** (a trim kind): fine cotton, 3 cm wide, 15% sewn on, with its
+  own `Gather` (folds 10 mm apart), `Fullness` 2 and `Flare` 0.25; shaded
+  like a gathered material (see Frills under Thickness, stitches and
+  decorations).
+- **Lacings:** a cord is a six-sided tube with twisted strands in the
+  shader; a ribbon a flat satin strip that narrows into the eyelets.
+
 Material parameters live in a small Go table first. They move to data only
 if we find we want to tweak them often.
 
