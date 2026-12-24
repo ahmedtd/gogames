@@ -132,12 +132,14 @@ func New(device *wgpu.Device, queue *wgpu.Queue, format gputypes.TextureFormat) 
 	}); err != nil {
 		return nil, fmt.Errorf("imui pipeline: %w", err)
 	}
-	// Nearest: the UI is drawn texel for pixel.
+	// Nearest: the UI is drawn texel for pixel. Repeat, so that a small
+	// texture can tile (DrawList.Mesh); the UI's own quads stay inside
+	// their textures.
 	if r.sampler, err = device.CreateSampler(&wgpu.SamplerDescriptor{
 		Label:        "imui",
-		AddressModeU: gputypes.AddressModeClampToEdge,
-		AddressModeV: gputypes.AddressModeClampToEdge,
-		AddressModeW: gputypes.AddressModeClampToEdge,
+		AddressModeU: gputypes.AddressModeRepeat,
+		AddressModeV: gputypes.AddressModeRepeat,
+		AddressModeW: gputypes.AddressModeRepeat,
 		MagFilter:    gputypes.FilterModeNearest,
 		MinFilter:    gputypes.FilterModeNearest,
 	}); err != nil {

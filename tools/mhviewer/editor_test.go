@@ -513,6 +513,15 @@ func TestUVViewDraws(t *testing.T) {
 	v.resize(400, 300)
 	v.zoom(4, 200, 150)
 	v.draw(e)
+	if len(v.dl.Idx) == 0 {
+		t.Fatal("the view drew nothing")
+	}
+	// Redrawing starts afresh.
+	n := len(v.dl.Idx)
+	v.draw(e)
+	if len(v.dl.Idx) != n {
+		t.Errorf("redraw: %d indices, then %d", n, len(v.dl.Idx))
+	}
 	// Round trip.
 	uv := [2]float64{0.3, 0.7}
 	x, y := v.toPx(uv)

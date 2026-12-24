@@ -1,9 +1,8 @@
 package main
 
 // The construction mode's UV view: the body's UV map, with the garment's
-// pieces on it, drawn on the CPU into an image that is uploaded like the
-// panel. The backdrop (the skin texture, the body's triangles and the
-// island borders) is cached until the view moves.
+// pieces on it, built as an imui draw list that syncUV renders on the GPU
+// into a texture, which the UI shows. It is rebuilt only when it changes.
 
 import (
 	"image"
@@ -12,6 +11,7 @@ import (
 	"slices"
 
 	"github.com/ahmedtd/gogames/lib/clothing"
+	"github.com/ahmedtd/gogames/lib/imui"
 )
 
 // uvView maps UV to pixels: centre is the UV point at the image centre,
@@ -21,13 +21,12 @@ type uvView struct {
 	scale  float64
 	w, h   int
 
-	img      *image.RGBA
-	backdrop *image.RGBA
-	// backKey is the view the backdrop was drawn for.
-	backKey [4]float64
-	tex     *image.RGBA // the skin texture, or nil
-	texGen  int         // bumps when tex changes
-	backGen int
+	dl     imui.DrawList
+	tex    *image.RGBA // the skin texture, or nil
+	texGen int         // bumps when tex changes
+	// The textures dl draws with: the skin, and the relax hatching's
+	// stripes and the gaps between them (8 x 8, tiled).
+	skinID, stripeID, gapID imui.TextureID
 	// focus, if set, is a u, v and zoom to show once the size is known
 	// (-uvfocus).
 	focus *[3]float64
@@ -75,8 +74,6 @@ func (v *uvView) resize(w, h int) {
 	}
 	first := v.w == 0
 	v.w, v.h = w, h
-	v.img = image.NewRGBA(image.Rect(0, 0, w, h))
-	v.backdrop = nil
 	if first {
 		v.fit()
 		if f := v.focus; f != nil {
@@ -89,6 +86,7 @@ func (v *uvView) resize(w, h int) {
 // UI colours.
 var (
 	uvBG        = color.RGBA{18, 19, 22, 255}
+	uvDim       = color.RGBA{102, 102, 102, 255} // the skin, at 2/5
 	uvWire      = color.RGBA{255, 255, 255, 22}
 	uvBorder    = color.RGBA{230, 170, 70, 200}
 	uvOpen      = color.RGBA{220, 80, 80, 220}
@@ -120,17 +118,10 @@ func materialUI(name string) color.RGBA {
 	return color.RGBA{128, 128, 128, 170}
 }
 
-// draw redraws the view of e.
+// draw rebuilds the view of e in v.dl.
 func (v *uvView) draw(e *editor) {
-	if v.img == nil {
-		return
-	}
-	key := [4]float64{v.centre[0], v.centre[1], v.scale, float64(v.texGen)}
-	if v.backdrop == nil || key != v.backKey || v.backGen != v.texGen {
-		v.drawBackdrop(e.surf)
-		v.backKey, v.backGen = key, v.texGen
-	}
-	copy(v.img.Pix, v.backdrop.Pix)
+	v.dl.Reset(float32(v.w), float32(v.h), nil)
+	v.drawBackdrop(e.surf)
 
 	for _, p := range e.pieces {
 		v.drawPiece(e, p)
@@ -218,56 +209,35 @@ func (v *uvView) draw(e *editor) {
 // drawBackdrop draws the dimmed skin texture, the body's triangles and the
 // island borders.
 func (v *uvView) drawBackdrop(s *clothing.Surface) {
-	b := image.NewRGBA(image.Rect(0, 0, v.w, v.h))
-	for i := 0; i < len(b.Pix); i += 4 {
-		b.Pix[i], b.Pix[i+1], b.Pix[i+2], b.Pix[i+3] = uvBG.R, uvBG.G, uvBG.B, 255
+	v.dl.RectFilled(imui.Rect{X0: 0, Y0: 0, X1: float32(v.w), Y1: float32(v.h)}, uvBG)
+	if t := v.tex; t != nil && v.skinID != 0 {
+		// The texture's top row is v = 1.
+		x0, y0 := v.toPx([2]float64{0, 1})
+		x1, y1 := v.toPx([2]float64{1, 0})
+		v.dl.Image(v.skinID, imui.Rect{X0: float32(x0), Y0: float32(y0), X1: float32(x1), Y1: float32(y1)},
+			0, 0, float32(t.Rect.Dx()), float32(t.Rect.Dy()), uvDim)
 	}
-	if t := v.tex; t != nil {
-		tw, th := t.Rect.Dx(), t.Rect.Dy()
-		for y := range v.h {
-			uv0 := v.toUV(0, float64(y)+0.5)
-			if uv0[1] < 0 || uv0[1] >= 1 {
-				continue
-			}
-			ty := min(int((1-uv0[1])*float64(th)), th-1)
-			row := b.Pix[y*b.Stride:]
-			for x := range v.w {
-				u := v.centre[0] + (float64(x)+0.5-float64(v.w)/2)/v.scale
-				if u < 0 || u >= 1 {
-					continue
-				}
-				tx := min(int(u*float64(tw)), tw-1)
-				o := ty*t.Stride + tx*4
-				row[4*x] = uint8(uint16(t.Pix[o]) * 2 / 5)
-				row[4*x+1] = uint8(uint16(t.Pix[o+1]) * 2 / 5)
-				row[4*x+2] = uint8(uint16(t.Pix[o+2]) * 2 / 5)
-			}
-		}
+	if s == nil {
+		return
 	}
-	keep := v.img
-	v.img = b
-	if s != nil {
-		// Body triangles, if they are big enough to see.
-		if v.scale > 1500 {
-			for _, t := range s.TriUVs {
-				for k := range 3 {
-					a, c := t[k], t[(k+1)%3]
-					if a < c {
-						v.line(s.UVs[a], s.UVs[c], 1, uvWire, 0)
-					}
+	// Body triangles, if they are big enough to see.
+	if v.scale > 1500 {
+		for _, t := range s.TriUVs {
+			for k := range 3 {
+				a, c := t[k], t[(k+1)%3]
+				if a < c {
+					v.line(s.UVs[a], s.UVs[c], 1, uvWire, 0)
 				}
 			}
 		}
-		for _, sm := range s.Seams {
-			v.line(s.UVs[sm.A[0]], s.UVs[sm.A[1]], 1, uvBorder, 0)
-			v.line(s.UVs[sm.B[0]], s.UVs[sm.B[1]], 1, uvBorder, 0)
-		}
-		for _, o := range s.Open {
-			v.line(s.UVs[o[0]], s.UVs[o[1]], 1, uvOpen, 0)
-		}
 	}
-	v.img = keep
-	v.backdrop = b
+	for _, sm := range s.Seams {
+		v.line(s.UVs[sm.A[0]], s.UVs[sm.A[1]], 1, uvBorder, 0)
+		v.line(s.UVs[sm.B[0]], s.UVs[sm.B[1]], 1, uvBorder, 0)
+	}
+	for _, o := range s.Open {
+		v.line(s.UVs[o[0]], s.UVs[o[1]], 1, uvOpen, 0)
+	}
 }
 
 func (v *uvView) drawPiece(e *editor, p *edPiece) {
@@ -344,130 +314,85 @@ func (v *uvView) drawPiece(e *editor, p *edPiece) {
 	}
 }
 
-// --- Rasterizing ---
+// --- Drawing ---
 
-// blend mixes c over pixel (x, y) at coverage a in [0, 1].
-func (v *uvView) blend(x, y int, c color.RGBA, a float64) {
-	if x < 0 || y < 0 || x >= v.w || y >= v.h || a <= 0 {
-		return
-	}
-	a *= float64(c.A) / 255
-	o := y*v.img.Stride + 4*x
-	px := v.img.Pix[o : o+3 : o+3]
-	px[0] = uint8(float64(px[0])*(1-a) + float64(c.R)*a)
-	px[1] = uint8(float64(px[1])*(1-a) + float64(c.G)*a)
-	px[2] = uint8(float64(px[2])*(1-a) + float64(c.B)*a)
+func (v *uvView) px(p [2]float64) (float32, float32) {
+	x, y := v.toPx(p)
+	return float32(x), float32(y)
 }
 
 // line draws segment ab, width pixels wide; dash > 0 draws dashes of that
-// many pixels. Each row visits only the span the line covers, so long
-// lines at high zoom stay cheap.
+// many pixels.
 func (v *uvView) line(a, b [2]float64, width float64, c color.RGBA, dash float64) {
-	ax, ay := v.toPx(a)
-	bx, by := v.toPx(b)
-	r := width / 2
-	dx, dy := bx-ax, by-ay
-	l2 := dx*dx + dy*dy
-	l := math.Sqrt(l2)
-	y0 := max(int(math.Floor(min(ay, by)-r-1)), 0)
-	y1 := min(int(math.Ceil(max(ay, by)+r+1)), v.h-1)
-	for y := y0; y <= y1; y++ {
-		py := float64(y) + 0.5
-		xlo, xhi := min(ax, bx), max(ax, bx)
-		if math.Abs(dy) > 1e-9 {
-			t0, t1 := (py-r-1-ay)/dy, (py+r+1-ay)/dy
-			if t0 > t1 {
-				t0, t1 = t1, t0
-			}
-			t0, t1 = max(t0, 0), min(t1, 1)
-			if t0 > t1 {
-				continue
-			}
-			xlo, xhi = min(ax+dx*t0, ax+dx*t1), max(ax+dx*t0, ax+dx*t1)
-		}
-		x0 := max(int(math.Floor(xlo-r-1)), 0)
-		x1 := min(int(math.Ceil(xhi+r+1)), v.w-1)
-		for x := x0; x <= x1; x++ {
-			px := float64(x) + 0.5
-			t := 0.0
-			if l2 > 0 {
-				t = min(max(((px-ax)*dx+(py-ay)*dy)/l2, 0), 1)
-			}
-			if dash > 0 && int(t*l/dash)%2 == 1 {
-				continue
-			}
-			d := math.Hypot(px-(ax+dx*t), py-(ay+dy*t))
-			v.blend(x, y, c, min(1, r+0.5-d))
-		}
+	ax, ay := v.px(a)
+	bx, by := v.px(b)
+	if dash > 0 {
+		v.dl.DashedLine(ax, ay, bx, by, float32(width), float32(dash), c)
+		return
+	}
+	v.dl.Line(ax, ay, bx, by, float32(width), c)
+}
+
+// tri fills triangle abc; hatch draws diagonal stripes of uvHatch across
+// it, in place of col where they fall.
+func (v *uvView) tri(a, b, c [2]float64, col color.RGBA, hatch bool) {
+	ax, ay := v.px(a)
+	bx, by := v.px(b)
+	cx, cy := v.px(c)
+	if !hatch {
+		v.dl.Triangle(ax, ay, bx, by, cx, cy, col)
+		return
+	}
+	// The stripe textures tile the view by pixel: a texel is a pixel.
+	for _, f := range [2]struct {
+		tex imui.TextureID
+		col color.RGBA
+	}{{v.gapID, col}, {v.stripeID, uvHatch}} {
+		p := imui.Pack(f.col)
+		v.dl.Mesh(f.tex, []imui.Vertex{{X: ax, Y: ay, U: ax, V: ay, Col: p}, {X: bx, Y: by, U: bx, V: by, Col: p}, {X: cx, Y: cy, U: cx, V: cy, Col: p}}, []uint32{0, 1, 2})
 	}
 }
 
-// tri fills triangle abc; hatch adds diagonal stripes.
-func (v *uvView) tri(a, b, c [2]float64, col color.RGBA, hatch bool) {
-	ax, ay := v.toPx(a)
-	bx, by := v.toPx(b)
-	cx, cy := v.toPx(c)
-	x0, x1 := max(int(math.Floor(min(ax, bx, cx))), 0), min(int(math.Ceil(max(ax, bx, cx))), v.w-1)
-	y0, y1 := max(int(math.Floor(min(ay, by, cy))), 0), min(int(math.Ceil(max(ay, by, cy))), v.h-1)
-	area := (bx-ax)*(cy-ay) - (by-ay)*(cx-ax)
-	if area == 0 || x0 > x1 || y0 > y1 {
-		return
-	}
-	for y := y0; y <= y1; y++ {
-		for x := x0; x <= x1; x++ {
-			px, py := float64(x)+0.5, float64(y)+0.5
-			w0 := ((bx-px)*(cy-py) - (by-py)*(cx-px)) / area
-			w1 := ((cx-px)*(ay-py) - (cy-py)*(ax-px)) / area
-			w2 := 1 - w0 - w1
-			// Half-open on one side so shared edges are filled once.
-			if w0 < 0 || w1 < 0 || w2 < 0 || (w0 == 0 && area > 0) {
-				continue
+// hatchTextures returns the 8 x 8 textures tri tiles relaxed triangles
+// with: white on the stripes (every other 4-pixel diagonal band) and
+// clear elsewhere, and the reverse.
+func hatchTextures() (stripes, gaps *image.RGBA) {
+	stripes, gaps = image.NewRGBA(image.Rect(0, 0, 8, 8)), image.NewRGBA(image.Rect(0, 0, 8, 8))
+	for y := range 8 {
+		for x := range 8 {
+			on, off := stripes, gaps
+			if ((x+y)/4)%2 != 0 {
+				on, off = gaps, stripes
 			}
-			if hatch && ((x+y)/4)%2 == 0 {
-				v.blend(x, y, uvHatch, 1)
-				continue
-			}
-			v.blend(x, y, col, 1)
+			on.SetRGBA(x, y, color.RGBA{255, 255, 255, 255})
+			off.SetRGBA(x, y, color.RGBA{})
 		}
 	}
+	return stripes, gaps
 }
 
 func (v *uvView) dot(p [2]float64, r float64, c color.RGBA) {
-	x, y := v.toPx(p)
-	for yy := int(y - r - 1); yy <= int(y+r+1); yy++ {
-		for xx := int(x - r - 1); xx <= int(x+r+1); xx++ {
-			d := math.Hypot(float64(xx)+0.5-x, float64(yy)+0.5-y)
-			v.blend(xx, yy, c, min(1, r+0.5-d))
-		}
-	}
+	x, y := v.px(p)
+	v.dl.CircleFilled(x, y, float32(r), c)
 }
 
 func (v *uvView) ring(p [2]float64, r float64, c color.RGBA) {
-	x, y := v.toPx(p)
-	for yy := int(y - r - 2); yy <= int(y+r+2); yy++ {
-		for xx := int(x - r - 2); xx <= int(x+r+2); xx++ {
-			d := math.Hypot(float64(xx)+0.5-x, float64(yy)+0.5-y)
-			v.blend(xx, yy, c, min(1, 1-math.Abs(d-r)))
-		}
-	}
+	x, y := v.px(p)
+	v.dl.Circle(x, y, float32(r), 1, c)
 }
 
+// square outlines the pixels r from p's.
 func (v *uvView) square(p [2]float64, r int, c color.RGBA) {
 	x, y := v.toPx(p)
-	cx, cy := int(x), int(y)
-	for i := -r; i <= r; i++ {
-		v.blend(cx+i, cy-r, c, 1)
-		v.blend(cx+i, cy+r, c, 1)
-		v.blend(cx-r, cy+i, c, 1)
-		v.blend(cx+r, cy+i, c, 1)
-	}
+	cx, cy := float32(int(x)), float32(int(y))
+	fr := float32(r)
+	v.dl.RectOutline(imui.Rect{X0: cx - fr, Y0: cy - fr, X1: cx + fr + 1, Y1: cy + fr + 1}, 1, c)
 }
 
 func (v *uvView) cross(p [2]float64, r int, c color.RGBA) {
 	x, y := v.toPx(p)
-	cx, cy := int(x), int(y)
-	for i := -r; i <= r; i++ {
-		v.blend(cx+i, cy+i, c, 1)
-		v.blend(cx+i, cy-i, c, 1)
-	}
+	cx, cy := float32(int(x))+0.5, float32(int(y))+0.5
+	fr := float32(r)
+	v.dl.Line(cx-fr, cy-fr, cx+fr, cy+fr, 1, c)
+	v.dl.Line(cx-fr, cy+fr, cx+fr, cy-fr, 1, c)
 }

@@ -15,8 +15,6 @@ import (
 	"github.com/ahmedtd/gogames/lib/imui"
 	mh "github.com/ahmedtd/gogames/lib/makehuman"
 	"github.com/gogpu/gogpu/input"
-	"github.com/gogpu/gputypes"
-	"github.com/gogpu/wgpu"
 )
 
 // construction is the viewer's construction mode state.
@@ -24,10 +22,9 @@ type construction struct {
 	on   bool
 	ed   *editor
 	view uvView
-	// The UV view's texture, and its ID for the UI to draw it by.
-	uvTex          *wgpu.Texture
-	uvTexW, uvTexH int
-	uvID           imui.TextureID
+	gpu  uvTarget
+	// uvID is the UV view's texture in the UI's renderer.
+	uvID imui.TextureID
 	// slot is the edited garment's index in the wardrobe, or -1 before
 	// its first conform.
 	slot int
@@ -136,68 +133,6 @@ func (v *viewer) compileGarment() error {
 		c.status = "conforming..."
 	}
 	return nil
-}
-
-// syncUV redraws the UV view when it changed and uploads it, for
-// buildUI to draw.
-func (v *viewer) syncUV(fbW, fbH int) error {
-	c := &v.con
-	_, _, w := v.layout(fbW, fbH)
-	if c.ed == nil || w <= 0 {
-		return nil
-	}
-	h := fbH
-	sized := c.view.w != w || c.view.h != h
-	c.view.resize(w, h)
-	c.ed.scale = c.view.scale
-	if !sized && !c.ed.redraw && c.uvTex != nil && c.view.backGen == c.view.texGen {
-		return nil
-	}
-	c.view.draw(c.ed)
-	c.ed.redraw = false
-	if c.uvTex != nil && (c.uvTexW != w || c.uvTexH != h) {
-		c.uvTex.Release()
-		c.uvTex = nil
-	}
-	dev := v.gpu.device
-	if c.uvTex == nil {
-		// RGBA8Unorm: the UI's renderer takes textures' bytes as sRGB.
-		t, err := dev.CreateTexture(&wgpu.TextureDescriptor{
-			Label:         "uv view",
-			Size:          wgpu.Extent3D{Width: uint32(w), Height: uint32(h), DepthOrArrayLayers: 1},
-			MipLevelCount: 1,
-			SampleCount:   1,
-			Dimension:     gputypes.TextureDimension2D,
-			Format:        gputypes.TextureFormatRGBA8Unorm,
-			Usage:         gputypes.TextureUsageTextureBinding | gputypes.TextureUsageCopyDst,
-		})
-		if err != nil {
-			return err
-		}
-		view, err := dev.CreateTextureView(t, nil)
-		if err != nil {
-			t.Release()
-			return err
-		}
-		if c.uvID == 0 {
-			c.uvID, err = v.uiR.RegisterTexture(view)
-		} else {
-			err = v.uiR.SetTexture(c.uvID, view)
-		}
-		view.Release() // the renderer's bind group holds it
-		if err != nil {
-			t.Release()
-			return err
-		}
-		c.uvTex, c.uvTexW, c.uvTexH = t, w, h
-	}
-	img := c.view.img
-	return v.gpu.queue.WriteTexture(
-		&wgpu.ImageCopyTexture{Texture: c.uvTex, Aspect: gputypes.TextureAspectAll},
-		img.Pix,
-		&wgpu.ImageDataLayout{BytesPerRow: uint32(img.Stride), RowsPerImage: uint32(h)},
-		&wgpu.Extent3D{Width: uint32(w), Height: uint32(h), DepthOrArrayLayers: 1},
-	)
 }
 
 // handleConstructInput feeds the editor: the pointer over the UV view, or
@@ -581,6 +516,6 @@ func (v *viewer) toggleConstruct() {
 func (v *viewer) constructSkin() {
 	if v.con.ed != nil {
 		v.con.ed.setSurface(v.wear.surfaces[v.skin])
-		v.con.view.backdrop = nil
+		v.con.ed.redraw = true
 	}
 }

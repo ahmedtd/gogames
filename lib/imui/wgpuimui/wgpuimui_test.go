@@ -212,3 +212,70 @@ func TestRenderImageAndClip(t *testing.T) {
 		t.Errorf("below the clip: %v, want the clear color", got)
 	}
 }
+
+func TestRenderShapes(t *testing.T) {
+	dev := softwareDevice(t)
+	c := newContext(t)
+	// A 2x2 texture, red on the left column and blue on the right, to
+	// tile.
+	src := image.NewRGBA(image.Rect(0, 0, 2, 2))
+	for y := range 2 {
+		src.SetRGBA(0, y, color.RGBA{255, 0, 0, 255})
+		src.SetRGBA(1, y, color.RGBA{0, 0, 255, 255})
+	}
+	tex, err := dev.CreateTexture(&wgpu.TextureDescriptor{
+		Label: "tile", Size: wgpu.Extent3D{Width: 2, Height: 2, DepthOrArrayLayers: 1},
+		MipLevelCount: 1, SampleCount: 1, Dimension: gputypes.TextureDimension2D, Format: gputypes.TextureFormatRGBA8Unorm,
+		Usage: gputypes.TextureUsageTextureBinding | gputypes.TextureUsageCopyDst,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tex.Release()
+	if err := dev.Queue().WriteTexture(&wgpu.ImageCopyTexture{Texture: tex, Aspect: gputypes.TextureAspectAll}, src.Pix,
+		&wgpu.ImageDataLayout{BytesPerRow: 8, RowsPerImage: 2}, &wgpu.Extent3D{Width: 2, Height: 2, DepthOrArrayLayers: 1}); err != nil {
+		t.Fatal(err)
+	}
+	view, err := dev.CreateTextureView(tex, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer view.Release()
+
+	black, white := color.RGBA{0, 0, 0, 255}, color.RGBA{255, 255, 255, 255}
+	img := render(t, dev, gputypes.TextureFormatRGBA8Unorm, 64, 64, c, imui.Input{}, func(r *Renderer) {
+		id, err := r.RegisterTexture(view)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dl := c.DrawList()
+		dl.RectFilled(imui.Rect{X0: 0, Y0: 0, X1: 64, Y1: 64}, black)
+		dl.Line(8, 10, 56, 10, 2, white) // covers rows 9 and 10
+		dl.Line(8, 30, 56, 30, 1, white) // half covers rows 29 and 30
+		dl.CircleFilled(16, 48, 6, white)
+		p := imui.Pack(white)
+		dl.Mesh(id, []imui.Vertex{
+			{X: 40, Y: 40, U: 40, V: 40, Col: p}, {X: 56, Y: 40, U: 56, V: 40, Col: p},
+			{X: 56, Y: 56, U: 56, V: 56, Col: p}, {X: 40, Y: 56, U: 40, V: 56, Col: p},
+		}, []uint32{0, 1, 2, 0, 2, 3})
+	})
+	for _, c := range []struct {
+		x, y int
+		want color.RGBA
+	}{
+		{32, 9, white}, {32, 10, white}, {32, 7, black}, {32, 12, black},
+		{16, 48, white}, {25, 48, black},
+		// The tile repeats: even columns red, odd blue.
+		{44, 44, color.RGBA{255, 0, 0, 255}}, {45, 44, color.RGBA{0, 0, 255, 255}},
+	} {
+		if got := img.RGBAAt(c.x, c.y); !near(got, c.want) {
+			t.Errorf("(%d, %d) = %v, want %v", c.x, c.y, got, c.want)
+		}
+	}
+	// The thin line's fringe: about half coverage either side.
+	for _, y := range []int{29, 30} {
+		if g := img.RGBAAt(32, y).G; g < 100 || g > 156 {
+			t.Errorf("(32, %d) = %d, want about half", y, g)
+		}
+	}
+}

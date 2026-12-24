@@ -444,6 +444,9 @@ func (v *viewer) frame(app *gogpu.App, dc *gogpu.Context) error {
 // drawFrame draws the 3D view (or clears, before there is a body) and
 // the UI over it.
 func (v *viewer) drawFrame(enc *wgpu.CommandEncoder, target *wgpu.TextureView, fbW, fbH int) error {
+	if err := v.renderUV(enc); err != nil {
+		return err
+	}
 	var clear *gputypes.Color
 	if v.haveMesh {
 		vp, _, _ := v.layout(fbW, fbH)
