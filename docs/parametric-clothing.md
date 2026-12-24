@@ -132,6 +132,7 @@ type Pattern struct {
     Paint  []PaintStroke   // freehand body paint, rasterized in UV
     Trims  []Trim          // trim styles: kind ("lace"), colour, width
     Laces  []Lacing        // cords and ribbons through eyelets, in order
+    Gathers []Gather       // gather styles: fullness, how far folds run
 }
 
 type Piece struct {
@@ -143,6 +144,7 @@ type Piece struct {
     Stitched [][2]int32    // edges (vertex pairs) marked stitched
     Bare     [][2]int32    // stitched edges with no thread on this piece's side
     Trimmed  []TrimmedEdge // border edges with a trim, an index into Trims
+    Gathered []GatheredEdge // border edges gathered, an index into Gathers
     Decor    []Decoration  // rivets etc. at a UV point
 }
 ```
@@ -168,14 +170,15 @@ The header maps each tensor name to `{"dtype", "shape", "data_offsets"}`.
 `data_offsets` are relative to the data buffer, and all data is
 little-endian. The format allows only strings in `__metadata__`, so it
 holds:
-- `"format": "gogames-garment"` and `"version": "4"`;
+- `"format": "gogames-garment"` and `"version": "5"`;
 - `"garment"`: a JSON document with everything that isn't an array: the
   name, the authoring skin, the material list (each a kind and a linear
   RGB colour, `{"kind": "canvas", "color": [r, g, b]}`; version 1 had bare
   names), the trim styles (kind, colour, width; new in version 3), the
   lacings (kind, colour, width, the UV points of the eyelets they go
-  through and which spans pass under the cloth; new in version 4), piece
-  names, decorations
+  through and which spans pass under the cloth; new in version 4), the
+  gather styles (fullness, run; new in version 5), piece names,
+  decorations
   (kind, UV point, size), paint stroke settings and guides (kind, bone, how
   far along it, offset, normal, lock group).
 
@@ -191,6 +194,7 @@ Tensors, for piece *i* and paint stroke *j*:
 | `piece.i.bare` | I32 | [b, 2], optional: stitched edges with no thread on their left (on a border edge, this piece's side, whichever way it runs) |
 | `piece.i.lines` | I32 | [l, 2], optional: the triangle edges along the piece's interior lines |
 | `piece.i.trimmed` | I32 | [t, 3], optional: trimmed border edges, each (a, b, trim style) |
+| `piece.i.gathered` | I32 | [g, 3], optional: gathered border edges, each (a, b, gather style) |
 | `paint.j.points` | F64 | [p, 2] |
 
 The format forbids padding between tensors. Instead, tensors are written
@@ -458,7 +462,8 @@ This is a static solve, not a cloth simulation: no time stepping, no
 velocities, no gravity in v1. It is deterministic, and it converges to the
 same shape every time.
 
-- **Free vertices:** the garment vertices inside relax-flagged faces.
+- **Free vertices:** the garment vertices inside relax-flagged faces
+  (or lofting ones, see Loft).
   Vertices on the region boundary stay pinned to the skin, which keeps them
   from drifting.
 - **Energy per material:**
@@ -490,6 +495,17 @@ same shape every time.
   edges are too coarse to span smoothly) and a maximum-lift clamp per
   material.
 
+- **Loft:** a material with `RelaxSpec.Loft` (cotton) relaxes wherever
+  it is, flag or not, and is pinned in a band one triangle wide along its
+  borders. Each membrane step pushes its free vertices out by Loft times
+  their mean squared edge length (on the skin), eased off towards the
+  lift cap: a pressure, so the cloth settles into a curve tighter than the
+  body's. Its stretch limit is its ease (cotton 1.25), raised near a
+  gathered edge to the gather's fullness, falling back linearly over three
+  times its run (geodesic over the lofting edges). Lofting edges' stretch
+  limits are solved exactly along the normals, 4 passes an iteration
+  (`TestRelaxLoft`).
+
 Expected behavior:
 - *Nylon* over cleavage: high tension, almost no bending. A taut sheet
   between the breasts that is pinned at the edges of the relax region.
@@ -517,6 +533,18 @@ decorations on the `Garment` for it.
   edge, on it, and out past it in the tangent plane. A point's `Frame`
   names two garment vertices whose chord sets the in-plane direction, so
   the strip stays flat where the hem turns.
+- **Gathers:** each gathered line (its segments chained) makes a field
+  over the cloth on its left: folds running back from it, about the
+  material's `GatherSpec.Pitch` apart (cotton 12 mm, varied by noise
+  along the line), as deep as holding the fullness takes (a zigzag:
+  pitch/4 * sqrt(fullness^2 - 1)), dying out over the gather's run. The
+  folds, where the mesh's median edge is under a quarter of a fold, move
+  the garment vertices out (`Dressing.Lift`,
+  applied by `Displace` before every part is placed, so stitches, trims
+  and lacing ride on them). The gathered material's UVs become the fold
+  phase and depth, from which the shader shades the rest: a bump and dark
+  troughs. Where two lines' folds meet, the depth dies out first, as the
+  phase jumps there.
 - **Lacings:** a span's points blend the garment points at its two
   eyelets (`Point.V2`, `W2`), so it follows posing and morphs. At rest,
   it is lifted to clear what is under it: the cloth, or across a gap the
@@ -701,7 +729,7 @@ As built:
   material), R relax brush, A materials (below), S stitch
   (toggles an edge on every piece sharing it), D decor (rivets, brads,
   eyelets), G guides, P paint, B trim (lace on free edges), J lacing
-  (through eyelets). `,`/`.`
+  (through eyelets), H gather (edges into folds). `,`/`.`
   change the triangle size, `[`/`]` the brush radius, and both are also
   sliders on the panel's Clothing tab (they never morph the body). T makes
   the relax brush paint single triangles, highlighting the one under the
@@ -858,6 +886,10 @@ far); other equipped garments are drawn normally rather than dimmed.
   - **Decor:** click to place a rivet, brad or eyelet.
   - **Lacing** (key J): click eyelets in turn to lace a cord or ribbon
     through them.
+  - **Gather** (key H): click an edge to gather the run to the next
+    corner, on a seam the side clicked; the Clothing tab sets the
+    fullness and the folds' run. The Clothing tab shows each of these
+    tools' settings while the tool is active.
   - **Paint:** freehand body-paint strokes.
 - **Snapping:**
   - to body vertices and edges, within a few pixels;

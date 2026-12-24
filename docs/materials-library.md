@@ -108,16 +108,55 @@ Each step ends with tests passing and a capture.
      in the body's tangent plane, so it flattens a little where it dips
      into an eyelet. Still to come: the bow and the hanging ends, which
      need some idea of hanging in a pose.
-4. **Gathered cotton.** (next)
-   - A thin cotton or linen kind; gathered edges (an edge option, set on
-     runs); a fullness per piece (or region), such as 1.8.
-   - Folds run back from each gathered edge and die out into the piece; a
-     puff between two gathered edges lifts the middle. Fold widths vary
-     by a repeatable random sequence (or 1D noise) along the edge.
-   - Coarse geometry: the lift and the larger folds in the mesh, at about
-     the editor's usual triangle size; the fold shading (darkened troughs,
-     lit crests) in the shader from a fold phase per vertex.
-5. **Frill trim.** A trim kind that is a gathered strip, reusing step 4's
+4. **Gathered cotton.** Done.
+   - `cotton`: a thin, soft, matte cotton (off-white), with a
+     `GatherSpec`: folds 12 mm apart, varying 40% either way. Its weave is
+     too fine to show, so its UVs are free to carry the folds.
+   - Loft (`RelaxSpec.Loft`, cotton 12): cotton relaxes wherever it is,
+     with no relax flag, and puffs out as if filled with air: the relax
+     membrane gets an outward push, so the cloth settles into a curve
+     tighter than the body's, spanning the cleavage and the hollow under
+     the bust. It is held flat to the skin in a band one triangle wide
+     along its borders, where it is sewn, gathered or tucked, so the trims
+     past its edge stay on the skin. It has ease (stretch up to 1.25), and
+     near a gathered edge its edges may stretch up to the fullness, falling
+     back over three times the run. The push eases off towards the lift cap
+     (4 cm), so the cloth rounds over instead of flattening on it. Over
+     lofting edges the stretch limit is solved exactly along the normals,
+     4 passes an iteration, as the push would otherwise outrun it.
+     The loft's strength may need tuning later.
+   - Gathered edges: `Pattern.Gathers` (fullness, run) and
+     `Piece.Gathered`, set with the gather tool (key H) on runs of edges,
+     a seam's clicked side only. Format version 5.
+   - Folds: phase along the gathered line with noise in the spacing and
+     depth; depth from the fullness (a zigzag holding the extra cloth),
+     dying out over the run. Geometry takes the folds only where the mesh
+     can hold them (its median edge under a quarter of a fold); the shader
+     shades the rest from the part's UVs (fold phase, depth). The folds
+     displace the garment before its parts are placed, so stitches, lace
+     and lacing ride on them.
+   - Example: `dirndltop.garment`, the laced bodice with a cotton blouse
+     above it and in its front opening, gathered and lace-trimmed along
+     the neckline.
+   - Limits:
+     - At the default triangle size the folds are shading only, so the
+       gathered edge's outline stays smooth; a finer mesh near it shows
+       them in the outline.
+     - Folds run straight back from the edge; they don't merge or fan
+       out.
+     - Where a line's nearest point jumps (a concave corner, or a UV seam
+       crossing a gathered line) the fold phase jumps too.
+     - The loft spans the bust's contact points, the nipples, from the
+       neckline: they still tent the cloth a little there. See the squash
+       open point.
+     - Another garment over lofting cloth isn't known to the relax solve:
+       cotton under a bodice would puff through it. A blouse that runs
+       under the bodice needs the covered part pinned (a different
+       material, or a piece edge at the bodice's).
+     - The loft is a push per vertex scaled by its squared edge lengths,
+       so the shape depends a little on the mesh: lifts vary between
+       neighbours where the cut leaves uneven triangles.
+5. **Frill trim.** (next) A trim kind that is a gathered strip, reusing step 4's
    folds.
 
 ## Open points

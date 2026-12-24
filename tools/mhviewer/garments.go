@@ -8,7 +8,6 @@ package main
 import (
 	"fmt"
 	"log"
-	"slices"
 	"sync"
 
 	"github.com/ahmedtd/gogames/lib/clothing"
@@ -202,6 +201,11 @@ func garmentMaterial(p *clothing.DressPart) material {
 		// Matte, with a coarse plain weave of threads about 1 mm apart.
 		mat.wrap, mat.spec, mat.shininess = 0.25, 0.06, 10
 		mat.grain, mat.grainScale, mat.weave = 1, 1600, true
+	case clothing.Cotton:
+		// Matte and soft, with the gathers' folds shaded in.
+		mat.wrap, mat.spec, mat.shininess = 0.35, 0.05, 10
+		spec, _ := clothing.MaterialKind(p.Kind)
+		mat.grain, mat.grainScale, mat.gather = 1, float32(spec.Gather.Pitch), true
 	case clothing.Thread:
 		mat.wrap, mat.spec, mat.shininess = 0.3, 0.08, 12
 	case clothing.Lace:
@@ -244,6 +248,7 @@ func (w *wardrobe) pack(s int, skin []mh.V3, restGen int, xf []mh.Affine, ground
 		var normals []mh.V3
 		for _, p := range w.parts[s][i] {
 			if normals == nil {
+				p.dressing.Displace(verts)
 				normals = p.dressing.Normals(verts)
 			}
 			out = append(out, p.topo.pack(p.dress.Place(verts, normals), ground))
@@ -254,7 +259,7 @@ func (w *wardrobe) pack(s int, skin []mh.V3, restGen int, xf []mh.Affine, ground
 
 // relaxation returns g relaxed on skin, solving it once per body shape.
 func (w *wardrobe) relaxation(g *clothing.Garment, skin []mh.V3, restGen int) *clothing.Relaxation {
-	if !slices.Contains(g.TriRelax, true) {
+	if !g.Relaxes() {
 		return nil
 	}
 	w.relaxMu.Lock()

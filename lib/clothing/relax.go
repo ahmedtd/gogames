@@ -33,6 +33,16 @@ type RelaxSpec struct {
 	// two rounded folds: stiff cloth spans it. Slits are closed whatever
 	// it is.
 	Bridge float64
+	// Loft, for soft full cloth such as a blouse's cotton, puffs it out
+	// as if filled with air: each free vertex settles this much times its
+	// edges' squared length above its neighbours' mean, so a span w wide
+	// rises about Loft*w*w/2 in the middle, as far as its stretch limit
+	// lets it, easing off as it nears MaxLift. Cloth that lofts is relaxed wherever it is, the relax
+	// flag or not, but held to the skin in a band along its borders, where
+	// it is sewn, gathered or tucked. A gathered edge gives it slack: near one
+	// its edges may stretch to the gather's fullness, falling back to
+	// MaxStretch over three times the gather's run.
+	Loft float64
 }
 
 // relaxIterations is the fixed number of solver iterations, so the result
@@ -45,6 +55,9 @@ const (
 	normalSmoothing = 20
 	// stitchStretch caps stitched edges' stretch, whatever the material.
 	stitchStretch = 1.0
+	// stretchPasses is how many times each iteration enforces lofting
+	// cloth's stretch limits.
+	stretchPasses = 4
 )
 
 // Relaxation is a garment lifted off the skin where its pattern allows,
@@ -59,12 +72,35 @@ type Relaxation struct {
 	MaxLift float64
 }
 
-// Relax lifts the garment's relax-flagged faces off the skin, the surface
-// vertices skin (from Surface.Fit) in the rest pose, and returns nil when
-// the garment has none.
+// Relaxes reports whether any of the garment's faces lift off the skin:
+// relax-flagged ones, or of a material that lofts.
+func (g *Garment) Relaxes() bool {
+	loft := g.lofts()
+	for ti, r := range g.TriRelax {
+		if r || loft[g.TriMat[ti]] {
+			return true
+		}
+	}
+	return false
+}
+
+// lofts is, per material, whether it lofts.
+func (g *Garment) lofts() []bool {
+	out := make([]bool, len(g.Materials))
+	for i, mat := range g.Materials {
+		m, _ := mat.Spec()
+		out[i] = m.Relax.Loft > 0
+	}
+	return out
+}
+
+// Relax lifts the garment's relax-flagged faces, and those of materials
+// that loft, off the skin, the surface vertices skin (from Surface.Fit) in
+// the rest pose, and returns nil when the garment has none.
 //
 // It is a static solve, not a simulation. A vertex all of whose faces are
-// relax-flagged is free; the others stay pinned to the skin. Free vertices
+// relax-flagged or loft is free, unless it is on or next to the border of
+// a lofting face; the others stay pinned to the skin. Free vertices
 // start on a bed (see bed): the skin with its slits closed and, for
 // materials that bridge, its small hollows filled, cloth folded into a slit
 // spread back out over it. They never go below it. Each iteration:
@@ -82,24 +118,45 @@ type Relaxation struct {
 func (g *Garment) Relax(skin []mh.V3) *Relaxation {
 	n := len(g.Embed)
 	onSkin := g.Fit(skin)
-	// A vertex is free when every face around it is relaxed.
+	// A vertex is free when every face around it is relaxed or lofts,
+	// and it isn't on a lofting face's border.
+	lofts := g.lofts()
 	faces := make([]int, n)
 	relaxed := make([]int, n)
+	lofting := make([]bool, n)
 	uses := map[[2]int32]int{}
 	for ti, t := range g.Tris {
 		for k, v := range t {
 			faces[v]++
-			if g.TriRelax[ti] {
+			if g.TriRelax[ti] || lofts[g.TriMat[ti]] {
 				relaxed[v]++
 			}
+			lofting[v] = lofting[v] || lofts[g.TriMat[ti]]
 			w := t[(k+1)%3]
 			uses[[2]int32{min(v, w), max(v, w)}]++
+		}
+	}
+	onBorder := make([]bool, n)
+	for key, c := range uses {
+		if c == 1 {
+			onBorder[key[0]], onBorder[key[1]] = true, true
+		}
+	}
+	// Lofting cloth lies flat along its borders, a band one triangle
+	// wide, like a casing or a seam allowance: what stands past its edge,
+	// extrapolated from the triangles there, stays on the skin.
+	held := make([]bool, n)
+	for key := range uses {
+		for k, v := range key {
+			if lofting[v] && onBorder[v] {
+				held[v], held[key[1-k]] = true, true
+			}
 		}
 	}
 	free := make([]bool, n)
 	nfree := 0
 	for v := range n {
-		if faces[v] > 0 && faces[v] == relaxed[v] {
+		if faces[v] > 0 && faces[v] == relaxed[v] && !held[v] {
 			free[v] = true
 			nfree++
 		}
@@ -120,12 +177,14 @@ func (g *Garment) Relax(skin []mh.V3) *Relaxation {
 	lift := make([]float64, n)
 	offset := make([]float64, n)
 	bridge := make([]float64, n)
+	loft := make([]float64, n)
 	for v := range lift {
 		lift[v], bridge[v] = math.Inf(1), math.Inf(1)
 	}
 	type edge struct {
-		a, b int32
-		max  float64
+		a, b  int32
+		max   float64
+		lofts bool // every face along it lofts
 	}
 	edgeAt := map[[2]int32]int{}
 	var edges []edge
@@ -137,15 +196,26 @@ func (g *Garment) Relax(skin []mh.V3) *Relaxation {
 			lift[v] = min(lift[v], sp.MaxLift)
 			bridge[v] = min(bridge[v], sp.Bridge)
 			offset[v] = max(offset[v], sp.Offset)
+			loft[v] = max(loft[v], sp.Loft)
 			w := t[(k+1)%3]
 			key := [2]int32{min(v, w), max(v, w)}
 			i, ok := edgeAt[key]
 			if !ok {
 				i = len(edges)
 				edgeAt[key] = i
-				edges = append(edges, edge{a: key[0], b: key[1], max: math.Inf(1)})
+				edges = append(edges, edge{a: key[0], b: key[1], max: math.Inf(1), lofts: true})
 			}
 			edges[i].max = min(edges[i].max, onSkin[key[0]].Sub(onSkin[key[1]]).Len()*sp.MaxStretch)
+			edges[i].lofts = edges[i].lofts && lofts[g.TriMat[ti]]
+		}
+	}
+	// Slack from gathered edges, in lofting cloth only.
+	if slack := g.slack(onSkin, edgeAt, func(i int) bool { return edges[i].lofts }); slack != nil {
+		for i := range edges {
+			e := &edges[i]
+			if s := min(slack[e.a], slack[e.b]); e.lofts && s > 1 {
+				e.max = max(e.max, onSkin[e.a].Sub(onSkin[e.b]).Len()*s)
+			}
 		}
 	}
 	// Thread doesn't stretch.
@@ -155,12 +225,6 @@ func (g *Garment) Relax(skin []mh.V3) *Relaxation {
 	}
 	// Neighbours for the membrane: all of them inside, only those along
 	// the border on it.
-	onBorder := make([]bool, n)
-	for key, c := range uses {
-		if c == 1 {
-			onBorder[key[0]], onBorder[key[1]] = true, true
-		}
-	}
 	nbrs := make([][]int32, n)
 	for key, c := range uses {
 		a, b := key[0], key[1]
@@ -278,6 +342,17 @@ func (g *Garment) Relax(skin []mh.V3) *Relaxation {
 		}
 		return c.Scale(1 / float64(len(nbrs[v]))).Sub(of[v])
 	}
+	// The loft's push: its multiple of the mean squared edge length.
+	push := make([]float64, n)
+	for v := range n {
+		if free[v] && loft[v] > 0 && len(nbrs[v]) > 0 {
+			sq := 0.0
+			for _, w := range nbrs[v] {
+				sq += math.Pow(onSkin[v].Sub(onSkin[w]).Len(), 2)
+			}
+			push[v] = loft[v] * sq / float64(len(nbrs[v]))
+		}
+	}
 	step := make([]float64, n)
 	anyBend := false
 	for v := range n {
@@ -288,7 +363,14 @@ func (g *Garment) Relax(skin []mh.V3) *Relaxation {
 		// turn moved along its normal towards its neighbours' mean.
 		for v := range n {
 			if free[v] {
-				x[v] = x[v].Add(normal[v].Scale(laplacian(v, x).Dot(normal[v]) * sor * tension[v]))
+				p := push[v]
+				if p > 0 {
+					// The loft eases off towards the lift cap, so the
+					// cloth rounds over instead of flattening on it.
+					t := x[v].Sub(x0[v]).Dot(normal[v])
+					p *= max(0, 1-t/lift[v])
+				}
+				x[v] = x[v].Add(normal[v].Scale((laplacian(v, x).Dot(normal[v]) + p) * sor * tension[v]))
 			}
 		}
 		// Bending, a Jacobi step of the bilaplacian.
@@ -307,24 +389,46 @@ func (g *Garment) Relax(skin []mh.V3) *Relaxation {
 				}
 			}
 		}
-		// Stretch limits, Gauss-Seidel.
-		for _, e := range active {
-			d := x[e.b].Sub(x[e.a])
-			l := d.Len()
-			if l <= e.max {
-				continue
+		// Stretch limits, Gauss-Seidel: several passes where cloth
+		// lofts, which pushes out every iteration.
+		for pass := range stretchPasses {
+			for _, e := range active {
+				if pass > 0 && !e.lofts {
+					continue
+				}
+				d := x[e.b].Sub(x[e.a])
+				l := d.Len()
+				if l <= e.max {
+					continue
+				}
+				if e.lofts {
+					// Lofting cloth pushes out hard: each free end in turn
+					// moves along its normal just far enough, the first
+					// halfway.
+					if free[e.a] {
+						m := e.max
+						if free[e.b] {
+							m = (l + e.max) / 2
+						}
+						x[e.a] = alongTo(x[e.a], x[e.b], normal[e.a], m)
+					}
+					if free[e.b] {
+						x[e.b] = alongTo(x[e.b], x[e.a], normal[e.b], e.max)
+					}
+					continue
+				}
+				wa, wb := 0.0, 0.0
+				if free[e.a] {
+					wa = 1
+				}
+				if free[e.b] {
+					wb = 1
+				}
+				// Along the normals only, like every move.
+				corr := d.Scale((l - e.max) / l / (wa + wb))
+				x[e.a] = x[e.a].Add(normal[e.a].Scale(corr.Dot(normal[e.a]) * wa))
+				x[e.b] = x[e.b].Sub(normal[e.b].Scale(corr.Dot(normal[e.b]) * wb))
 			}
-			wa, wb := 0.0, 0.0
-			if free[e.a] {
-				wa = 1
-			}
-			if free[e.b] {
-				wb = 1
-			}
-			// Along the normals only, like every move.
-			corr := d.Scale((l - e.max) / l / (wa + wb))
-			x[e.a] = x[e.a].Add(normal[e.a].Scale(corr.Dot(normal[e.a]) * wa))
-			x[e.b] = x[e.b].Sub(normal[e.b].Scale(corr.Dot(normal[e.b]) * wb))
 		}
 		// The skin, and the lift cap.
 		for v := range n {
@@ -350,6 +454,93 @@ func (g *Garment) Relax(skin []mh.V3) *Relaxation {
 		}
 	}
 	return r
+}
+
+// alongTo moves p along unit n the least distance that brings it within m
+// of q, or as near q as moving along n can.
+func alongTo(p, q, n mh.V3, m float64) mh.V3 {
+	d := p.Sub(q)
+	dn := d.Dot(n)
+	disc := dn*dn - d.Dot(d) + m*m
+	if disc < 0 {
+		return p.Sub(n.Scale(dn))
+	}
+	r := math.Sqrt(disc)
+	s := -dn + r
+	if t := -dn - r; math.Abs(t) < math.Abs(s) {
+		s = t
+	}
+	return p.Add(n.Scale(s))
+}
+
+// slack is, per vertex, how far lofting cloth near a gathered edge may
+// stretch: the gather's fullness on the edge, falling back to 1 over
+// three times its run, measured over the skin onSkin along the edges
+// (keyed in edgeAt) for which along reports true. It is nil without
+// gathers.
+func (g *Garment) slack(onSkin []mh.V3, edgeAt map[[2]int32]int, along func(int) bool) []float64 {
+	if len(g.Gathered) == 0 {
+		return nil
+	}
+	segs := make([][2][2]float64, len(g.Gathered))
+	for i, s := range g.Gathered {
+		segs[i] = s.UV
+	}
+	on := g.edgesAlong(segs)
+	if len(on) == 0 {
+		return nil
+	}
+	n := len(onSkin)
+	adj := make([][]int32, n)
+	keys := make([][2]int32, 0, len(edgeAt))
+	for key, i := range edgeAt {
+		if along(i) {
+			keys = append(keys, key)
+		}
+	}
+	slices.SortFunc(keys, func(p, q [2]int32) int { return cmp.Or(cmp.Compare(p[0], q[0]), cmp.Compare(p[1], q[1])) })
+	for _, key := range keys {
+		adj[key[0]] = append(adj[key[0]], key[1])
+		adj[key[1]] = append(adj[key[1]], key[0])
+	}
+	// Grown from each gathered edge in turn, keeping the most slack.
+	out := make([]float64, n)
+	for gi, ga := range g.Gathers {
+		reach := 3 * ga.Run
+		dist := make([]float64, n)
+		for v := range dist {
+			dist[v] = math.Inf(1)
+		}
+		h := &distHeap{}
+		for key, si := range on {
+			if int(g.Gathered[si].Gather) == gi {
+				for _, v := range key {
+					if dist[v] != 0 {
+						dist[v] = 0
+						heap.Push(h, distItem{v: v})
+					}
+				}
+			}
+		}
+		for h.Len() > 0 {
+			it := heap.Pop(h).(distItem)
+			if it.d > dist[it.v] || it.d > reach {
+				continue
+			}
+			for _, w := range adj[it.v] {
+				if d := it.d + onSkin[it.v].Sub(onSkin[w]).Len(); d < dist[w] {
+					dist[w] = d
+					heap.Push(h, distItem{v: w, d: d})
+				}
+			}
+		}
+		for v, d := range dist {
+			if d < reach {
+				out[v] = max(out[v], 1+(ga.Fullness-1)*(1-d/reach))
+			}
+		}
+	}
+	return out
 }
 
 // FitRelaxed is Fit with a relaxation's offsets added; r may be nil.

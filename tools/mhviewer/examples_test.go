@@ -262,6 +262,10 @@ func TestExampleBodyPaint(t *testing.T) {
 	}
 }
 
+// The laced bodice's waist and top, in UV v, and half its front
+// opening's width in u.
+const lbWaist, lbTop, lbGap = 0.55, 0.655, 0.012
+
 // lacedBodice authors the example laced bodice through the editor: a
 // canvas bodice in mirrored halves, open down the front, its hems and the
 // opening's edges stitched, eyelets down both edges of the opening and a
@@ -274,7 +278,7 @@ func lacedBodice(t *testing.T, s *clothing.Surface, path string) *editor {
 	e.name = "laced bodice"
 	e.scale = 1e6
 	e.mat = e.materialIndex(clothing.DefaultMaterial(clothing.Canvas))
-	const waist, top, gap, in = 0.55, 0.655, 0.012, 0.006
+	const waist, top, gap, in = lbWaist, lbTop, lbGap, 0.006
 	fc := frontCentre[0]
 	// The right half: from the opening to the spine, the left its mirror
 	// image.
@@ -350,6 +354,87 @@ func TestExampleLacedBodice(t *testing.T) {
 		parts[dp.Kind]++
 	}
 	if want := map[string]int{clothing.Canvas: 1, clothing.Thread: 1, clothing.Metal: 1, clothing.Hole: 1, clothing.Cord: 1}; !maps.Equal(parts, want) || d.Skipped > 0 {
+		t.Errorf("dressed parts %v (%d skipped), want %v", parts, d.Skipped, want)
+	}
+	var want bytes.Buffer
+	if err := clothing.WriteGarment(&want, p); err != nil {
+		t.Fatal(err)
+	}
+	if *update {
+		if err := os.WriteFile(path, want.Bytes(), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("%v (run with -update)", err)
+	}
+	if !bytes.Equal(got, want.Bytes()) {
+		t.Errorf("%s differs from what the editor authors; run with -update", path)
+	}
+}
+
+// dirndlTop authors the example dirndl top through the editor: the laced
+// bodice, and a cotton blouse above it and in its front opening, under
+// the lacing, gathered along its neckline and trimmed there with lace.
+func dirndlTop(t *testing.T, s *clothing.Surface, path string) *editor {
+	e := lacedBodice(t, s, path)
+	e.name = "dirndl top"
+	const neck, rows = 0.725, 6
+	fc := frontCentre[0]
+	// Round from the opening's foot: up its right edge, along the
+	// bodice's top, up the island's border (the spine seam), along the
+	// neckline, and back down the other side.
+	pts := [][2]float64{{fc + lbGap, lbWaist}, {fc + lbGap, lbTop}}
+	for r := 0; r <= rows; r++ {
+		v := lbTop + (neck-lbTop)*float64(r)/rows
+		_, hi := islandEdges(s, v, 0)
+		pts = append(pts, [2]float64{hi, v})
+	}
+	for r := rows; r >= 0; r-- {
+		v := lbTop + (neck-lbTop)*float64(r)/rows
+		lo, _ := islandEdges(s, v, 0)
+		pts = append(pts, [2]float64{lo, v})
+	}
+	pts = append(pts, [2]float64{fc - lbGap, lbTop}, [2]float64{fc - lbGap, lbWaist})
+	e.mirror = false
+	e.mat = e.materialIndex(clothing.DefaultMaterial(clothing.Cotton))
+	drawPiece(t, e, pts...)
+	// The neckline: gathered, and trimmed with lace.
+	e.setTool(toolGather)
+	click(e, [2]float64{fc, neck}, false)
+	e.setTool(toolTrim)
+	click(e, [2]float64{fc, neck}, false)
+	return e
+}
+
+// TestExampleDirndlTop checks the example dirndl top against its file;
+// -update rewrites it.
+func TestExampleDirndlTop(t *testing.T) {
+	s := femaleSurface(t)
+	path := filepath.Join(garmentsDir, "dirndltop"+clothing.GarmentExt)
+	e := dirndlTop(t, s, filepath.Join(t.TempDir(), "dirndltop.garment"))
+	p := e.pattern()
+	if err := p.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Pieces) != 3 || len(p.Gathers) != 1 || len(p.Trims) != 1 {
+		t.Fatalf("%d pieces, gathers %v, trims %v (%s)", len(p.Pieces), p.Gathers, p.Trims, e.msg)
+	}
+	g, err := clothing.Conform(p, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g.Stats.Dropped > 0 {
+		t.Errorf("%d hard-edge pieces dropped", g.Stats.Dropped)
+	}
+	d := g.Dress()
+	parts := map[string]int{}
+	for _, dp := range d.Parts {
+		parts[dp.Kind]++
+	}
+	if want := map[string]int{clothing.Canvas: 1, clothing.Cotton: 1, clothing.Thread: 2, clothing.Lace: 1, clothing.Metal: 1, clothing.Hole: 1, clothing.Cord: 1}; !maps.Equal(parts, want) || d.Skipped > 0 {
 		t.Errorf("dressed parts %v (%d skipped), want %v", parts, d.Skipped, want)
 	}
 	var want bytes.Buffer

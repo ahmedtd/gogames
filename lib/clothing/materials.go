@@ -29,6 +29,16 @@ type MaterialSpec struct {
 	// Ridge is the raised seam allowance where two pieces are sewn
 	// together.
 	Ridge RidgeSpec
+	// Gather is how the material folds where it is gathered; a zero
+	// Pitch can't be gathered.
+	Gather GatherSpec
+}
+
+// GatherSpec is how a material folds when gathered: folds about Pitch
+// meters apart, varying by up to Vary of that either way, along a
+// gathered edge.
+type GatherSpec struct {
+	Pitch, Vary float64
 }
 
 // StitchSpec is a line of stitches: dashes of thread on the surface,
@@ -51,6 +61,15 @@ type RidgeSpec struct {
 }
 
 var materials = map[string]MaterialSpec{
+	// Cotton is a thin, soft woven cotton, as in a dirndl's blouse: matte,
+	// hardly stiff, and easily gathered into fine folds. It lofts, held
+	// to the skin only at its edges, and gathers give it the slack to
+	// puff out. Its weave is too fine to see.
+	Cotton: {Name: Cotton, Geometry: true, Opaque: true, Color: [3]float64{0.82, 0.8, 0.75},
+		Relax:  RelaxSpec{Tension: 0.8, Bend: 0.04, MaxStretch: 1.25, MaxLift: 0.04, Offset: 0.0015, Bridge: 0.02, Loft: 12},
+		Stitch: StitchSpec{Width: 0.0006, Length: 0.002, Gap: 0.001, Inset: 0.003, Tone: 0.8},
+		Ridge:  RidgeSpec{Height: 0.0005, Width: 0.002},
+		Gather: GatherSpec{Pitch: 0.012, Vary: 0.4}},
 	// Body paint pieces are a satin red; strokes have their own colour.
 	BodyPaint: {Name: BodyPaint, Color: [3]float64{0.42, 0.025, 0.03}, Gloss: 0.4},
 	// Nylon is a taut membrane with no stiffness: a flat sheet across

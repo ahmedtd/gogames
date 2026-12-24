@@ -43,12 +43,14 @@ type Garment struct {
 	Covered []bool
 
 	// Stitches are the pattern's stitched edges; Decor its decorations;
-	// Trimmed its trimmed edges, in Trims; Laces its lacings. Dress draws
-	// them.
+	// Trimmed its trimmed edges, in Trims; Gathered its gathered edges,
+	// in Gathers; Laces its lacings. Dress draws them.
 	Stitches []Stitch
 	Decor    []Decoration
 	Trims    []Trim
 	Trimmed  []TrimSeg
+	Gathers  []Gather
+	Gathered []GatherSeg
 	Laces    []Lacing
 
 	// Stats describe the cut.
@@ -69,6 +71,13 @@ type Stitch struct {
 type TrimSeg struct {
 	UV   [2][2]float64
 	Trim uint16
+}
+
+// GatherSeg is a gathered pattern edge, as a UV segment with the cloth on
+// its left, and its index in Garment.Gathers.
+type GatherSeg struct {
+	UV     [2][2]float64
+	Gather uint16
 }
 
 // Embedding is a point on the surface: a weighted sum of up to three
@@ -147,28 +156,43 @@ func dist2(a, b [2]float64) float64 { return math.Hypot(a[0]-b[0], a[1]-b[1]) }
 // pieceTrims returns a piece's trimmed edges as UV segments, each with the
 // piece on its left.
 func pieceTrims(pc *Piece) []TrimSeg {
-	if len(pc.Trimmed) == 0 {
-		return nil
-	}
-	third := map[[2]int32]int32{}
-	for _, t := range pc.Tris {
-		for k := range 3 {
-			third[edgeKey(t[k], t[(k+1)%3])] = t[(k+2)%3]
-		}
-	}
 	var out []TrimSeg
 	for _, te := range pc.Trimmed {
-		a, b := te.Edge[0], te.Edge[1]
-		c, ok := third[edgeKey(a, b)]
-		if !ok {
-			continue
+		if uv, ok := pieceBorderUV(pc, te.Edge); ok {
+			out = append(out, TrimSeg{UV: uv, Trim: te.Trim})
 		}
-		if cross2(pc.UV[a], pc.UV[b], pc.UV[c]) < 0 {
-			a, b = b, a
-		}
-		out = append(out, TrimSeg{UV: [2][2]float64{pc.UV[a], pc.UV[b]}, Trim: te.Trim})
 	}
 	return out
+}
+
+// pieceGathers returns a piece's gathered edges as UV segments, each with
+// the piece on its left.
+func pieceGathers(pc *Piece) []GatherSeg {
+	var out []GatherSeg
+	for _, ge := range pc.Gathered {
+		if uv, ok := pieceBorderUV(pc, ge.Edge); ok {
+			out = append(out, GatherSeg{UV: uv, Gather: ge.Gather})
+		}
+	}
+	return out
+}
+
+// pieceBorderUV is border edge e of pc as a UV segment with the piece on
+// its left.
+func pieceBorderUV(pc *Piece, e [2]int32) ([2][2]float64, bool) {
+	a, b := e[0], e[1]
+	for _, t := range pc.Tris {
+		for k := range 3 {
+			if edgeKey(t[k], t[(k+1)%3]) != edgeKey(a, b) {
+				continue
+			}
+			if cross2(pc.UV[a], pc.UV[b], pc.UV[t[(k+2)%3]]) < 0 {
+				a, b = b, a
+			}
+			return [2][2]float64{pc.UV[a], pc.UV[b]}, true
+		}
+	}
+	return [2][2]float64{}, false
 }
 
 // flatten welds the pieces' vertices, drops non-geometry materials and
@@ -374,10 +398,12 @@ func Conform(p *Pattern, s *Surface) (*Garment, error) {
 		Covered:   make([]bool, len(s.Tris)),
 	}
 	g.Trims = slices.Clone(p.Trims)
+	g.Gathers = slices.Clone(p.Gathers)
 	g.Laces = slices.Clone(p.Laces)
 	for _, pc := range p.Pieces {
 		g.Decor = append(g.Decor, pc.Decor...)
 		g.Trimmed = append(g.Trimmed, pieceTrims(&pc)...)
+		g.Gathered = append(g.Gathered, pieceGathers(&pc)...)
 	}
 	seen := map[[2]int32]bool{}
 	for _, t := range f.tris {

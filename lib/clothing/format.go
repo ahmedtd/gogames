@@ -24,7 +24,7 @@ import (
 // the data. Its "__metadata__" entry (string values only, per the format)
 // holds "format": GarmentFormat, "version", and "garment": a JSON
 // document with the parts that are not arrays (names, materials, trims,
-// lacings, decorations, paint settings).
+// gathers, lacings, decorations, paint settings).
 //
 // Tensors, for piece i and paint stroke j:
 //
@@ -39,13 +39,16 @@ import (
 //	piece.i.trimmed   I32  [t, 3]  (optional: trimmed border edges, as
 //	                               two vertices and an index into the
 //	                               metadata's trims)
+//	piece.i.gathered  I32  [g, 3]  (optional: gathered border edges, as
+//	                               two vertices and an index into the
+//	                               metadata's gathers)
 //	paint.j.points    F64  [p, 2]
 //
 // Tensors are stored largest element first, so every tensor is aligned to
 // its element size without padding, which the format does not allow.
 const (
 	GarmentFormat  = "gogames-garment"
-	GarmentVersion = 4
+	GarmentVersion = 5
 	GarmentExt     = ".garment"
 )
 
@@ -73,6 +76,7 @@ type garmentMeta struct {
 	Skin      string       `json:"skin,omitempty"`
 	Materials []Material   `json:"materials"`
 	Trims     []Trim       `json:"trims,omitempty"`
+	Gathers   []Gather     `json:"gathers,omitempty"`
 	Laces     []Lacing     `json:"laces,omitempty"`
 	Pieces    []pieceMeta  `json:"pieces"`
 	Paint     []strokeMeta `json:"paint,omitempty"`
@@ -118,7 +122,7 @@ func WriteGarment(w io.Writer, p *Pattern) error {
 	if err := p.Validate(); err != nil {
 		return err
 	}
-	meta := garmentMeta{Name: p.Name, Skin: p.Skin, Materials: p.Materials, Trims: p.Trims, Laces: p.Laces, Guides: p.Guides}
+	meta := garmentMeta{Name: p.Name, Skin: p.Skin, Materials: p.Materials, Trims: p.Trims, Gathers: p.Gathers, Laces: p.Laces, Guides: p.Guides}
 	if meta.Materials == nil {
 		meta.Materials = []Material{}
 	}
@@ -146,6 +150,13 @@ func WriteGarment(w io.Writer, p *Pattern) error {
 				flat = append(flat, te.Edge[0], te.Edge[1], int32(te.Trim))
 			}
 			ts = append(ts, tensor{pre + "trimmed", "I32", []int64{int64(len(pc.Trimmed)), 3}, i32s(flat)})
+		}
+		if len(pc.Gathered) > 0 {
+			flat := make([]int32, 0, 3*len(pc.Gathered))
+			for _, ge := range pc.Gathered {
+				flat = append(flat, ge.Edge[0], ge.Edge[1], int32(ge.Gather))
+			}
+			ts = append(ts, tensor{pre + "gathered", "I32", []int64{int64(len(pc.Gathered)), 3}, i32s(flat)})
 		}
 	}
 	for j, s := range p.Paint {
@@ -180,7 +191,7 @@ func ReadGarment(r io.Reader) (*Pattern, error) {
 	if err := json.Unmarshal([]byte(meta["garment"]), &gm); err != nil {
 		return nil, fmt.Errorf("garment metadata: %w", err)
 	}
-	p := &Pattern{Name: gm.Name, Skin: gm.Skin, Materials: gm.Materials, Trims: gm.Trims, Laces: gm.Laces, Guides: gm.Guides}
+	p := &Pattern{Name: gm.Name, Skin: gm.Skin, Materials: gm.Materials, Trims: gm.Trims, Gathers: gm.Gathers, Laces: gm.Laces, Guides: gm.Guides}
 	used := map[string]bool{}
 	get := func(name, dtype string, cols int64) (tensor, error) {
 		t, ok := ts[name]
@@ -255,6 +266,19 @@ func ReadGarment(r io.Reader) (*Pattern, error) {
 					return nil, fmt.Errorf("tensor %s: trim %d", pre+"trimmed", flat[k+2])
 				}
 				pc.Trimmed = append(pc.Trimmed, TrimmedEdge{Edge: [2]int32{flat[k], flat[k+1]}, Trim: uint16(flat[k+2])})
+			}
+		}
+		if _, ok := ts[pre+"gathered"]; ok {
+			ga, err := get(pre+"gathered", "I32", 3)
+			if err != nil {
+				return nil, err
+			}
+			flat := readI32s(ga.data)
+			for k := 0; k+2 < len(flat); k += 3 {
+				if flat[k+2] < 0 || flat[k+2] > math.MaxUint16 {
+					return nil, fmt.Errorf("tensor %s: gather %d", pre+"gathered", flat[k+2])
+				}
+				pc.Gathered = append(pc.Gathered, GatheredEdge{Edge: [2]int32{flat[k], flat[k+1]}, Gather: uint16(flat[k+2])})
 			}
 		}
 		p.Pieces = append(p.Pieces, pc)

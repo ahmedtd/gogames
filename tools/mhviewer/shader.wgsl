@@ -15,7 +15,9 @@ struct Material {
     // z: a sheer material's opacity seen straight on (0: opaque),
     // w: the grain: 0 leather's pebbles, 1 a plain weave; 2 is lace, with
     // y its pattern's repeat along the edge as a fraction of its width;
-    // 3 a cord's twisted strands.
+    // 3 a cord's twisted strands; 4 gathered folds, with the UVs a fold
+    // phase and depth (clothing.FoldDepthUV) and y the fold spacing in
+    // meters.
     grain: vec4<f32>,
 };
 
@@ -99,6 +101,13 @@ fn weave(p: vec2<f32>) -> f32 {
 // for solid lace, between for the net, which reads as lighter work. The
 // net's holes close up as they shrink towards a pixel, as they would only
 // shimmer.
+// folds is gathered cloth's height across its folds, in [0, 1], at phase
+// p in folds: rounded crests, narrower troughs (clothing.foldShape).
+fn folds(p: f32) -> f32 {
+    let c = 0.5 + 0.5 * cos(6.2831853 * p);
+    return pow(c, 0.6);
+}
+
 // twist is a three-strand cord's surface as a height in [0, 1]: p.x runs
 // along it in cord widths, p.y once around it. Each strand is a helix,
 // rounded across, with a dark groove between strands.
@@ -180,7 +189,21 @@ fn fs_main(in: VSOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
             h = weave(g);
         }
         // Heights in meters: the grain is a fraction of a millimeter deep.
-        let hm = h * mat.grain.x * 0.0004 * fade;
+        var hm = h * mat.grain.x * 0.0004 * fade;
+        var foldDepth = 0.0;
+        if (mat.grain.w > 3.5) {
+            // Folds: u is the phase in folds, v (flipped, mesh.go) the depth
+            // in centimeters. They fade where a fold shrinks to a few
+            // pixels, measured on the body (the phase's derivatives jump
+            // between triangles), and in a triangle whose corners took
+            // their phase from different gathered edges, where it runs
+            // far faster than folds do.
+            foldDepth = max(1.0 - in.uv.y, 0.0) / 100.0;
+            let px = max(length(dpdx(in.world)), length(dpdy(in.world)));
+            fade = (1.0 - smoothstep(0.12, 0.3, px / mat.grain.y)) * (1.0 - smoothstep(1.5, 3.0, fwidth(in.uv.x) * mat.grain.y / px));
+            h = folds(in.uv.x);
+            hm = 0.7 * h * foldDepth * fade;
+        }
         let dpx = dpdx(in.world);
         let dpy = dpdy(in.world);
         let nn = normalize(in.normal);
@@ -193,6 +216,11 @@ fn fs_main(in: VSOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
         // average), so the cloth's tone doesn't change with distance.
         let deep = select(0.25, 0.45, mat.grain.w > 0.5 && mat.grain.w < 2.5);
         crease = 1.0 - deep + deep * mix(0.45, h, fade);
+        if (mat.grain.w > 3.5) {
+            // A fold's trough is in its neighbours' shadow.
+            let shade = 0.4 * clamp(foldDepth / 0.004, 0.0, 1.0);
+            crease = 1.0 - shade * (1.0 - mix(0.6, h, fade));
+        }
     }
     if (texel.a < mat.params.x) {
         discard;

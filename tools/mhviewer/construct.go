@@ -158,7 +158,7 @@ func (v *viewer) handleConstructInput(ms *input.MouseState, kb *input.KeyboardSt
 		alt:          kb.Modifier(input.ModAlt),
 	}
 	took := false
-	usesRight := e.tool == toolRelax || e.tool == toolMaterial || e.tool == toolDecor || e.tool == toolGuide || e.tool == toolPaint || e.tool == toolTrim || e.tool == toolLace
+	usesRight := e.tool == toolRelax || e.tool == toolMaterial || e.tool == toolDecor || e.tool == toolGuide || e.tool == toolPaint || e.tool == toolTrim || e.tool == toolLace || e.tool == toolGather
 	switch {
 	case c.pan:
 		c.view.pan(float64(dx), float64(dy))
@@ -230,6 +230,8 @@ func (v *viewer) editorKeys(kb *input.KeyboardState) {
 		e.setTool(toolTrim)
 	case kb.JustPressed(input.KeyJ):
 		e.setTool(toolLace)
+	case kb.JustPressed(input.KeyH):
+		e.setTool(toolGather)
 	case e.tool == toolPaint && kb.JustPressed(input.KeyM):
 		e.cyclePaintColor()
 	case e.tool == toolPaint && kb.JustPressed(input.KeyO):
@@ -328,6 +330,7 @@ func (v *viewer) clothingTab(ui *imui.Context) {
 	ui.SetItemTooltip("Ctrl+S")
 	v.materialBar(ui)
 	v.trimSettings(ui)
+	v.gatherSettings(ui)
 	v.decorSettings(ui)
 	v.laceSettings(ui)
 	v.paintSettings(ui)
@@ -370,6 +373,10 @@ func (v *viewer) materialBar(ui *imui.Context) {
 func (v *viewer) trimSettings(ui *imui.Context) {
 	e := v.con.ed
 	ui.SeparatorText("Trim")
+	if e.tool != toolTrim {
+		ui.TextWrappedColored(ui.Style.Colors.TextDim, "Put trim on edges with the trim tool (B)")
+		return
+	}
 	ui.PushID("trim")
 	t := e.trim
 	if q, _, k := e.selectedTrim(); q != nil {
@@ -405,9 +412,6 @@ func (v *viewer) trimSettings(ui *imui.Context) {
 		t.Width = math.Round(cm*10) / 1000
 		e.setTrim(t)
 	}
-	if e.tool != toolTrim {
-		ui.TextWrappedColored(ui.Style.Colors.TextDim, "Put it on edges with the trim tool (B)")
-	}
 	ui.PopID()
 }
 
@@ -415,6 +419,10 @@ func (v *viewer) trimSettings(ui *imui.Context) {
 func (v *viewer) decorSettings(ui *imui.Context) {
 	e := v.con.ed
 	ui.SeparatorText("Decoration")
+	if e.tool != toolDecor {
+		ui.TextWrappedColored(ui.Style.Colors.TextDim, "Place rivets, brads and eyelets with the decor tool (D)")
+		return
+	}
 	ui.PushID("decor")
 	ui.BeginFlow()
 	for _, k := range clothing.DecorKinds {
@@ -424,9 +432,6 @@ func (v *viewer) decorSettings(ui *imui.Context) {
 		}
 	}
 	ui.EndFlow()
-	if e.tool != toolDecor {
-		ui.TextWrappedColored(ui.Style.Colors.TextDim, "Place them with the decor tool (D)")
-	}
 	ui.PopID()
 }
 
@@ -435,6 +440,10 @@ func (v *viewer) decorSettings(ui *imui.Context) {
 func (v *viewer) laceSettings(ui *imui.Context) {
 	e := v.con.ed
 	ui.SeparatorText("Lacing")
+	if e.tool != toolLace {
+		ui.TextWrappedColored(ui.Style.Colors.TextDim, "Lace through eyelets with the lacing tool (J)")
+		return
+	}
 	ui.PushID("lacing")
 	l := e.lace
 	if li := e.selectedLace(); li >= 0 {
@@ -469,9 +478,6 @@ func (v *viewer) laceSettings(ui *imui.Context) {
 	}) {
 		l.Width = math.Round(mm*2) / 2000
 		e.setLace(l)
-	}
-	if e.tool != toolLace {
-		ui.TextWrappedColored(ui.Style.Colors.TextDim, "Lace through eyelets with the lacing tool (J)")
 	}
 	ui.PopID()
 }

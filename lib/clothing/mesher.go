@@ -24,6 +24,9 @@ type Outline struct {
 	// Trim gives each edge's trim: 0 for none, k for the pattern's trim
 	// k-1. It may be nil: no trim.
 	Trim []uint16
+	// Gather gives each edge's gather likewise: 0 for none, k for the
+	// pattern's gather k-1. It may be nil.
+	Gather []uint16
 	// Lines are polylines inside the piece that the mesh follows: detail,
 	// or stitching across the piece. An end may be an outline point, a
 	// point of another line, or inside the piece; every other point is
@@ -81,11 +84,22 @@ func (o Outline) TrimAt(i int) uint16 {
 	return 0
 }
 
-// Clone returns a deep copy, with Bare and Trim made full length.
+// GatherAt returns edge i's gather: 0 for none, k for the pattern's
+// gather k-1.
+func (o Outline) GatherAt(i int) uint16 {
+	if i < len(o.Gather) {
+		return o.Gather[i]
+	}
+	return 0
+}
+
+// Clone returns a deep copy, with Bare, Trim and Gather made full length.
 func (o Outline) Clone() Outline {
-	c := Outline{Poly: slices.Clone(o.Poly), Stitched: slices.Clone(o.Stitched), Bare: make([]bool, len(o.Poly)), Trim: make([]uint16, len(o.Poly)), Edge: o.Edge}
+	n := len(o.Poly)
+	c := Outline{Poly: slices.Clone(o.Poly), Stitched: slices.Clone(o.Stitched), Bare: make([]bool, n), Trim: make([]uint16, n), Gather: make([]uint16, n), Edge: o.Edge}
 	copy(c.Bare, o.Bare)
 	copy(c.Trim, o.Trim)
+	copy(c.Gather, o.Gather)
 	for _, l := range o.Lines {
 		c.Lines = append(c.Lines, l.Clone())
 	}
@@ -106,7 +120,7 @@ func PolygonArea(poly [][2]float64) float64 {
 // Reversed returns the outline traced the other way round.
 func (o Outline) Reversed() Outline {
 	n := len(o.Poly)
-	r := Outline{Poly: make([][2]float64, n), Stitched: make([]bool, n), Bare: make([]bool, n), Trim: make([]uint16, n), Edge: o.Edge}
+	r := Outline{Poly: make([][2]float64, n), Stitched: make([]bool, n), Bare: make([]bool, n), Trim: make([]uint16, n), Gather: make([]uint16, n), Edge: o.Edge}
 	for _, l := range o.Lines {
 		r.Lines = append(r.Lines, l.Clone())
 	}
@@ -117,10 +131,13 @@ func (o Outline) Reversed() Outline {
 	// original edge n-2-i, backwards.
 	for i := range n {
 		k := ((n-2-i)%n + n) % n
-		r.Stitched[i], r.Bare[i], r.Trim[i] = o.Stitched[k], o.BareAt(k), o.TrimAt(k)
+		r.Stitched[i], r.Bare[i], r.Trim[i], r.Gather[i] = o.Stitched[k], o.BareAt(k), o.TrimAt(k), o.GatherAt(k)
 	}
 	if o.Trim == nil {
 		r.Trim = nil
+	}
+	if o.Gather == nil {
+		r.Gather = nil
 	}
 	return r
 }
@@ -140,6 +157,9 @@ func (o Outline) Check() error {
 	}
 	if o.Trim != nil && len(o.Trim) != n {
 		return fmt.Errorf("%d trims for %d edges", len(o.Trim), n)
+	}
+	if o.Gather != nil && len(o.Gather) != n {
+		return fmt.Errorf("%d gathers for %d edges", len(o.Gather), n)
 	}
 	for i, p := range o.Poly {
 		if !finite(p[0]) || !finite(p[1]) {
@@ -427,6 +447,9 @@ func (o Outline) Mesh(old *Piece, mat uint16) (*Piece, error) {
 		if t := o.TrimAt(m.edgeOf[i]); t > 0 {
 			pc.Trimmed = append(pc.Trimmed, TrimmedEdge{Edge: [2]int32{int32(i), int32((i + 1) % nb)}, Trim: t - 1})
 		}
+		if g := o.GatherAt(m.edgeOf[i]); g > 0 {
+			pc.Gathered = append(pc.Gathered, GatheredEdge{Edge: [2]int32{int32(i), int32((i + 1) % nb)}, Gather: g - 1})
+		}
 	}
 	for _, le := range lineEdges {
 		pc.Lines = append(pc.Lines, le.e)
@@ -489,6 +512,10 @@ func PieceOutline(pc *Piece) (Outline, error) {
 	for _, te := range pc.Trimmed {
 		trim[edgeKey(te.Edge[0], te.Edge[1])] = te.Trim + 1
 	}
+	gather := map[[2]int32]uint16{}
+	for _, ge := range pc.Gathered {
+		gather[edgeKey(ge.Edge[0], ge.Edge[1])] = ge.Gather + 1
+	}
 	start := int32(math.MaxInt32)
 	for a := range next {
 		start = min(start, a)
@@ -503,6 +530,7 @@ func PieceOutline(pc *Piece) (Outline, error) {
 		o.Stitched = append(o.Stitched, stitched[edgeKey(v, w)])
 		o.Bare = append(o.Bare, bare[edgeKey(v, w)])
 		o.Trim = append(o.Trim, trim[edgeKey(v, w)])
+		o.Gather = append(o.Gather, gather[edgeKey(v, w)])
 		if v = w; v == start {
 			break
 		}

@@ -92,6 +92,7 @@ var (
 	uvOpen      = color.RGBA{220, 80, 80, 220}
 	uvOutline   = color.RGBA{235, 238, 242, 255}
 	uvSelected  = color.RGBA{255, 200, 90, 255}
+	uvGather    = color.RGBA{150, 210, 255, 220}
 	uvOverlap   = color.RGBA{255, 60, 60, 255}
 	uvStitch    = color.RGBA{120, 230, 140, 255}
 	uvTriWire   = color.RGBA{255, 255, 255, 40}
@@ -159,6 +160,23 @@ func (v *uvView) drawLaces(e *editor) {
 	}
 }
 
+// gatherTicks marks a gathered edge: short ticks into the cloth (to the
+// left), like the folds running back from it.
+func (v *uvView) gatherTicks(a, b [2]float64, c color.RGBA, width float64) {
+	d := sub2(b, a)
+	l := math.Hypot(d[0], d[1])
+	if l == 0 {
+		return
+	}
+	const gap, long = 6.0, 7.0 // pixels
+	in := [2]float64{-d[1] / l * long / v.scale, d[0] / l * long / v.scale}
+	n := int(l * v.scale / gap)
+	for k := 0; k <= n; k++ {
+		p := lerp2v(a, b, (float64(k)+0.5)/float64(n+1))
+		v.line(p, [2]float64{p[0] + in[0], p[1] + in[1]}, width, c, 0)
+	}
+}
+
 // trimBand draws a trimmed edge's trim: a dashed band just outside it,
 // to the right of a to b.
 func (v *uvView) trimBand(a, b [2]float64, c color.RGBA, width float64) {
@@ -183,6 +201,14 @@ func (v *uvView) draw(e *editor) {
 	v.drawLaces(e)
 	if e.tool == toolTrim {
 		if q, run, _ := e.selectedTrim(); q != nil {
+			poly := q.out.Poly
+			for _, k := range run {
+				v.line(poly[k], poly[(k+1)%len(poly)], 3, uvSelected, 0)
+			}
+		}
+	}
+	if e.tool == toolGather {
+		if q, run, _ := e.selectedGather(); q != nil {
 			poly := q.out.Poly
 			for _, k := range run {
 				v.line(poly[k], poly[(k+1)%len(poly)], 3, uvSelected, 0)
@@ -251,6 +277,14 @@ func (v *uvView) draw(e *editor) {
 			if t, why := e.trimTargetAt(e.rawHover, e.hoverCtrl); why == "" {
 				for _, sg := range t.segs() {
 					v.trimBand(sg[0], sg[1], uvBrushRing, 4)
+				}
+			}
+			v.dot(e.hover, 2, uvSnap)
+		case e.tool == toolGather:
+			// What a click would gather.
+			if t, why := e.gatherTargetAt(e.rawHover, e.hoverCtrl); why == "" {
+				for _, sg := range t.segs() {
+					v.gatherTicks(sg[0], sg[1], uvBrushRing, 2)
 				}
 			}
 			v.dot(e.hover, 2, uvSnap)
@@ -372,6 +406,9 @@ func (v *uvView) drawPiece(e *editor, p *edPiece) {
 		if k := p.out.TrimAt(i); k > 0 && int(k) <= len(e.trims) {
 			// The trim, a band just outside (to the right).
 			v.trimBand(a, b, trimUI(e.trims[k-1]), 3)
+		}
+		if p.out.GatherAt(i) > 0 {
+			v.gatherTicks(a, b, uvGather, 1.5)
 		}
 	}
 	// Lines: thread drawn beside each stitched segment, on the sides

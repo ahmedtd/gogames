@@ -61,6 +61,9 @@ type Dressing struct {
 	// Skipped counts decorations that are not on the garment or are of an
 	// unknown kind, and lacing spans with an end off the garment.
 	Skipped int
+	// Lift is how far gathers move each garment vertex out (Displace),
+	// or nil.
+	Lift []float64
 
 	g   *Garment
 	adj [][]int32 // garment vertex neighbours, for Normals
@@ -221,6 +224,9 @@ func (g *Garment) Dress() *Dressing {
 	for i, mat := range g.Materials {
 		b.specs[i], _ = mat.Spec()
 	}
+	if b.field = b.gathers(); b.field != nil {
+		d.Lift = b.gatherLift(b.field, d.adj)
+	}
 	cloth := make([]int, len(g.Materials)) // material -> part, or -1
 	for mi, sp := range b.specs {
 		cloth[mi] = -1
@@ -293,6 +299,7 @@ func (g *Garment) Dress() *Dressing {
 	}
 	if len(g.Laces) > 0 {
 		b.rest = g.Fit(g.Surface.Rest)
+		d.Displace(b.rest)
 		b.restN = d.Normals(b.rest)
 		for _, l := range g.Laces {
 			if _, ok := LacingKind(l.Kind); !ok {
@@ -316,6 +323,17 @@ type dresser struct {
 	// rest and restN are the garment's vertices on the unmorphed skin and
 	// their lift normals, for lacings.
 	rest, restN []mh.V3
+	// field is the gathers' folds, or nil.
+	field *gatherField
+}
+
+// partUV is the UV a part of material mi has at body UV uv: the body UV,
+// or for a gathered material the fold phase and depth.
+func (b *dresser) partUV(mi uint16, uv [2]float64) [2]float64 {
+	if b.field == nil || b.specs[mi].Gather.Pitch <= 0 {
+		return uv
+	}
+	return b.field.foldUV(b, uv)
 }
 
 // cloth is material mi's faces: a single surface, or for a thick material
@@ -327,6 +345,22 @@ func (b *dresser) cloth(mi int32) DressPart {
 	// Clipped: seam ridges append their own UVs, which must not land in
 	// another part's.
 	p := DressPart{Kind: sp.Name, Color: sp.Color, UVs: slices.Clip(g.UVs)}
+	if b.field != nil && sp.Gather.Pitch > 0 {
+		// The fold phase and depth, at the UVs this material uses.
+		p.UVs = slices.Clone(g.UVs)
+		done := make([]bool, len(g.UVs))
+		for ti, u := range g.TriUVs {
+			if int32(g.TriMat[ti]) != mi {
+				continue
+			}
+			for _, k := range u {
+				if !done[k] {
+					p.UVs[k], done[k] = b.field.foldUV(b, g.UVs[k]), true
+				}
+			}
+		}
+		p.UVs = slices.Clip(p.UVs)
+	}
 	layer := func(lift float64) func(v int32) int32 {
 		ids := map[int32]int32{}
 		return func(v int32) int32 {
@@ -750,7 +784,7 @@ func (b *dresser) ridge(l *stitchLine, side float64, sp RidgeSpec, p *DressPart)
 			pt.Lift = b.thickness(at) + c[1]
 			cur[k] = pv{int32(len(p.Points)), int32(len(p.UVs))}
 			p.Points = append(p.Points, pt)
-			p.UVs = append(p.UVs, uv)
+			p.UVs = append(p.UVs, b.partUV(b.g.TriMat[at], uv))
 		}
 		if have {
 			for _, f := range [2][3]pv{{prev[0], prev[1], cur[1]}, {prev[0], cur[1], cur[0]}} {
@@ -837,8 +871,22 @@ const stitchTolerance = 1e-4
 // StitchedEdges returns the garment's edges (vertex pairs, lower first)
 // that lie along its stitched pattern edges.
 func (g *Garment) StitchedEdges() map[[2]int32]bool {
+	segs := make([][2][2]float64, len(g.Stitches))
+	for i, st := range g.Stitches {
+		segs[i] = st.UV
+	}
 	out := map[[2]int32]bool{}
-	if len(g.Stitches) == 0 {
+	for key := range g.edgesAlong(segs) {
+		out[key] = true
+	}
+	return out
+}
+
+// edgesAlong returns the garment's edges (vertex pairs, lower first) that
+// lie along UV segments segs, each with the index of its segment.
+func (g *Garment) edgesAlong(segs [][2][2]float64) map[[2]int32]int {
+	out := map[[2]int32]int{}
+	if len(segs) == 0 {
 		return out
 	}
 	on := func(s [2][2]float64, p [2]float64) bool {
@@ -851,8 +899,7 @@ func (g *Garment) StitchedEdges() map[[2]int32]bool {
 			if a == c {
 				continue
 			}
-			for _, st := range g.Stitches {
-				s := st.UV
+			for si, s := range segs {
 				// Both ends on the segment and the edge along it.
 				if !on(s, a) || !on(s, c) {
 					continue
@@ -860,7 +907,7 @@ func (g *Garment) StitchedEdges() map[[2]int32]bool {
 				d := [2]float64{s[1][0] - s[0][0], s[1][1] - s[0][1]}
 				e := [2]float64{c[0] - a[0], c[1] - a[1]}
 				if math.Abs(d[0]*e[1]-d[1]*e[0]) <= 0.1*math.Hypot(d[0], d[1])*math.Hypot(e[0], e[1]) {
-					out[edgeKey(t[k], t[(k+1)%3])] = true
+					out[edgeKey(t[k], t[(k+1)%3])] = si
 					break
 				}
 			}

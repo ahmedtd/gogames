@@ -19,10 +19,11 @@ const (
 	Nylon     = "nylon"
 	Leather   = "leather"
 	Canvas    = "canvas"
+	Cotton    = "cotton"
 )
 
 // MaterialKinds lists the material kinds, in the editor's order.
-var MaterialKinds = []string{Nylon, Leather, BodyPaint, Canvas}
+var MaterialKinds = []string{Nylon, Leather, BodyPaint, Canvas, Cotton}
 
 // Material is one of a pattern's materials: a kind, in a colour. Regions
 // of one kind in different colours use different Materials.
@@ -73,8 +74,10 @@ type Pattern struct {
 	Skin string
 	// Materials are referenced by index from Piece.TriMat.
 	Materials []Material
-	// Trims are referenced by index from Piece.Trimmed.
-	Trims []Trim
+	// Trims are referenced by index from Piece.Trimmed, Gathers from
+	// Piece.Gathered.
+	Trims   []Trim
+	Gathers []Gather
 	// Laces are cords and ribbons threaded through eyelets, which may be
 	// on different pieces.
 	Laces  []Lacing
@@ -109,8 +112,36 @@ type Piece struct {
 	Lines [][2]int32
 	// Trimmed lists border edges with a trim along them, such as lace.
 	Trimmed []TrimmedEdge
-	Decor   []Decoration
+	// Gathered lists border edges the cloth is gathered along.
+	Gathered []GatheredEdge
+	Decor    []Decoration
 }
+
+// GatheredEdge is a border edge of a piece (a vertex pair) gathered as
+// Pattern.Gathers[Gather].
+type GatheredEdge struct {
+	Edge   [2]int32
+	Gather uint16
+}
+
+// Gather is how a pattern gathers cloth along an edge: Fullness is how
+// much longer the cloth is than the edge (1.8 is a usual gather), and
+// Run how far, in meters, its folds run back into the cloth before they
+// die out. The material sets the folds' size (GatherSpec); a material
+// that can't be gathered ignores it.
+type Gather struct {
+	Fullness float64 `json:"fullness"`
+	Run      float64 `json:"run"`
+}
+
+// Gather limits.
+const (
+	MinFullness, MaxFullness = 1.05, 4.0
+	MaxGatherRun             = 0.5
+)
+
+// DefaultGather is a usual gather.
+var DefaultGather = Gather{Fullness: 1.8, Run: 0.06}
 
 // TrimmedEdge is a border edge of a piece (a vertex pair) with trim
 // Pattern.Trims[Trim] along it.
@@ -183,9 +214,17 @@ func (p *Pattern) Validate() error {
 			errs = append(errs, fmt.Errorf("trim %d: width %v", ti, t.Width))
 		}
 	}
+	for gi, g := range p.Gathers {
+		if !finite(g.Fullness) || g.Fullness < MinFullness || g.Fullness > MaxFullness {
+			errs = append(errs, fmt.Errorf("gather %d: fullness %v", gi, g.Fullness))
+		}
+		if !finite(g.Run) || g.Run <= 0 || g.Run > MaxGatherRun {
+			errs = append(errs, fmt.Errorf("gather %d: run %v", gi, g.Run))
+		}
+	}
 	errs = append(errs, p.validateLaces()...)
 	for pi := range p.Pieces {
-		if err := p.Pieces[pi].validate(len(p.Materials), len(p.Trims)); err != nil {
+		if err := p.Pieces[pi].validate(len(p.Materials), len(p.Trims), len(p.Gathers)); err != nil {
 			errs = append(errs, fmt.Errorf("piece %d (%q): %w", pi, p.Pieces[pi].Name, err))
 		}
 	}
@@ -208,7 +247,7 @@ func (p *Pattern) Validate() error {
 	return errors.Join(errs...)
 }
 
-func (pc *Piece) validate(nmat, ntrim int) error {
+func (pc *Piece) validate(nmat, ntrim, ngather int) error {
 	n := len(pc.Tris)
 	if len(pc.TriMat) != n {
 		return fmt.Errorf("%d materials for %d triangles", len(pc.TriMat), n)
@@ -257,19 +296,30 @@ func (pc *Piece) validate(nmat, ntrim int) error {
 			return fmt.Errorf("line edge %d-%d is not a triangle edge", e[0], e[1])
 		}
 	}
-	trimmed := map[[2]int32]bool{}
-	for _, te := range pc.Trimmed {
-		e := te.Edge
-		k := [2]int32{min(e[0], e[1]), max(e[0], e[1])}
-		switch {
-		case uses[k] != 1:
-			return fmt.Errorf("trimmed edge %d-%d is not a border edge", e[0], e[1])
-		case int(te.Trim) >= ntrim:
-			return fmt.Errorf("trimmed edge %d-%d: trim %d out of range", e[0], e[1], te.Trim)
-		case trimmed[k]:
-			return fmt.Errorf("edge %d-%d is trimmed twice", e[0], e[1])
+	// styled checks edges given a style (a trim, a gather): border edges,
+	// each once, with a style in range.
+	styled := func(what string, n, nstyle int, at func(i int) ([2]int32, uint16)) error {
+		seen := map[[2]int32]bool{}
+		for i := range n {
+			e, s := at(i)
+			k := [2]int32{min(e[0], e[1]), max(e[0], e[1])}
+			switch {
+			case uses[k] != 1:
+				return fmt.Errorf("%s edge %d-%d is not a border edge", what, e[0], e[1])
+			case int(s) >= nstyle:
+				return fmt.Errorf("%s edge %d-%d: style %d out of range", what, e[0], e[1], s)
+			case seen[k]:
+				return fmt.Errorf("edge %d-%d is %s twice", e[0], e[1], what)
+			}
+			seen[k] = true
 		}
-		trimmed[k] = true
+		return nil
+	}
+	if err := styled("trimmed", len(pc.Trimmed), ntrim, func(i int) ([2]int32, uint16) { return pc.Trimmed[i].Edge, pc.Trimmed[i].Trim }); err != nil {
+		return err
+	}
+	if err := styled("gathered", len(pc.Gathered), ngather, func(i int) ([2]int32, uint16) { return pc.Gathered[i].Edge, pc.Gathered[i].Gather }); err != nil {
+		return err
 	}
 	for di, d := range pc.Decor {
 		if d.Kind == "" || !finite(d.Size) || d.Size <= 0 || !finite(d.UV[0]) || !finite(d.UV[1]) {

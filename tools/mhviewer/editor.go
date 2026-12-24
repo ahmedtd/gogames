@@ -36,10 +36,11 @@ const (
 	toolPaint                  // paint strokes (painttool.go)
 	toolTrim                   // put trim on edges (trimtool.go)
 	toolLace                   // lace through eyelets (lacetool.go)
+	toolGather                 // gather edges (gathertool.go)
 	numTools
 )
 
-var toolNames = [numTools]string{"piece", "edit", "relax brush", "material", "stitch", "decor", "guide", "paint", "trim", "lacing"}
+var toolNames = [numTools]string{"piece", "edit", "relax brush", "material", "stitch", "decor", "guide", "paint", "trim", "lacing", "gather"}
 
 // Editor tunables.
 const (
@@ -79,6 +80,7 @@ func (p *edPiece) clone() *edPiece {
 	pc.UV, pc.Tris, pc.TriMat, pc.Relax = slices.Clone(pc.UV), slices.Clone(pc.Tris), slices.Clone(pc.TriMat), slices.Clone(pc.Relax)
 	pc.Stitched, pc.Bare, pc.Lines, pc.Decor = slices.Clone(pc.Stitched), slices.Clone(pc.Bare), slices.Clone(pc.Lines), slices.Clone(pc.Decor)
 	pc.Trimmed = slices.Clone(pc.Trimmed)
+	pc.Gathered = slices.Clone(pc.Gathered)
 	q.pc = &pc
 	return &q
 }
@@ -91,6 +93,7 @@ type edSnapshot struct {
 	paint     []clothing.PaintStroke
 	materials []clothing.Material
 	trims     []clothing.Trim
+	gathers   []clothing.Gather
 	laces     []clothing.Lacing
 }
 
@@ -151,6 +154,12 @@ type editor struct {
 	laceSel              int
 	laceDrawing          bool
 	laceEdit, lacePushes int
+	// gathers, gather, gatherSel, gatherEdit and gatherPushes are as the
+	// trims' fields, for the gather tool (Outline.Gather).
+	gathers                  []clothing.Gather
+	gather                   clothing.Gather
+	gatherSel                *gatherSel
+	gatherEdit, gatherPushes int
 	// decorKind is the kind of decoration the decor tool places.
 	decorKind string
 	pieces    []*edPiece
@@ -300,6 +309,7 @@ func newEditor(surf *clothing.Surface, path string) (*editor, error) {
 	e.materials = clothing.DefaultMaterials(clothing.MaterialKinds...)
 	e.trim = clothing.DefaultTrim(clothing.Lace)
 	e.lace = clothing.DefaultLacing(clothing.Cord)
+	e.gather, e.gatherEdit = clothing.DefaultGather, -1
 	e.decorKind = clothing.Rivet
 	e.colorEdit, e.trimEdit, e.laceSel, e.laceEdit = -1, -1, -1, -1
 	p, err := clothing.LoadGarment(path)
@@ -325,6 +335,7 @@ func (e *editor) load(p *clothing.Pattern) error {
 	e.name = p.Name
 	e.materials = slices.Clone(p.Materials)
 	e.trims = slices.Clone(p.Trims)
+	e.gathers = slices.Clone(p.Gathers)
 	e.laces = cloneLaces(p.Laces)
 	e.guides = slices.Clone(p.Guides)
 	e.paint = clonePaint(p.Paint)
@@ -412,6 +423,10 @@ func (e *editor) pattern() *clothing.Pattern {
 	for i := range trimRemap {
 		trimRemap[i] = -1
 	}
+	gatherRemap := make([]int, len(e.gathers))
+	for i := range gatherRemap {
+		gatherRemap[i] = -1
+	}
 	for i, ep := range e.pieces {
 		pc := *ep.clone().pc
 		if pc.Name == "" {
@@ -430,6 +445,13 @@ func (e *editor) pattern() *clothing.Pattern {
 				p.Trims = append(p.Trims, e.trims[te.Trim])
 			}
 			pc.Trimmed[k].Trim = uint16(trimRemap[te.Trim])
+		}
+		for k, ge := range pc.Gathered {
+			if gatherRemap[ge.Gather] < 0 {
+				gatherRemap[ge.Gather] = len(p.Gathers)
+				p.Gathers = append(p.Gathers, e.gathers[ge.Gather])
+			}
+			pc.Gathered[k].Gather = uint16(gatherRemap[ge.Gather])
 		}
 		p.Pieces = append(p.Pieces, pc)
 	}
@@ -500,7 +522,7 @@ func (e *editor) piece(id int) *edPiece {
 
 // snapshot captures the state for undo.
 func (e *editor) snapshot() *edSnapshot {
-	s := &edSnapshot{nextID: e.nextID, guides: slices.Clone(e.guides), paint: clonePaint(e.paint), materials: slices.Clone(e.materials), trims: slices.Clone(e.trims), laces: cloneLaces(e.laces)}
+	s := &edSnapshot{nextID: e.nextID, guides: slices.Clone(e.guides), paint: clonePaint(e.paint), materials: slices.Clone(e.materials), trims: slices.Clone(e.trims), gathers: slices.Clone(e.gathers), laces: cloneLaces(e.laces)}
 	for _, p := range e.pieces {
 		s.pieces = append(s.pieces, p.clone())
 	}
@@ -515,8 +537,9 @@ func (e *editor) restore(s *edSnapshot) {
 	e.nextID = s.nextID
 	e.materials = slices.Clone(s.materials)
 	e.trims = slices.Clone(s.trims)
+	e.gathers = slices.Clone(s.gathers)
 	e.laces = cloneLaces(s.laces)
-	e.colorEdit, e.trimEdit, e.laceEdit = -1, -1, -1
+	e.colorEdit, e.trimEdit, e.laceEdit, e.gatherEdit = -1, -1, -1, -1
 	if e.laceSel >= len(e.laces) || e.laceDrawing && len(e.laces[e.laceSel].Eyelets) == 0 {
 		e.laceSel, e.laceDrawing = -1, false
 	}
@@ -758,6 +781,8 @@ func (e *editor) pointer(p edPointer) {
 		e.trimTool(p)
 	case toolLace:
 		e.laceTool(p)
+	case toolGather:
+		e.gatherTool(p)
 	}
 }
 
@@ -1621,10 +1646,10 @@ func (e *editor) splitAt(p *edPiece, ends [2][2]float64) (*edPiece, error) {
 		for k := from; ; k = (k + 1) % n {
 			h.Poly = append(h.Poly, o.Poly[k])
 			if k == to {
-				h.Stitched, h.Bare, h.Trim = append(h.Stitched, true), append(h.Bare, false), append(h.Trim, 0)
+				h.Stitched, h.Bare, h.Trim, h.Gather = append(h.Stitched, true), append(h.Bare, false), append(h.Trim, 0), append(h.Gather, 0)
 				break
 			}
-			h.Stitched, h.Bare, h.Trim = append(h.Stitched, o.Stitched[k]), append(h.Bare, o.BareAt(k)), append(h.Trim, o.TrimAt(k))
+			h.Stitched, h.Bare, h.Trim, h.Gather = append(h.Stitched, o.Stitched[k]), append(h.Bare, o.BareAt(k)), append(h.Trim, o.TrimAt(k)), append(h.Gather, o.GatherAt(k))
 		}
 		return h
 	}
@@ -1742,6 +1767,8 @@ func (e *editor) escape() {
 		e.region = nil
 	case e.tool == toolTrim && e.trimSel != nil:
 		e.trimSel = nil
+	case e.tool == toolGather && e.gatherSel != nil:
+		e.gatherSel = nil
 	case e.tool == toolLace && e.laceDrawing:
 		e.finishLace()
 	case e.tool == toolLace && e.laceSel >= 0:
@@ -1955,6 +1982,9 @@ func insertPoint(o *clothing.Outline, i int, at [2]float64) {
 	if o.Trim != nil {
 		o.Trim = slices.Insert(o.Trim, i+1, o.Trim[i])
 	}
+	if o.Gather != nil {
+		o.Gather = slices.Insert(o.Gather, i+1, o.Gather[i])
+	}
 }
 
 // deletePoint removes point i of o: edge i-1 takes the place of both
@@ -1967,6 +1997,9 @@ func deletePoint(o *clothing.Outline, i int) {
 	}
 	if o.Trim != nil {
 		o.Trim = slices.Delete(o.Trim, i, i+1)
+	}
+	if o.Gather != nil {
+		o.Gather = slices.Delete(o.Gather, i, i+1)
 	}
 }
 
@@ -1988,7 +2021,7 @@ func simplify(o clothing.Outline) clothing.Outline {
 		n := len(o.Poly)
 		for i := range n {
 			prev, next := (i+n-1)%n, (i+1)%n
-			if straight(o.Poly[prev], o.Poly[i], o.Poly[next]) && o.Stitched[prev] == o.Stitched[i] && o.BareAt(prev) == o.BareAt(i) && o.TrimAt(prev) == o.TrimAt(i) && !joint(o.Poly[i], -1) {
+			if straight(o.Poly[prev], o.Poly[i], o.Poly[next]) && o.Stitched[prev] == o.Stitched[i] && o.BareAt(prev) == o.BareAt(i) && o.TrimAt(prev) == o.TrimAt(i) && o.GatherAt(prev) == o.GatherAt(i) && !joint(o.Poly[i], -1) {
 				deletePoint(&o, i)
 				changed = true
 				break
@@ -2202,6 +2235,16 @@ func (e *editor) statusLines(compile string) []string {
 		if q, run, k := e.selectedTrim(); q != nil {
 			lines = append(lines, fmt.Sprintf("  Selected: %d edges of piece %d, %s", len(run), q.id, trimName(e.trims[k])))
 		}
+	case toolGather:
+		lines = append(lines,
+			"  Click a piece's edge to gather the cloth along it, into folds (cotton gathers); click gathered edges to ungather them, or right-click",
+			"  On a seam, the side clicked is gathered: a skirt into its waistband, a sleeve into its armhole",
+			"  A click takes the edges running on from the one clicked, up to a corner; Ctrl+click takes the one edge",
+			"  The clicked edges stay selected: the Clothing tab sets their fullness and how far the folds run; Esc deselects",
+			"  Cotton puffs out between its edges; gathering gives it the slack to puff more")
+		if q, run, k := e.selectedGather(); q != nil {
+			lines = append(lines, fmt.Sprintf("  Selected: %d edges of piece %d, %s", len(run), q.id, gatherName(e.gathers[k])))
+		}
 	case toolDecor:
 		lines = append(lines,
 			"  Click on a piece to place a "+e.decorKind+" (the Clothing tab picks rivets, brads or eyelets)",
@@ -2260,6 +2303,7 @@ func (e *editor) statusLines(compile string) []string {
 		"  P  paint",
 		"  B  trim edges (lace)",
 		"  J  lacing through eyelets",
+		"  H  gather edges",
 		"  Tab  next tool",
 		"Settings (also on the Clothing tab):",
 		"  M  material: "+e.materialName(e.mat),
