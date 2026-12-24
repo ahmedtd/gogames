@@ -81,17 +81,34 @@ Each step ends with tests passing and a capture.
      design doc's "straight in UV on the back"). It isn't an outline edge,
      so it can't be trimmed or stitched. Allowing trims on clipped island
      borders, or a level-line edge tool, would fix it.
-3. **Eyelets and lacing.** (next)
-   - An eyelet decoration: a metal ring with a hole (`DecorSpec` gains a
-     hole).
-   - A lace belongs to the pattern, as it can join pieces: a material
-     (ribbon or round cord), a colour, a width and an ordered list of
-     eyelets, picked in a lace tool that snaps to them.
-   - Each span rides just above the cloth; over a gap (a bodice's front
-     opening) it stays outside the body and any garment under it.
-   - Later: the bow and hanging ends, which need some idea of hanging in a
-     pose.
-4. **Gathered cotton.**
+3. **Eyelets and lacing.** Done.
+   - An eyelet decoration: a brass ring with a rolled lip round a dark
+     hole. The decor tool places the kind chosen on the Clothing tab
+     (Ctrl+click no longer places a brad).
+   - `Pattern.Laces`: each a kind (`cord` or `ribbon`), a colour, a width
+     and the UV points of the eyelets it goes through, in order, with a
+     flag per span for spans under the cloth (not drawn). Format version
+     4. A lacing through a missing eyelet skips it.
+   - Dressing: a span blends the garment points at its two eyelets, so it
+     follows the garment. At rest it is lifted to clear the cloth, or the
+     skin plus 3 mm over a gap, along the upper hull of those clearances:
+     taut, like a string pulled over them. A cord is a six-sided tube
+     with twisted strands in the shader; a ribbon a flat satin strip that
+     narrows into the eyelets. Both dip into the eyelets' holes.
+   - The lacing tool (key J): click eyelets in turn; Ctrl+click for a
+     span under the cloth; a click off the eyelets, Enter or a
+     right-click finishes. A click on a span selects its lacing for the
+     Clothing tab's kind, colour and width; Delete or a right-click
+     removes it.
+   - Example: `lacedbodice.garment`, a canvas bodice in mirrored halves
+     open down the front, with five eyelets a side and a cream cord in a
+     zigzag.
+   - Limits: the clearance is computed at rest, so a pose that folds the
+     body under a span can bring it close; the cord's cross-section lies
+     in the body's tangent plane, so it flattens a little where it dips
+     into an eyelet. Still to come: the bow and the hanging ends, which
+     need some idea of hanging in a pose.
+4. **Gathered cotton.** (next)
    - A thin cotton or linen kind; gathered edges (an edge option, set on
      runs); a fullness per piece (or region), such as 1.8.
    - Folds run back from each gathered edge and die out into the piece; a

@@ -125,6 +125,40 @@ func trimUI(t clothing.Trim) color.RGBA {
 	return color.RGBA{lift(c[0]), lift(c[1]), lift(c[2]), 230}
 }
 
+// laceUI is the colour a lacing is drawn in on the map.
+func laceUI(l clothing.Lacing) color.RGBA {
+	c := toSRGB(l.Color)
+	lift := func(x float64) uint8 { return uint8(math.Round(255 * (0.3 + 0.7*x))) }
+	return color.RGBA{lift(c[0]), lift(c[1]), lift(c[2]), 255}
+}
+
+// drawLaces draws each lacing's spans, those under the cloth dashed, the
+// selected one outlined, and the one being drawn on to the pointer.
+func (v *uvView) drawLaces(e *editor) {
+	sel := e.selectedLace()
+	for li, l := range e.laces {
+		col := laceUI(l)
+		for i := 1; i < len(l.Eyelets); i++ {
+			a, b := l.Eyelets[i-1], l.Eyelets[i]
+			if li == sel && e.tool == toolLace {
+				v.line(a, b, 5, uvSelected, 0)
+			}
+			dash := 0.0
+			if l.Hidden(i - 1) {
+				dash = 4
+			}
+			v.line(a, b, 2.5, col, dash)
+		}
+		if li == sel && e.laceDrawing && e.hoverOK && len(l.Eyelets) > 0 {
+			dash := 6.0
+			if e.hoverCtrl {
+				dash = 3
+			}
+			v.line(l.Eyelets[len(l.Eyelets)-1], e.hover, 1.5, col, dash)
+		}
+	}
+}
+
 // trimBand draws a trimmed edge's trim: a dashed band just outside it,
 // to the right of a to b.
 func (v *uvView) trimBand(a, b [2]float64, c color.RGBA, width float64) {
@@ -146,6 +180,7 @@ func (v *uvView) draw(e *editor) {
 	for _, p := range e.pieces {
 		v.drawPiece(e, p)
 	}
+	v.drawLaces(e)
 	if e.tool == toolTrim {
 		if q, run, _ := e.selectedTrim(); q != nil {
 			poly := q.out.Poly
@@ -216,6 +251,18 @@ func (v *uvView) draw(e *editor) {
 			if t, why := e.trimTargetAt(e.rawHover, e.hoverCtrl); why == "" {
 				for _, sg := range t.segs() {
 					v.trimBand(sg[0], sg[1], uvBrushRing, 4)
+				}
+			}
+			v.dot(e.hover, 2, uvSnap)
+		case e.tool == toolLace:
+			// The eyelet a click would lace through, or the lacing it
+			// would select.
+			if uv, ok := e.eyeletAt(e.rawHover); ok {
+				v.ring(uv, max(5, eyeletSize*uvPerMeter/2*v.scale+2), uvBrushRing)
+			} else if li, ok := e.laceSpanAt(e.rawHover); ok && !e.laceDrawing {
+				l := e.laces[li]
+				for i := 1; i < len(l.Eyelets); i++ {
+					v.line(l.Eyelets[i-1], l.Eyelets[i], 4, uvBrushRing, 0)
 				}
 			}
 			v.dot(e.hover, 2, uvSnap)
@@ -354,9 +401,13 @@ func (v *uvView) drawPiece(e *editor, p *edPiece) {
 	for _, d := range pc.Decor {
 		r := max(3, d.Size*uvPerMeter/2*v.scale)
 		v.ring(d.UV, r, uvRivet)
-		if d.Kind == "brad" {
+		switch d.Kind {
+		case clothing.Brad:
 			v.ring(d.UV, r*0.6, uvRivet)
-		} else {
+		case clothing.Eyelet:
+			v.ring(d.UV, r*0.5, uvRivet)
+			v.ring(d.UV, r*0.75, uvRivet)
+		default:
 			v.dot(d.UV, 1.5, uvRivet)
 		}
 	}

@@ -555,14 +555,15 @@ func TestSingleTriangleBrush(t *testing.T) {
 	}
 }
 
-// TestDecorKinds: click places a rivet, Ctrl+click a brad, right-click
-// removes the one under the pointer.
+// TestDecorKinds: click places the chosen kind, right-click removes the
+// one under the pointer.
 func TestDecorKinds(t *testing.T) {
 	e := testEditor(t)
 	p := drawPiece(t, e, uvRect(0.36, 0.62, 0.40, 0.66)...)
 	e.setTool(toolDecor)
 	click(e, [2]float64{0.37, 0.63}, false)
-	click(e, [2]float64{0.39, 0.65}, true)
+	e.decorKind = clothing.Brad
+	click(e, [2]float64{0.39, 0.65}, false)
 	d := e.piece(p.id).pc.Decor
 	if len(d) != 2 || d[0].Kind != "rivet" || d[1].Kind != "brad" || d[1].Size != bradSize {
 		t.Fatalf("decorations %+v, want a rivet and a brad", d)

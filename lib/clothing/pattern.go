@@ -74,7 +74,10 @@ type Pattern struct {
 	// Materials are referenced by index from Piece.TriMat.
 	Materials []Material
 	// Trims are referenced by index from Piece.Trimmed.
-	Trims  []Trim
+	Trims []Trim
+	// Laces are cords and ribbons threaded through eyelets, which may be
+	// on different pieces.
+	Laces  []Lacing
 	Pieces []Piece
 	Paint  []PaintStroke
 	// Guides are authoring aids (guide.go); conform ignores them.
@@ -180,6 +183,7 @@ func (p *Pattern) Validate() error {
 			errs = append(errs, fmt.Errorf("trim %d: width %v", ti, t.Width))
 		}
 	}
+	errs = append(errs, p.validateLaces()...)
 	for pi := range p.Pieces {
 		if err := p.Pieces[pi].validate(len(p.Materials), len(p.Trims)); err != nil {
 			errs = append(errs, fmt.Errorf("piece %d (%q): %w", pi, p.Pieces[pi].Name, err))

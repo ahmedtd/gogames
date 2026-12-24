@@ -24,7 +24,7 @@ import (
 // the data. Its "__metadata__" entry (string values only, per the format)
 // holds "format": GarmentFormat, "version", and "garment": a JSON
 // document with the parts that are not arrays (names, materials, trims,
-// decorations, paint settings).
+// lacings, decorations, paint settings).
 //
 // Tensors, for piece i and paint stroke j:
 //
@@ -45,7 +45,7 @@ import (
 // its element size without padding, which the format does not allow.
 const (
 	GarmentFormat  = "gogames-garment"
-	GarmentVersion = 3
+	GarmentVersion = 4
 	GarmentExt     = ".garment"
 )
 
@@ -73,6 +73,7 @@ type garmentMeta struct {
 	Skin      string       `json:"skin,omitempty"`
 	Materials []Material   `json:"materials"`
 	Trims     []Trim       `json:"trims,omitempty"`
+	Laces     []Lacing     `json:"laces,omitempty"`
 	Pieces    []pieceMeta  `json:"pieces"`
 	Paint     []strokeMeta `json:"paint,omitempty"`
 	Guides    []Guide      `json:"guides,omitempty"`
@@ -117,7 +118,7 @@ func WriteGarment(w io.Writer, p *Pattern) error {
 	if err := p.Validate(); err != nil {
 		return err
 	}
-	meta := garmentMeta{Name: p.Name, Skin: p.Skin, Materials: p.Materials, Trims: p.Trims, Guides: p.Guides}
+	meta := garmentMeta{Name: p.Name, Skin: p.Skin, Materials: p.Materials, Trims: p.Trims, Laces: p.Laces, Guides: p.Guides}
 	if meta.Materials == nil {
 		meta.Materials = []Material{}
 	}
@@ -179,7 +180,7 @@ func ReadGarment(r io.Reader) (*Pattern, error) {
 	if err := json.Unmarshal([]byte(meta["garment"]), &gm); err != nil {
 		return nil, fmt.Errorf("garment metadata: %w", err)
 	}
-	p := &Pattern{Name: gm.Name, Skin: gm.Skin, Materials: gm.Materials, Trims: gm.Trims, Guides: gm.Guides}
+	p := &Pattern{Name: gm.Name, Skin: gm.Skin, Materials: gm.Materials, Trims: gm.Trims, Laces: gm.Laces, Guides: gm.Guides}
 	used := map[string]bool{}
 	get := func(name, dtype string, cols int64) (tensor, error) {
 		t, ok := ts[name]

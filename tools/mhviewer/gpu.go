@@ -65,6 +65,9 @@ type material struct {
 	// laceRepeat widths along it.
 	lace       bool
 	laceRepeat float32
+	// twist makes the grain a cord's twisted strands, along UVs that run
+	// in widths along it and once around it.
+	twist bool
 	// sheer, for a see-through material, is its opacity seen straight
 	// on; 0 is opaque. Sheer meshes are drawn after the opaque ones,
 	// blended over them.
@@ -253,8 +256,11 @@ func (r *renderer) addMesh(label string, nverts int, indices []uint32, mat mater
 	m.ubuf = ubuf
 	var ub []byte
 	pattern, scale := b2f(mat.weave), mat.grainScale
-	if mat.lace {
+	switch {
+	case mat.lace:
 		pattern, scale = 2, mat.laceRepeat
+	case mat.twist:
+		pattern = 3
 	}
 	for _, x := range []float32{mat.tint[0], mat.tint[1], mat.tint[2], mat.tint[3], mat.alphaCutoff, mat.wrap, mat.spec, mat.shininess, mat.grain, scale, mat.sheer, pattern} {
 		ub = binary.LittleEndian.AppendUint32(ub, math.Float32bits(x))

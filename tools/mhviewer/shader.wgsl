@@ -14,7 +14,8 @@ struct Material {
     // x: grain strength (0: smooth), y: grain cells per UV unit,
     // z: a sheer material's opacity seen straight on (0: opaque),
     // w: the grain: 0 leather's pebbles, 1 a plain weave; 2 is lace, with
-    // y its pattern's repeat along the edge as a fraction of its width.
+    // y its pattern's repeat along the edge as a fraction of its width;
+    // 3 a cord's twisted strands.
     grain: vec4<f32>,
 };
 
@@ -98,6 +99,14 @@ fn weave(p: vec2<f32>) -> f32 {
 // for solid lace, between for the net, which reads as lighter work. The
 // net's holes close up as they shrink towards a pixel, as they would only
 // shimmer.
+// twist is a three-strand cord's surface as a height in [0, 1]: p.x runs
+// along it in cord widths, p.y once around it. Each strand is a helix,
+// rounded across, with a dark groove between strands.
+fn twist(p: vec2<f32>) -> f32 {
+    let phase = fract(p.x * 1.2 + p.y * 3.0);
+    return pow(sin(3.14159265 * phase), 0.5);
+}
+
 fn lace(p: vec2<f32>, repeat: f32, fine: f32) -> f32 {
     let f = fract(p.x);
     let y = p.y;
@@ -157,7 +166,9 @@ fn fs_main(in: VSOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
         let fw = fwidth(g);
         var fade = 1.0 - smoothstep(0.25, 0.7, max(fw.x, fw.y));
         var h = pebbles(g);
-        if (mat.grain.w > 0.5) {
+        if (mat.grain.w > 2.5) {
+            h = twist(g);
+        } else if (mat.grain.w > 0.5) {
             // A weave is a regular grid: it beats with the pixels (moire)
             // well before its threads shrink to one, so it fades sooner.
             // The pixel's size is measured on the body, in thread
@@ -180,13 +191,13 @@ fn fs_main(in: VSOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
         // A weave's gaps between threads are dark; pebbles only shade.
         // Faded, the grain keeps its mean shade (h is about 0.45 on
         // average), so the cloth's tone doesn't change with distance.
-        let deep = select(0.25, 0.45, mat.grain.w > 0.5);
+        let deep = select(0.25, 0.45, mat.grain.w > 0.5 && mat.grain.w < 2.5);
         crease = 1.0 - deep + deep * mix(0.45, h, fade);
     }
     if (texel.a < mat.params.x) {
         discard;
     }
-    if (mat.grain.w > 1.5) {
+    if (mat.grain.w > 1.5 && mat.grain.w < 2.5) {
         // Meshes carry texture coordinates with v flipped (mesh.go).
         let cover = lace(vec2<f32>(in.uv.x, 1.0 - in.uv.y), mat.grain.y, laceFine);
         if (cover <= 0.0) {

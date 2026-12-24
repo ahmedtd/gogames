@@ -283,6 +283,7 @@ func TestDressDecorations(t *testing.T) {
 	p.Pieces[0].Decor = []Decoration{
 		{Kind: "rivet", UV: chestUV, Size: size},
 		{Kind: "brad", UV: [2]float64{chestUV[0] + 0.03, chestUV[1] + 0.03}, Size: size},
+		{Kind: Eyelet, UV: [2]float64{chestUV[0] - 0.03, chestUV[1] + 0.03}, Size: size},
 		{Kind: "rivet", UV: [2]float64{0.95, 0.95}, Size: size}, // off the garment
 		{Kind: "button", UV: chestUV, Size: size},               // unknown
 	}
@@ -302,14 +303,21 @@ func TestDressDecorations(t *testing.T) {
 			metal = append(metal, &d.Parts[i])
 		}
 	}
-	if len(metal) != 2 {
-		t.Fatalf("%d metal parts, want a rivet and a brad", len(metal))
+	if len(metal) != len(DecorKinds) {
+		t.Fatalf("%d metal parts, want one of each kind", len(metal))
+	}
+	if i := slices.IndexFunc(d.Parts, func(p DressPart) bool { return p.Kind == Hole }); i < 0 || len(d.Parts[i].Faces) != decorSegments {
+		t.Errorf("no eyelet hole of %d faces", decorSegments)
 	}
 	for i, kind := range DecorKinds {
 		spec, _ := Decor(kind)
 		mp := metal[i]
 		rings := len(spec.Profile) - 1
-		if want := decorSegments * (2*(rings-1) + 1); len(mp.Faces) != want {
+		want := decorSegments * (2*(rings-1) + 1) // quads between rings, a cap
+		if spec.Hole > 0 {
+			want = decorSegments * 2 * rings // quads only, round a hole
+		}
+		if len(mp.Faces) != want {
 			t.Errorf("%s: %d faces, want %d", kind, len(mp.Faces), want)
 		}
 		// The head is round and as wide as asked, on the unmorphed body and
@@ -327,10 +335,22 @@ func TestDressDecorations(t *testing.T) {
 				}
 			}
 		}
+		// As high as its profile. The top (a dome's centre) is lifted
+		// straight out.
 		x := mp.Place(verts, normals)
-		top := x[len(x)-1]
-		h := top.Sub(base(mp.Points[len(x)-1], verts)).Len()
-		if want := spec.Profile[rings][1]*size + layerGap; math.Abs(h-want) > 1e-9 {
+		h, top := 0.0, 0.0
+		for k, q := range mp.Points {
+			h = max(h, q.Lift)
+			if q.Off == [2]float64{} {
+				if l := x[k].Sub(base(q, verts)).Len(); math.Abs(l-q.Lift) > 1e-9 {
+					t.Errorf("%s: centre %v out, lifted %v", kind, l, q.Lift)
+				}
+			}
+		}
+		for _, pr := range spec.Profile {
+			top = max(top, pr[1])
+		}
+		if want := top*size + layerGap; math.Abs(h-want) > 1e-9 {
 			t.Errorf("%s: height %v, want %v", kind, h, want)
 		}
 	}

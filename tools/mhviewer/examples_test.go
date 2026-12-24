@@ -92,7 +92,7 @@ func bodice(t *testing.T, s *clothing.Surface, path string) *editor {
 	e.setTool(toolTrim)
 	lo, hi := islandEdges(s, top, 0.004)
 	click(e, [2]float64{(lo + hi) / 2, top}, false)
-	// Rivets down the front of the corset, and brads (Ctrl+click) beside
+	// Rivets down the front of the corset, and brads beside
 	// them.
 	e.setTool(toolDecor)
 	for v := waist + 0.012; v < underBust-0.005; v += 0.02 {
@@ -100,9 +100,10 @@ func bodice(t *testing.T, s *clothing.Surface, path string) *editor {
 			click(e, [2]float64{frontCentre[0] + du, v}, false)
 		}
 	}
+	e.decorKind = clothing.Brad
 	for _, v := range []float64{waist + 0.012, underBust - 0.018} {
 		for _, du := range []float64{-0.036, 0.036} {
-			click(e, [2]float64{frontCentre[0] + du, v}, true)
+			click(e, [2]float64{frontCentre[0] + du, v}, false)
 		}
 	}
 	// Let the nylon lift across the cleavage (phase 5 uses this).
@@ -241,6 +242,115 @@ func TestExampleBodyPaint(t *testing.T) {
 	l.Add(p)
 	if _, cover, _ := l.At([2]float64{frontCentre[0], 0.48}); cover != 1 {
 		t.Errorf("band coverage %v", cover)
+	}
+	var want bytes.Buffer
+	if err := clothing.WriteGarment(&want, p); err != nil {
+		t.Fatal(err)
+	}
+	if *update {
+		if err := os.WriteFile(path, want.Bytes(), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("%v (run with -update)", err)
+	}
+	if !bytes.Equal(got, want.Bytes()) {
+		t.Errorf("%s differs from what the editor authors; run with -update", path)
+	}
+}
+
+// lacedBodice authors the example laced bodice through the editor: a
+// canvas bodice in mirrored halves, open down the front, its hems and the
+// opening's edges stitched, eyelets down both edges of the opening and a
+// cord laced across it in a zigzag.
+func lacedBodice(t *testing.T, s *clothing.Surface, path string) *editor {
+	e, err := newEditor(s, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.name = "laced bodice"
+	e.scale = 1e6
+	e.mat = e.materialIndex(clothing.DefaultMaterial(clothing.Canvas))
+	const waist, top, gap, in = 0.55, 0.655, 0.012, 0.006
+	fc := frontCentre[0]
+	// The right half: from the opening to the spine, the left its mirror
+	// image.
+	const rows = 10
+	var right, edge [][2]float64
+	for r := 0; r <= rows; r++ {
+		// On the island's border (the spine seam), which has a mirror
+		// image; the halves meet across it.
+		v := waist + (top-waist)*float64(r)/rows
+		_, hi := islandEdges(s, v, 0)
+		right = append(right, [2]float64{hi, v})
+	}
+	edge = [][2]float64{{fc + gap, top}, {fc + gap, waist}}
+	e.mirror = true
+	drawPiece(t, e, append(right, edge...)...)
+	if n := len(e.pieces); n != 2 {
+		t.Fatalf("%d pieces, want a half and its mirror image", n)
+	}
+	// Stitch the hems and the opening's edge.
+	e.setTool(toolStitch)
+	for _, v := range []float64{waist, top} {
+		_, hi := islandEdges(s, v, 0)
+		click(e, [2]float64{(fc + gap + hi) / 2, v}, false)
+	}
+	click(e, [2]float64{fc + gap, (waist + top) / 2}, false)
+	// Eyelets down the opening, mirrored.
+	e.setTool(toolDecor)
+	e.decorKind = clothing.Eyelet
+	var eyes [][2]float64
+	for k := range 5 {
+		v := waist + 0.012 + 0.02*float64(k)
+		uv := [2]float64{fc + gap + in, v}
+		click(e, uv, false)
+		eyes = append(eyes, uv)
+	}
+	// The cord: left, right, left, ... from the bottom.
+	e.setTool(toolLace)
+	for _, uv := range eyes {
+		m, ok := s.MirrorUV(uv)
+		if !ok {
+			t.Fatalf("no mirror image of %v", uv)
+		}
+		click(e, m, false)
+		click(e, uv, false)
+	}
+	e.enter()
+	return e
+}
+
+// TestExampleLacedBodice checks the example laced bodice against its
+// file; -update rewrites it.
+func TestExampleLacedBodice(t *testing.T) {
+	s := femaleSurface(t)
+	path := filepath.Join(garmentsDir, "lacedbodice"+clothing.GarmentExt)
+	e := lacedBodice(t, s, filepath.Join(t.TempDir(), "lacedbodice.garment"))
+	p := e.pattern()
+	if err := p.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Laces) != 1 || len(p.Laces[0].Eyelets) != 10 {
+		t.Fatalf("laces %+v (%s)", p.Laces, e.msg)
+	}
+	g, err := clothing.Conform(p, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g.Stats.Dropped > 0 {
+		t.Errorf("%d hard-edge pieces dropped", g.Stats.Dropped)
+	}
+	d := g.Dress()
+	parts := map[string]int{}
+	for _, dp := range d.Parts {
+		parts[dp.Kind]++
+	}
+	if want := map[string]int{clothing.Canvas: 1, clothing.Thread: 1, clothing.Metal: 1, clothing.Hole: 1, clothing.Cord: 1}; !maps.Equal(parts, want) || d.Skipped > 0 {
+		t.Errorf("dressed parts %v (%d skipped), want %v", parts, d.Skipped, want)
 	}
 	var want bytes.Buffer
 	if err := clothing.WriteGarment(&want, p); err != nil {

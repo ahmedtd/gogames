@@ -408,8 +408,9 @@ func (e *editor) mirrorDecor(uv [2]float64) (decorRef, bool) {
 	return decorRef{}, false
 }
 
-// decorTool: a click places a rivet (Ctrl, a brad), a drag moves one, a
-// right-click removes one. In mirror mode the mirror image follows.
+// decorTool: a click places a decoration of the chosen kind, a drag moves
+// one, a right-click removes one. In mirror mode the mirror image
+// follows.
 func (e *editor) decorTool(p edPointer) {
 	switch {
 	case p.ok && p.leftPressed:
@@ -418,7 +419,7 @@ func (e *editor) decorTool(p edPointer) {
 			e.decorStart = e.piece(r.id).pc.Decor[r.i].UV
 			return
 		}
-		e.placeDecor(p.uv, p.ctrl)
+		e.placeDecor(p.uv)
 	case e.decorDrag != nil && p.left && p.ok:
 		d := &e.piece(e.decorDrag.id).pc.Decor[e.decorDrag.i]
 		if d.UV != p.uv {
@@ -454,13 +455,14 @@ func (e *editor) decorTool(p edPointer) {
 	}
 }
 
-// placeDecor puts a rivet (or a brad) at uv, and in mirror mode at its
-// mirror image.
-func (e *editor) placeDecor(uv [2]float64, brad bool) {
-	kind, size := "rivet", rivetSize
-	if brad {
-		kind, size = "brad", bradSize
-	}
+// decorSizes are the decor tool's decorations' diameters.
+var decorSizes = map[string]float64{clothing.Rivet: rivetSize, clothing.Brad: bradSize, clothing.Eyelet: eyeletSize}
+
+// placeDecor puts a decoration of the chosen kind at uv, and in mirror
+// mode at its mirror image.
+func (e *editor) placeDecor(uv [2]float64) {
+	kind := e.decorKind
+	size := decorSizes[kind]
 	id := e.pieceAt(uv)
 	if id == 0 {
 		e.msg = kind + "s go on a piece"
@@ -528,12 +530,15 @@ func (e *editor) dropDecor() {
 		}
 	}
 	// Move the mirror image first: moving r may renumber decorations.
+	// Lacing through a moved eyelet follows it.
 	if mok {
+		e.moveEyelet(e.piece(m.id).pc.Decor[m.i].UV, mto)
 		move(m, mto)
 		if m.id == r.id && m.i < r.i && e.pieceAt(mto) != r.id {
 			r.i--
 		}
 	}
+	e.moveEyelet(start, d.UV)
 	move(r, d.UV)
 	e.pushUndo(from)
 	e.commit()

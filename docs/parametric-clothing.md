@@ -131,6 +131,7 @@ type Pattern struct {
     Pieces []Piece
     Paint  []PaintStroke   // freehand body paint, rasterized in UV
     Trims  []Trim          // trim styles: kind ("lace"), colour, width
+    Laces  []Lacing        // cords and ribbons through eyelets, in order
 }
 
 type Piece struct {
@@ -167,11 +168,13 @@ The header maps each tensor name to `{"dtype", "shape", "data_offsets"}`.
 `data_offsets` are relative to the data buffer, and all data is
 little-endian. The format allows only strings in `__metadata__`, so it
 holds:
-- `"format": "gogames-garment"` and `"version": "3"`;
+- `"format": "gogames-garment"` and `"version": "4"`;
 - `"garment"`: a JSON document with everything that isn't an array: the
   name, the authoring skin, the material list (each a kind and a linear
   RGB colour, `{"kind": "canvas", "color": [r, g, b]}`; version 1 had bare
-  names), the trim styles (kind, colour, width; new in version 3), piece
+  names), the trim styles (kind, colour, width; new in version 3), the
+  lacings (kind, colour, width, the UV points of the eyelets they go
+  through and which spans pass under the cloth; new in version 4), piece
   names, decorations
   (kind, UV point, size), paint stroke settings and guides (kind, bone, how
   far along it, offset, normal, lock group).
@@ -507,12 +510,21 @@ decorations on the `Garment` for it.
 
 - **Parts:** one per geometry material, then the thread of each material
   with stitches, then one per trim style (kind `lace`), then the
-  decorations by kind (`rivet`, `brad`).
+  decorations by kind (`rivet`, `brad`, `eyelet`) and the eyelets' holes,
+  then one per lacing (kind `cord` or `ribbon`).
 - **Trims:** trimmed segments are joined into lines like stitches and
   measured the same way. Each line gets a strip of three rows: inside the
   edge, on it, and out past it in the tangent plane. A point's `Frame`
   names two garment vertices whose chord sets the in-plane direction, so
   the strip stays flat where the hem turns.
+- **Lacings:** a span's points blend the garment points at its two
+  eyelets (`Point.V2`, `W2`), so it follows posing and morphs. At rest,
+  it is lifted to clear what is under it: the cloth, or across a gap the
+  skin plus 3 mm, for a garment under it. Its lift is the upper hull of
+  those clearances along it, the shape of a string pulled tight over
+  them. A cord is a six-sided tube; a ribbon a flat strip that narrows
+  to the eyelet's hole at each end, every other span a little higher
+  where they cross. Spans under the cloth aren't drawn.
 - **Thickness** (`MaterialSpec.Thickness`; leather 2.5 mm): an outer face
   lifted by the thickness, an inner face at the garment (reversed), and a
   rim of quads along every edge where the material ends (hems and joins
@@ -552,7 +564,8 @@ decorations on the `Garment` for it.
   each side's cloth part rises from the cloth to a crest 0.25 mm from the
   seam. Hems get thread but no ridge.
 - **Decorations:** a rivet is a brass dome 0.3 of its diameter high; a brad
-  a nickel head with a flat rim and a low dome. A head is rigid: rings of
+  a nickel head with a flat rim and a low dome; an eyelet a brass ring
+  with a rolled lip, round a dark disc for its hole (part kind `hole`). A head is rigid: rings of
   points about its centre in the garment's tangent frame (`Point.Off`).
   The first version placed the rings by UV, and on the female preset,
   whose waist is narrower than the unmorphed body's, the heads came out
@@ -686,8 +699,9 @@ As built:
   point to every piece sharing that edge;
   Delete removes a point or the piece; M sets the selected piece's
   material), R relax brush, A materials (below), S stitch
-  (toggles an edge on every piece sharing it), D decor (rivets), G
-  guides, P paint, B trim (lace on free edges). `,`/`.`
+  (toggles an edge on every piece sharing it), D decor (rivets, brads,
+  eyelets), G guides, P paint, B trim (lace on free edges), J lacing
+  (through eyelets). `,`/`.`
   change the triangle size, `[`/`]` the brush radius, and both are also
   sliders on the panel's Clothing tab (they never morph the body). T makes
   the relax brush paint single triangles, highlighting the one under the
@@ -733,11 +747,19 @@ As built:
   - Anything else (a path leaving a piece, or a panel that doesn't come
     back to its piece) is refused and undone. Sewing a piece in two
     hands each line to the half it is in, and refuses a seam crossing one.
-- **Decorations** (phase 6): click places a rivet, Ctrl+click a brad
-  (drawn as a double ring in the UV view), right-click removes either, and
+- **Decorations** (phase 6): click places the kind chosen on the Clothing
+  tab: a rivet, a brad (drawn as a double ring in the UV view) or an
+  eyelet (a triple ring); right-click removes one, and
   a drag moves one, onto another piece too (dropped off every piece, it
   goes back). Each change rebuilds the garment. In mirror mode the mirror
-  image is placed, moved and removed with it.
+  image is placed, moved and removed with it. Lacing through a moved
+  eyelet follows it; one through a removed eyelet skips it.
+- **Lacing:** a click on an eyelet starts a lacing, and each click on
+  another adds it (Ctrl+click: the span to it goes under the cloth); a
+  click off the eyelets, Enter or a right-click finishes, Backspace takes
+  back the last eyelet. A click on a span selects its lacing, which the
+  Clothing tab restyles (kind, colour, width); Delete or a right-click
+  removes it.
 - **Snapping,** within 9 px, in order: outline and line points, their seam
   partners, island border vertices, outline edges and line segments,
   island borders. Alt turns it off.
@@ -833,7 +855,9 @@ far); other equipped garments are drawn normally rather than dimmed.
     the trim's kind, colour and width. See
     [materials-library.md](materials-library.md) for how lace is dressed
     and drawn.
-  - **Decor:** click to place a rivet or brad.
+  - **Decor:** click to place a rivet, brad or eyelet.
+  - **Lacing** (key J): click eyelets in turn to lace a cord or ribbon
+    through them.
   - **Paint:** freehand body-paint strokes.
 - **Snapping:**
   - to body vertices and edges, within a few pixels;

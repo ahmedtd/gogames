@@ -43,11 +43,13 @@ type Garment struct {
 	Covered []bool
 
 	// Stitches are the pattern's stitched edges; Decor its decorations;
-	// Trimmed its trimmed edges, in Trims. Dress draws them.
+	// Trimmed its trimmed edges, in Trims; Laces its lacings. Dress draws
+	// them.
 	Stitches []Stitch
 	Decor    []Decoration
 	Trims    []Trim
 	Trimmed  []TrimSeg
+	Laces    []Lacing
 
 	// Stats describe the cut.
 	Stats ConformStats
@@ -372,6 +374,7 @@ func Conform(p *Pattern, s *Surface) (*Garment, error) {
 		Covered:   make([]bool, len(s.Tris)),
 	}
 	g.Trims = slices.Clone(p.Trims)
+	g.Laces = slices.Clone(p.Laces)
 	for _, pc := range p.Pieces {
 		g.Decor = append(g.Decor, pc.Decor...)
 		g.Trimmed = append(g.Trimmed, pieceTrims(&pc)...)

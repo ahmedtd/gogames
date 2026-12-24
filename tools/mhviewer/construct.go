@@ -158,7 +158,7 @@ func (v *viewer) handleConstructInput(ms *input.MouseState, kb *input.KeyboardSt
 		alt:          kb.Modifier(input.ModAlt),
 	}
 	took := false
-	usesRight := e.tool == toolRelax || e.tool == toolMaterial || e.tool == toolDecor || e.tool == toolGuide || e.tool == toolPaint || e.tool == toolTrim
+	usesRight := e.tool == toolRelax || e.tool == toolMaterial || e.tool == toolDecor || e.tool == toolGuide || e.tool == toolPaint || e.tool == toolTrim || e.tool == toolLace
 	switch {
 	case c.pan:
 		c.view.pan(float64(dx), float64(dy))
@@ -228,6 +228,8 @@ func (v *viewer) editorKeys(kb *input.KeyboardState) {
 		e.setTool(toolPaint)
 	case kb.JustPressed(input.KeyB):
 		e.setTool(toolTrim)
+	case kb.JustPressed(input.KeyJ):
+		e.setTool(toolLace)
 	case e.tool == toolPaint && kb.JustPressed(input.KeyM):
 		e.cyclePaintColor()
 	case e.tool == toolPaint && kb.JustPressed(input.KeyO):
@@ -326,6 +328,8 @@ func (v *viewer) clothingTab(ui *imui.Context) {
 	ui.SetItemTooltip("Ctrl+S")
 	v.materialBar(ui)
 	v.trimSettings(ui)
+	v.decorSettings(ui)
+	v.laceSettings(ui)
 	v.paintSettings(ui)
 }
 
@@ -403,6 +407,71 @@ func (v *viewer) trimSettings(ui *imui.Context) {
 	}
 	if e.tool != toolTrim {
 		ui.TextWrappedColored(ui.Style.Colors.TextDim, "Put it on edges with the trim tool (B)")
+	}
+	ui.PopID()
+}
+
+// decorSettings choose the kind of decoration the decor tool places.
+func (v *viewer) decorSettings(ui *imui.Context) {
+	e := v.con.ed
+	ui.SeparatorText("Decoration")
+	ui.PushID("decor")
+	ui.BeginFlow()
+	for _, k := range clothing.DecorKinds {
+		if ui.ToggleButton(capitalize(k), k == e.decorKind) && k != e.decorKind {
+			e.decorKind, e.redraw = k, true
+			e.msg = "decor: " + k
+		}
+	}
+	ui.EndFlow()
+	if e.tool != toolDecor {
+		ui.TextWrappedColored(ui.Style.Colors.TextDim, "Place them with the decor tool (D)")
+	}
+	ui.PopID()
+}
+
+// laceSettings choose the lacing tool's kind, colour and width, which the
+// selected lacing takes too.
+func (v *viewer) laceSettings(ui *imui.Context) {
+	e := v.con.ed
+	ui.SeparatorText("Lacing")
+	ui.PushID("lacing")
+	l := e.lace
+	if li := e.selectedLace(); li >= 0 {
+		l = e.laces[li]
+	}
+	ui.BeginFlow()
+	for _, k := range clothing.LacingKinds {
+		if ui.ToggleButton(capitalize(k), k == l.Kind) && k != l.Kind {
+			n := clothing.DefaultLacing(k)
+			if l.Color != clothing.DefaultLacing(l.Kind).Color {
+				n.Color = l.Color
+			}
+			e.setLace(n)
+		}
+	}
+	ui.EndFlow()
+	col := toSRGB(l.Color)
+	if ui.ColorEdit("Colour", &col) {
+		l.Color = toLinear(col)
+		e.setLace(l)
+	}
+	def := clothing.DefaultLacing(l.Kind)
+	if l.Color != def.Color && ui.Button("Usual colour") {
+		l.Color = def.Color
+		e.setLace(l)
+	}
+	mm := l.Width * 1000
+	if ui.Slider("Width", &mm, 1, 1000*clothing.MaxLacingWidth, imui.SliderOpts{
+		Default: def.Width * 1000, Snap: 0.02, Reset: def.Width * 1000,
+		Format: func(x float64) string { return fmt.Sprintf("%.1f mm", x) },
+		Bright: l.Width != def.Width,
+	}) {
+		l.Width = math.Round(mm*2) / 2000
+		e.setLace(l)
+	}
+	if e.tool != toolLace {
+		ui.TextWrappedColored(ui.Style.Colors.TextDim, "Lace through eyelets with the lacing tool (J)")
 	}
 	ui.PopID()
 }

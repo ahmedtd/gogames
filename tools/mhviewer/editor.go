@@ -31,14 +31,15 @@ const (
 	toolRelax                  // brush the relax flag
 	toolMaterial               // pick a region's material (regions.go)
 	toolStitch                 // mark edges stitched
-	toolDecor                  // place rivets
+	toolDecor                  // place rivets, brads and eyelets
 	toolGuide                  // place guides (guides.go)
 	toolPaint                  // paint strokes (painttool.go)
 	toolTrim                   // put trim on edges (trimtool.go)
+	toolLace                   // lace through eyelets (lacetool.go)
 	numTools
 )
 
-var toolNames = [numTools]string{"piece", "edit", "relax brush", "material", "stitch", "decor", "guide", "paint", "trim"}
+var toolNames = [numTools]string{"piece", "edit", "relax brush", "material", "stitch", "decor", "guide", "paint", "trim", "lacing"}
 
 // Editor tunables.
 const (
@@ -47,6 +48,7 @@ const (
 	sameUV      = 1e-9  // UV distance at which two points are the same
 	rivetSize   = 0.008 // diameter, meters
 	bradSize    = 0.01
+	eyeletSize  = 0.007
 	uvPerMeter  = 0.62  // about, on an adult body (for drawing decor)
 	minEdge     = 0.002 // shortest triangle edge, UV units
 	maxEdge     = 0.05  // longest
@@ -89,6 +91,7 @@ type edSnapshot struct {
 	paint     []clothing.PaintStroke
 	materials []clothing.Material
 	trims     []clothing.Trim
+	laces     []clothing.Lacing
 }
 
 // edPointer is the pointer over the UV view, or over the body (where a
@@ -138,9 +141,21 @@ type editor struct {
 	// a run of edits to its trim.
 	trimSel              *trimSel
 	trimEdit, trimPushes int
-	pieces               []*edPiece
-	nextID               int
-	sel                  int // selected piece id, or 0
+	// laces are the pattern's lacings, with eyelets that may have gone
+	// (pattern drops those); lace is the lacing tool's style. laceSel is
+	// the selected lacing or -1, and laceDrawing is set while clicks on
+	// eyelets add to it; laceEdit and lacePushes are as colorEdit and
+	// colorPushes, for a run of edits to its style.
+	laces                []clothing.Lacing
+	lace                 clothing.Lacing
+	laceSel              int
+	laceDrawing          bool
+	laceEdit, lacePushes int
+	// decorKind is the kind of decoration the decor tool places.
+	decorKind string
+	pieces    []*edPiece
+	nextID    int
+	sel       int // selected piece id, or 0
 
 	tool   edTool
 	mat    uint16 // index into materials, for new pieces and the brush
@@ -284,7 +299,9 @@ func newEditor(surf *clothing.Surface, path string) (*editor, error) {
 	e.setSurface(surf)
 	e.materials = clothing.DefaultMaterials(clothing.MaterialKinds...)
 	e.trim = clothing.DefaultTrim(clothing.Lace)
-	e.colorEdit, e.trimEdit = -1, -1
+	e.lace = clothing.DefaultLacing(clothing.Cord)
+	e.decorKind = clothing.Rivet
+	e.colorEdit, e.trimEdit, e.laceSel, e.laceEdit = -1, -1, -1, -1
 	p, err := clothing.LoadGarment(path)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
@@ -308,6 +325,7 @@ func (e *editor) load(p *clothing.Pattern) error {
 	e.name = p.Name
 	e.materials = slices.Clone(p.Materials)
 	e.trims = slices.Clone(p.Trims)
+	e.laces = cloneLaces(p.Laces)
 	e.guides = slices.Clone(p.Guides)
 	e.paint = clonePaint(p.Paint)
 	for _, k := range clothing.MaterialKinds {
@@ -415,6 +433,7 @@ func (e *editor) pattern() *clothing.Pattern {
 		}
 		p.Pieces = append(p.Pieces, pc)
 	}
+	p.Laces = e.liveLaces()
 	return p
 }
 
@@ -481,7 +500,7 @@ func (e *editor) piece(id int) *edPiece {
 
 // snapshot captures the state for undo.
 func (e *editor) snapshot() *edSnapshot {
-	s := &edSnapshot{nextID: e.nextID, guides: slices.Clone(e.guides), paint: clonePaint(e.paint), materials: slices.Clone(e.materials), trims: slices.Clone(e.trims)}
+	s := &edSnapshot{nextID: e.nextID, guides: slices.Clone(e.guides), paint: clonePaint(e.paint), materials: slices.Clone(e.materials), trims: slices.Clone(e.trims), laces: cloneLaces(e.laces)}
 	for _, p := range e.pieces {
 		s.pieces = append(s.pieces, p.clone())
 	}
@@ -496,7 +515,11 @@ func (e *editor) restore(s *edSnapshot) {
 	e.nextID = s.nextID
 	e.materials = slices.Clone(s.materials)
 	e.trims = slices.Clone(s.trims)
-	e.colorEdit, e.trimEdit = -1, -1
+	e.laces = cloneLaces(s.laces)
+	e.colorEdit, e.trimEdit, e.laceEdit = -1, -1, -1
+	if e.laceSel >= len(e.laces) || e.laceDrawing && len(e.laces[e.laceSel].Eyelets) == 0 {
+		e.laceSel, e.laceDrawing = -1, false
+	}
 	e.partners = nil
 	e.guides = slices.Clone(s.guides)
 	e.paint = clonePaint(s.paint)
@@ -608,6 +631,9 @@ func (e *editor) setTool(t edTool) {
 		e.draft = nil
 		e.msg = "piece abandoned"
 	}
+	if e.laceDrawing && t != toolLace {
+		e.finishLace()
+	}
 	if e.decorDrag != nil {
 		e.restore(e.dragFrom)
 		e.decorDrag, e.dragFrom = nil, nil
@@ -703,7 +729,7 @@ func (e *editor) pointer(p edPointer) {
 			skip = e.drag
 		}
 		e.hover, e.hoverKind = p.uv, ""
-		if !p.alt && e.tool != toolRelax && e.tool != toolDecor && e.tool != toolGuide && e.tool != toolPaint {
+		if !p.alt && e.tool != toolRelax && e.tool != toolDecor && e.tool != toolGuide && e.tool != toolPaint && e.tool != toolLace {
 			e.hover, e.hoverKind = e.snap(p.uv, skip)
 		}
 		e.partner, e.partnerOK = e.partnerOf(e.hover)
@@ -730,6 +756,8 @@ func (e *editor) pointer(p edPointer) {
 		e.paintTool(p)
 	case toolTrim:
 		e.trimTool(p)
+	case toolLace:
+		e.laceTool(p)
 	}
 }
 
@@ -1663,6 +1691,8 @@ func (e *editor) enter() {
 		e.finishTrace(false)
 	case e.tool == toolGuide:
 		e.bandFromGuides()
+	case e.tool == toolLace && e.laceDrawing:
+		e.finishLace()
 	}
 }
 
@@ -1682,6 +1712,14 @@ func (e *editor) backspace() {
 	}
 	if e.tool == toolGuide {
 		e.deleteGuides(e.gsel)
+	}
+	if e.tool == toolLace {
+		switch li := e.selectedLace(); {
+		case li >= 0 && e.laceDrawing:
+			e.unlaceLast()
+		case li >= 0:
+			e.removeLace(li)
+		}
 	}
 }
 
@@ -1704,6 +1742,10 @@ func (e *editor) escape() {
 		e.region = nil
 	case e.tool == toolTrim && e.trimSel != nil:
 		e.trimSel = nil
+	case e.tool == toolLace && e.laceDrawing:
+		e.finishLace()
+	case e.tool == toolLace && e.laceSel >= 0:
+		e.laceSel = -1
 	default:
 		e.sel = 0
 	}
@@ -2162,11 +2204,25 @@ func (e *editor) statusLines(compile string) []string {
 		}
 	case toolDecor:
 		lines = append(lines,
-			"  Click on a piece to place a rivet",
-			"  Ctrl+click places a brad",
-			"  Drag one to move it",
+			"  Click on a piece to place a "+e.decorKind+" (the Clothing tab picks rivets, brads or eyelets)",
+			"  Drag one to move it; lacing through an eyelet follows it",
 			"  Right-click removes one",
 			"  In mirror mode, the mirror image follows")
+	case toolLace:
+		lines = append(lines,
+			"  Click an eyelet to start a lacing, then each eyelet it goes through in turn",
+			"  Ctrl+click an eyelet: the span to it goes under the cloth, unseen",
+			"  Click off the eyelets, Enter or right-click finishes it; Backspace takes back the last eyelet",
+			"  Click a lacing's span to select it: the Clothing tab's settings change its kind, colour and width; Delete or right-click removes it",
+			"  Place eyelets with the decor tool (D), choosing them on the Clothing tab")
+		if li := e.selectedLace(); li >= 0 {
+			l := e.laces[li]
+			state := "Selected"
+			if e.laceDrawing {
+				state = "Drawing"
+			}
+			lines = append(lines, fmt.Sprintf("  %s: %s through %d eyelets", state, laceName(l), len(l.Eyelets)))
+		}
 	case toolGuide:
 		lines = append(lines,
 			"  Click on the skin (in the map, or on the body with Shift) to place a guide: a plane across the nearest bone, whose cut through the skin shows on the map for drawing against",
@@ -2203,6 +2259,7 @@ func (e *editor) statusLines(compile string) []string {
 		"  G  guides",
 		"  P  paint",
 		"  B  trim edges (lace)",
+		"  J  lacing through eyelets",
 		"  Tab  next tool",
 		"Settings (also on the Clothing tab):",
 		"  M  material: "+e.materialName(e.mat),

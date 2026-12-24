@@ -10,7 +10,8 @@ import (
 // Part kinds besides material names.
 const (
 	Thread = "thread" // stitches
-	Metal  = "metal"  // rivets and brads
+	Metal  = "metal"  // rivets, brads and eyelets
+	Hole   = "hole"   // the dark inside of an eyelet
 )
 
 // Point is a point on a fitted garment: a weighted sum of garment
@@ -22,9 +23,14 @@ const (
 // parts (decorations) use it, so they keep their shape on every body,
 // where points placed by UV stretch with the skin. If Frame's vertices
 // differ, the frame is along Frame[0]-Frame[1] instead.
+//
+// V2 and W2 add more vertices to the sum: a lacing's span blends the
+// points at its two eyelets, which may be in different triangles.
 type Point struct {
 	V     [3]int32
 	W     [3]float64
+	V2    [3]int32
+	W2    [3]float64
 	Lift  float64
 	Off   [2]float64
 	Frame [2]int32
@@ -34,7 +40,8 @@ type Point struct {
 // puts it on the garment as fitted, so it follows relaxation, morphs and
 // posing.
 type DressPart struct {
-	// Kind is a material kind, a trim kind, Thread or Metal.
+	// Kind is a material kind, a trim kind, a lacing kind, Thread, Metal
+	// or Hole.
 	Kind string
 	// Color is linear RGB.
 	Color  [3]float64
@@ -47,11 +54,12 @@ type DressPart struct {
 
 // Dressing is everything drawn for a garment: each geometry material
 // (extruded if it is thick, with its seam ridges), then the thread of each
-// material's stitches, then each trim, then the decorations by kind.
+// material's stitches, then each trim, then the decorations by kind and
+// the eyelets' holes, then each lacing.
 type Dressing struct {
 	Parts []DressPart
 	// Skipped counts decorations that are not on the garment or are of an
-	// unknown kind.
+	// unknown kind, and lacing spans with an end off the garment.
 	Skipped int
 
 	g   *Garment
@@ -85,8 +93,10 @@ func (d *Dressing) Normals(verts []mh.V3) []mh.V3 {
 type DecorSpec struct {
 	Color [3]float64 // linear RGB
 	// Profile is the head's cross-section, outside in: (radius, height)
-	// as fractions of the diameter. The last has radius 0, the top.
+	// as fractions of the diameter. The last has radius 0, the top, or
+	// Hole, the radius of a hole through it.
 	Profile [][2]float64
+	Hole    float64
 }
 
 var decorations = map[string]DecorSpec{
@@ -94,10 +104,24 @@ var decorations = map[string]DecorSpec{
 	"rivet": {Color: [3]float64{0.55, 0.37, 0.12}, Profile: domeProfile(0, 0.5, 0.3)},
 	// A brad is a nickel head with a flat rim and a low dome.
 	"brad": {Color: [3]float64{0.5, 0.5, 0.52}, Profile: append([][2]float64{{0.5, 0}, {0.5, 0.06}}, domeProfile(0.07, 0.38, 0.12)...)},
+	// An eyelet is a brass ring with a rolled lip, around a hole lacing
+	// goes through.
+	Eyelet: {Color: [3]float64{0.55, 0.37, 0.12}, Hole: 0.25,
+		Profile: [][2]float64{{0.5, 0}, {0.48, 0.05}, {0.43, 0.09}, {0.36, 0.1}, {0.3, 0.08}, {0.26, 0.04}, {0.25, 0}}},
 }
 
+// Decoration kinds.
+const (
+	Rivet  = "rivet"
+	Brad   = "brad"
+	Eyelet = "eyelet"
+)
+
 // DecorKinds lists the decoration kinds, in the editor's order.
-var DecorKinds = []string{"rivet", "brad"}
+var DecorKinds = []string{Rivet, Brad, Eyelet}
+
+// holeColor is the inside of an eyelet: what shows through it, in shade.
+var holeColor = [3]float64{0.03, 0.025, 0.02}
 
 // Decor returns the spec of a decoration kind.
 func Decor(kind string) (DecorSpec, bool) {
@@ -146,6 +170,12 @@ func (p *DressPart) Place(verts, normals []mh.V3) []mh.V3 {
 		var x, n mh.V3
 		for k, v := range q.V {
 			if w := q.W[k]; w != 0 {
+				x = x.Add(verts[v].Scale(w))
+				n = n.Add(normals[v].Scale(w))
+			}
+		}
+		for k, v := range q.V2 {
+			if w := q.W2[k]; w != 0 {
 				x = x.Add(verts[v].Scale(w))
 				n = n.Add(normals[v].Scale(w))
 			}
@@ -240,11 +270,12 @@ func (g *Garment) Dress() *Dressing {
 			}
 		}
 	}
+	holes := DressPart{Kind: Hole, Color: holeColor}
 	for _, kind := range DecorKinds {
 		spec := decorations[kind]
 		p := DressPart{Kind: Metal, Color: spec.Color}
 		for _, dec := range g.Decor {
-			if dec.Kind == kind && !b.decorate(&p, dec, spec) {
+			if dec.Kind == kind && !b.decorate(&p, &holes, dec, spec) {
 				d.Skipped++
 			}
 		}
@@ -252,9 +283,26 @@ func (g *Garment) Dress() *Dressing {
 			d.Parts = append(d.Parts, p)
 		}
 	}
+	if len(holes.Faces) > 0 {
+		d.Parts = append(d.Parts, holes)
+	}
 	for _, dec := range g.Decor {
 		if _, ok := decorations[dec.Kind]; !ok {
 			d.Skipped++
+		}
+	}
+	if len(g.Laces) > 0 {
+		b.rest = g.Fit(g.Surface.Rest)
+		b.restN = d.Normals(b.rest)
+		for _, l := range g.Laces {
+			if _, ok := LacingKind(l.Kind); !ok {
+				continue
+			}
+			p := DressPart{Kind: l.Kind, Color: l.Color}
+			d.Skipped += b.lace(l, &p)
+			if len(p.Faces) > 0 {
+				d.Parts = append(d.Parts, p)
+			}
 		}
 	}
 	return d
@@ -265,6 +313,9 @@ type dresser struct {
 	g     *Garment
 	grid  uvGrid
 	specs []MaterialSpec
+	// rest and restN are the garment's vertices on the unmorphed skin and
+	// their lift normals, for lacings.
+	rest, restN []mh.V3
 }
 
 // cloth is material mi's faces: a single surface, or for a thick material
@@ -711,10 +762,10 @@ func (b *dresser) ridge(l *stitchLine, side float64, sp RidgeSpec, p *DressPart)
 	}
 }
 
-// decorate adds one decoration's head to p, and reports whether it is on
-// the garment. The head is rigid: rings of points about its centre, in
-// the garment's tangent plane there.
-func (b *dresser) decorate(p *DressPart, dec Decoration, spec DecorSpec) bool {
+// decorate adds one decoration's head to p, and its hole (if it has one)
+// to holes, and reports whether it is on the garment. The head is rigid:
+// rings of points about its centre, in the garment's tangent plane there.
+func (b *dresser) decorate(p, holes *DressPart, dec Decoration, spec DecorSpec) bool {
 	ti, w, ok := b.locate(dec.UV)
 	if !ok {
 		return false
@@ -726,7 +777,7 @@ func (b *dresser) decorate(p *DressPart, dec Decoration, spec DecorSpec) bool {
 	var prev []int32
 	for ri, pr := range spec.Profile {
 		r, h := pr[0]*dec.Size, pr[1]*dec.Size
-		if ri == len(spec.Profile)-1 {
+		if ri == len(spec.Profile)-1 && spec.Hole == 0 {
 			top := p.add([]Point{at(h, [2]float64{})}, [][2]float64{dec.UV})
 			for k := range prev {
 				f := [3]int32{prev[k], prev[(k+1)%len(prev)], top}
@@ -755,6 +806,25 @@ func (b *dresser) decorate(p *DressPart, dec Decoration, spec DecorSpec) bool {
 			p.quad(prev[k], prev[k1], ring[k1], ring[k])
 		}
 		prev = ring
+	}
+	if spec.Hole > 0 {
+		// A dark disc on the cloth, inside the ring.
+		r := spec.Hole * dec.Size
+		pts := []Point{at(0, [2]float64{})}
+		for k := range decorSegments {
+			a := 2 * math.Pi * float64(k) / decorSegments
+			pts = append(pts, at(0, [2]float64{r * math.Cos(a), r * math.Sin(a)}))
+		}
+		uvs := make([][2]float64, len(pts))
+		for k := range uvs {
+			uvs[k] = dec.UV
+		}
+		c := holes.add(pts, uvs)
+		for k := range int32(decorSegments) {
+			f := [3]int32{c, c + 1 + k, c + 1 + (k+1)%decorSegments}
+			holes.Faces = append(holes.Faces, f)
+			holes.FaceUVs = append(holes.FaceUVs, f)
+		}
 	}
 	return true
 }

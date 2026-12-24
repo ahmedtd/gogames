@@ -82,5 +82,3 @@ func TestDressColors(t *testing.T) {
 		t.Error("no thread")
 	}
 }
-
-func scale3(c [3]float64, f float64) [3]float64 { return [3]float64{c[0] * f, c[1] * f, c[2] * f} }

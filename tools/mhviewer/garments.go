@@ -211,6 +211,15 @@ func garmentMaterial(p *clothing.DressPart) material {
 		mat.lace, mat.laceRepeat = true, float32(spec.Repeat)
 	case clothing.Metal:
 		mat.wrap, mat.spec, mat.shininess = 0, 1.4, 90
+	case clothing.Hole:
+		mat.wrap, mat.spec, mat.shininess = 0, 0, 1
+	case clothing.Cord:
+		// Twisted cotton strands, matte with a soft sheen on each.
+		mat.wrap, mat.spec, mat.shininess = 0.3, 0.12, 14
+		mat.grain, mat.grainScale, mat.twist = 1, 1, true
+	case clothing.Ribbon:
+		// Satin: a bright, tight sheen.
+		mat.wrap, mat.spec, mat.shininess = 0.2, 0.6, 60
 	}
 	return mat
 }
