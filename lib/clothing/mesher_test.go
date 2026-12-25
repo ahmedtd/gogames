@@ -376,3 +376,86 @@ func TestCheckLines(t *testing.T) {
 		t.Errorf("%d lines back, want 3 (split where they meet)", len(back.Lines))
 	}
 }
+
+// Drapes hang from outline edges and lines: meshing puts them on the
+// triangle edges along them, and PieceOutline gets them back.
+func TestMeshDrapes(t *testing.T) {
+	poly := square([2]float64{0.4, 0.5}, 0.05)
+	// The bottom edge hangs drape 1 (index 2), the diagonal drape 0.
+	o := Outline{Poly: poly, Stitched: make([]bool, 4), Drape: []uint16{2, 0, 0, 0}, Edge: 0.01, Lines: []Line{
+		{Pts: [][2]float64{poly[3], poly[1]}, Stitched: []bool{false}, Drape: []uint16{1}},
+	}}
+	if err := o.Check(); err != nil {
+		t.Fatal(err)
+	}
+	pc, err := o.Mesh(nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := &Pattern{Materials: DefaultMaterials(Cotton), Drapes: []Drape{DefaultDrape, DefaultDrape}, Pieces: []Piece{*pc}}
+	if err := p.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	bottom := func(q [2]float64) bool { return math.Abs(q[1]-poly[0][1]) < 1e-12 }
+	n := [2]int{}
+	for _, de := range pc.Draped {
+		a, b := pc.UV[de.Edge[0]], pc.UV[de.Edge[1]]
+		if want := uint16(0); bottom(a) && bottom(b) {
+			want = 1
+			if de.Drape != want {
+				t.Errorf("bottom edge %v-%v drape %d, want %d", a, b, de.Drape, want)
+			}
+		} else if de.Drape != want {
+			t.Errorf("line edge %v-%v drape %d, want %d", a, b, de.Drape, want)
+		}
+		n[de.Drape]++
+	}
+	if n[0] != len(pc.Lines) || n[1] == 0 {
+		t.Errorf("%d line edges draped of %d, %d bottom edges", n[0], len(pc.Lines), n[1])
+	}
+
+	back, err := PieceOutline(pc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range back.Poly {
+		a, b := back.Poly[i], back.Poly[(i+1)%len(back.Poly)]
+		if want := map[bool]uint16{true: 2}[bottom(a) && bottom(b)]; back.DrapeAt(i) != want {
+			t.Errorf("edge %v-%v back: drape %d, want %d", a, b, back.DrapeAt(i), want)
+		}
+	}
+	if len(back.Lines) != 1 {
+		t.Fatalf("%d lines back, want 1", len(back.Lines))
+	}
+	for i := range len(back.Lines[0].Pts) - 1 {
+		if back.Lines[0].DrapeAt(i) != 1 {
+			t.Errorf("line segment %d back: drape %d, want 1", i, back.Lines[0].DrapeAt(i))
+		}
+	}
+	// Reversed, the drapes stay on their edges.
+	r := o.Reversed()
+	for i := range r.Poly {
+		a, b := r.Poly[i], r.Poly[(i+1)%4]
+		if want := map[bool]uint16{true: 2}[bottom(a) && bottom(b)]; r.DrapeAt(i) != want {
+			t.Errorf("reversed edge %v-%v drape %d, want %d", a, b, r.DrapeAt(i), want)
+		}
+	}
+	if rl := o.Lines[0].Reversed(); rl.DrapeAt(0) != 1 {
+		t.Errorf("reversed line drape %d", rl.DrapeAt(0))
+	}
+	back.Edge = o.Edge
+	again, err := back.Mesh(nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The edges split differently, but the same length hangs each drape.
+	length := func(pc *Piece) (l [2]float64) {
+		for _, de := range pc.Draped {
+			l[de.Drape] += dist2(pc.UV[de.Edge[0]], pc.UV[de.Edge[1]])
+		}
+		return l
+	}
+	if got, want := length(again), length(pc); math.Abs(got[0]-want[0]) > 1e-9 || math.Abs(got[1]-want[1]) > 1e-9 {
+		t.Errorf("meshed again: drapes %v long, want %v", got, want)
+	}
+}

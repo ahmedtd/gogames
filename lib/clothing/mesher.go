@@ -27,6 +27,9 @@ type Outline struct {
 	// Gather gives each edge's gather likewise: 0 for none, k for the
 	// pattern's gather k-1. It may be nil.
 	Gather []uint16
+	// Drape gives the drape hanging from each edge likewise. It may be
+	// nil.
+	Drape []uint16
 	// Lines are polylines inside the piece that the mesh follows: detail,
 	// or stitching across the piece. An end may be an outline point, a
 	// point of another line, or inside the piece; every other point is
@@ -44,6 +47,18 @@ type Line struct {
 	// stitched: Bare[i][0] on its left, Bare[i][1] on its right. It may be
 	// nil.
 	Bare [][2]bool
+	// Drape gives the drape hanging from each segment: 0 for none, k for
+	// the pattern's drape k-1. It may be nil.
+	Drape []uint16
+}
+
+// DrapeAt returns segment i's drape: 0 for none, k for the pattern's
+// drape k-1.
+func (l Line) DrapeAt(i int) uint16 {
+	if i < len(l.Drape) {
+		return l.Drape[i]
+	}
+	return 0
 }
 
 // BareAt reports whether segment i is stitched with no thread on a side
@@ -52,21 +67,22 @@ func (l Line) BareAt(i, side int) bool {
 	return i < len(l.Bare) && l.Bare[i][side] && l.Stitched[i]
 }
 
-// Clone returns a deep copy, with Bare made full length.
+// Clone returns a deep copy, with Bare and Drape made full length.
 func (l Line) Clone() Line {
-	c := Line{Pts: slices.Clone(l.Pts), Stitched: slices.Clone(l.Stitched), Bare: make([][2]bool, len(l.Stitched))}
+	c := Line{Pts: slices.Clone(l.Pts), Stitched: slices.Clone(l.Stitched), Bare: make([][2]bool, len(l.Stitched)), Drape: make([]uint16, len(l.Stitched))}
 	copy(c.Bare, l.Bare)
+	copy(c.Drape, l.Drape)
 	return c
 }
 
 // Reversed returns the line traced from its other end.
 func (l Line) Reversed() Line {
 	n := len(l.Stitched)
-	r := Line{Pts: slices.Clone(l.Pts), Stitched: make([]bool, n), Bare: make([][2]bool, n)}
+	r := Line{Pts: slices.Clone(l.Pts), Stitched: make([]bool, n), Bare: make([][2]bool, n), Drape: make([]uint16, n)}
 	slices.Reverse(r.Pts)
 	for i := range n {
 		k := n - 1 - i
-		r.Stitched[i], r.Bare[i] = l.Stitched[k], [2]bool{l.BareAt(k, 1), l.BareAt(k, 0)}
+		r.Stitched[i], r.Bare[i], r.Drape[i] = l.Stitched[k], [2]bool{l.BareAt(k, 1), l.BareAt(k, 0)}, l.DrapeAt(k)
 	}
 	return r
 }
@@ -93,13 +109,24 @@ func (o Outline) GatherAt(i int) uint16 {
 	return 0
 }
 
-// Clone returns a deep copy, with Bare, Trim and Gather made full length.
+// DrapeAt returns edge i's drape: 0 for none, k for the pattern's drape
+// k-1.
+func (o Outline) DrapeAt(i int) uint16 {
+	if i < len(o.Drape) {
+		return o.Drape[i]
+	}
+	return 0
+}
+
+// Clone returns a deep copy, with Bare, Trim, Gather and Drape made full
+// length.
 func (o Outline) Clone() Outline {
 	n := len(o.Poly)
-	c := Outline{Poly: slices.Clone(o.Poly), Stitched: slices.Clone(o.Stitched), Bare: make([]bool, n), Trim: make([]uint16, n), Gather: make([]uint16, n), Edge: o.Edge}
+	c := Outline{Poly: slices.Clone(o.Poly), Stitched: slices.Clone(o.Stitched), Bare: make([]bool, n), Trim: make([]uint16, n), Gather: make([]uint16, n), Drape: make([]uint16, n), Edge: o.Edge}
 	copy(c.Bare, o.Bare)
 	copy(c.Trim, o.Trim)
 	copy(c.Gather, o.Gather)
+	copy(c.Drape, o.Drape)
 	for _, l := range o.Lines {
 		c.Lines = append(c.Lines, l.Clone())
 	}
@@ -120,7 +147,7 @@ func PolygonArea(poly [][2]float64) float64 {
 // Reversed returns the outline traced the other way round.
 func (o Outline) Reversed() Outline {
 	n := len(o.Poly)
-	r := Outline{Poly: make([][2]float64, n), Stitched: make([]bool, n), Bare: make([]bool, n), Trim: make([]uint16, n), Gather: make([]uint16, n), Edge: o.Edge}
+	r := Outline{Poly: make([][2]float64, n), Stitched: make([]bool, n), Bare: make([]bool, n), Trim: make([]uint16, n), Gather: make([]uint16, n), Drape: make([]uint16, n), Edge: o.Edge}
 	for _, l := range o.Lines {
 		r.Lines = append(r.Lines, l.Clone())
 	}
@@ -131,13 +158,16 @@ func (o Outline) Reversed() Outline {
 	// original edge n-2-i, backwards.
 	for i := range n {
 		k := ((n-2-i)%n + n) % n
-		r.Stitched[i], r.Bare[i], r.Trim[i], r.Gather[i] = o.Stitched[k], o.BareAt(k), o.TrimAt(k), o.GatherAt(k)
+		r.Stitched[i], r.Bare[i], r.Trim[i], r.Gather[i], r.Drape[i] = o.Stitched[k], o.BareAt(k), o.TrimAt(k), o.GatherAt(k), o.DrapeAt(k)
 	}
 	if o.Trim == nil {
 		r.Trim = nil
 	}
 	if o.Gather == nil {
 		r.Gather = nil
+	}
+	if o.Drape == nil {
+		r.Drape = nil
 	}
 	return r
 }
@@ -160,6 +190,9 @@ func (o Outline) Check() error {
 	}
 	if o.Gather != nil && len(o.Gather) != n {
 		return fmt.Errorf("%d gathers for %d edges", len(o.Gather), n)
+	}
+	if o.Drape != nil && len(o.Drape) != n {
+		return fmt.Errorf("%d drapes for %d edges", len(o.Drape), n)
 	}
 	for i, p := range o.Poly {
 		if !finite(p[0]) || !finite(p[1]) {
@@ -223,6 +256,9 @@ func (o Outline) checkLines() error {
 		}
 		if l.Bare != nil && len(l.Bare) != len(l.Stitched) {
 			return fmt.Errorf("line %d: %d bare flags for %d segments", li, len(l.Bare), len(l.Stitched))
+		}
+		if l.Drape != nil && len(l.Drape) != len(l.Stitched) {
+			return fmt.Errorf("line %d: %d drapes for %d segments", li, len(l.Drape), len(l.Stitched))
 		}
 		for i, p := range l.Pts {
 			if !finite(p[0]) || !finite(p[1]) {
@@ -340,6 +376,7 @@ func (o Outline) Mesh(old *Piece, mat uint16) (*Piece, error) {
 		e        [2]int32
 		stitched bool
 		bare     [2]bool
+		drape    uint16
 	}
 	var lineEdges []lineEdge
 	if len(o.Lines) > 0 {
@@ -371,7 +408,7 @@ func (o Outline) Mesh(old *Piece, mat uint16) (*Piece, error) {
 					if err != nil {
 						return nil, err
 					}
-					lineEdges = append(lineEdges, lineEdge{[2]int32{prev, v}, l.Stitched[i], [2]bool{l.BareAt(i, 0), l.BareAt(i, 1)}})
+					lineEdges = append(lineEdges, lineEdge{[2]int32{prev, v}, l.Stitched[i], [2]bool{l.BareAt(i, 0), l.BareAt(i, 1)}, l.DrapeAt(i)})
 					prev = v
 				}
 			}
@@ -450,9 +487,15 @@ func (o Outline) Mesh(old *Piece, mat uint16) (*Piece, error) {
 		if g := o.GatherAt(m.edgeOf[i]); g > 0 {
 			pc.Gathered = append(pc.Gathered, GatheredEdge{Edge: [2]int32{int32(i), int32((i + 1) % nb)}, Gather: g - 1})
 		}
+		if d := o.DrapeAt(m.edgeOf[i]); d > 0 {
+			pc.Draped = append(pc.Draped, DrapedEdge{Edge: [2]int32{int32(i), int32((i + 1) % nb)}, Drape: d - 1})
+		}
 	}
 	for _, le := range lineEdges {
 		pc.Lines = append(pc.Lines, le.e)
+		if le.drape > 0 {
+			pc.Draped = append(pc.Draped, DrapedEdge{Edge: le.e, Drape: le.drape - 1})
+		}
 		if le.stitched {
 			pc.Stitched = append(pc.Stitched, le.e)
 			if le.bare[0] {
@@ -516,6 +559,10 @@ func PieceOutline(pc *Piece) (Outline, error) {
 	for _, ge := range pc.Gathered {
 		gather[edgeKey(ge.Edge[0], ge.Edge[1])] = ge.Gather + 1
 	}
+	drape := map[[2]int32]uint16{}
+	for _, de := range pc.Draped {
+		drape[edgeKey(de.Edge[0], de.Edge[1])] = de.Drape + 1
+	}
 	start := int32(math.MaxInt32)
 	for a := range next {
 		start = min(start, a)
@@ -531,6 +578,7 @@ func PieceOutline(pc *Piece) (Outline, error) {
 		o.Bare = append(o.Bare, bare[edgeKey(v, w)])
 		o.Trim = append(o.Trim, trim[edgeKey(v, w)])
 		o.Gather = append(o.Gather, gather[edgeKey(v, w)])
+		o.Drape = append(o.Drape, drape[edgeKey(v, w)])
 		if v = w; v == start {
 			break
 		}
@@ -541,14 +589,14 @@ func PieceOutline(pc *Piece) (Outline, error) {
 	if len(o.Poly) != len(next) {
 		return Outline{}, errors.New("the piece has holes or several parts")
 	}
-	o.Lines = pieceLines(pc, next, stitched)
+	o.Lines = pieceLines(pc, next, stitched, drape)
 	return o, nil
 }
 
 // pieceLines chains a piece's line edges into lines, each from an end (a
 // border vertex, or a point where lines meet or stop) to the next; a loop
 // with no end starts anywhere on it.
-func pieceLines(pc *Piece, border map[int32]int32, stitched map[[2]int32]bool) []Line {
+func pieceLines(pc *Piece, border map[int32]int32, stitched map[[2]int32]bool, drape map[[2]int32]uint16) []Line {
 	if len(pc.Lines) == 0 {
 		return nil
 	}
@@ -574,6 +622,7 @@ func pieceLines(pc *Piece, border map[int32]int32, stitched map[[2]int32]bool) [
 			l.Pts = append(l.Pts, pc.UV[to])
 			l.Stitched = append(l.Stitched, stitched[k])
 			l.Bare = append(l.Bare, [2]bool{bare[[2]int32{from, to}], bare[[2]int32{to, from}]})
+			l.Drape = append(l.Drape, drape[k])
 			if isEnd(to) {
 				return l
 			}

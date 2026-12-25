@@ -81,6 +81,7 @@ func (p *edPiece) clone() *edPiece {
 	pc.Stitched, pc.Bare, pc.Lines, pc.Decor = slices.Clone(pc.Stitched), slices.Clone(pc.Bare), slices.Clone(pc.Lines), slices.Clone(pc.Decor)
 	pc.Trimmed = slices.Clone(pc.Trimmed)
 	pc.Gathered = slices.Clone(pc.Gathered)
+	pc.Draped = slices.Clone(pc.Draped)
 	q.pc = &pc
 	return &q
 }
@@ -94,6 +95,7 @@ type edSnapshot struct {
 	materials []clothing.Material
 	trims     []clothing.Trim
 	gathers   []clothing.Gather
+	drapes    []clothing.Drape
 	laces     []clothing.Lacing
 }
 
@@ -160,6 +162,9 @@ type editor struct {
 	gather                   clothing.Gather
 	gatherSel                *gatherSel
 	gatherEdit, gatherPushes int
+	// drapes are the drapes outline and line edges hang (Outline.Drape,
+	// Line.Drape); each refers to e.materials and e.gathers.
+	drapes []clothing.Drape
 	// decorKind is the kind of decoration the decor tool places.
 	decorKind string
 	pieces    []*edPiece
@@ -336,6 +341,7 @@ func (e *editor) load(p *clothing.Pattern) error {
 	e.materials = slices.Clone(p.Materials)
 	e.trims = slices.Clone(p.Trims)
 	e.gathers = slices.Clone(p.Gathers)
+	e.drapes = slices.Clone(p.Drapes)
 	e.laces = cloneLaces(p.Laces)
 	e.guides = slices.Clone(p.Guides)
 	e.paint = clonePaint(p.Paint)
@@ -427,17 +433,31 @@ func (e *editor) pattern() *clothing.Pattern {
 	for i := range gatherRemap {
 		gatherRemap[i] = -1
 	}
+	material := func(m uint16) uint16 {
+		if remap[m] < 0 {
+			remap[m] = len(p.Materials)
+			p.Materials = append(p.Materials, e.materials[m])
+		}
+		return uint16(remap[m])
+	}
+	gather := func(g uint16) uint16 {
+		if gatherRemap[g] < 0 {
+			gatherRemap[g] = len(p.Gathers)
+			p.Gathers = append(p.Gathers, e.gathers[g])
+		}
+		return uint16(gatherRemap[g])
+	}
+	drapeRemap := make([]int, len(e.drapes))
+	for i := range drapeRemap {
+		drapeRemap[i] = -1
+	}
 	for i, ep := range e.pieces {
 		pc := *ep.clone().pc
 		if pc.Name == "" {
 			pc.Name = fmt.Sprintf("piece %d", i+1)
 		}
 		for ti, m := range pc.TriMat {
-			if remap[m] < 0 {
-				remap[m] = len(p.Materials)
-				p.Materials = append(p.Materials, e.materials[m])
-			}
-			pc.TriMat[ti] = uint16(remap[m])
+			pc.TriMat[ti] = material(m)
 		}
 		for k, te := range pc.Trimmed {
 			if trimRemap[te.Trim] < 0 {
@@ -447,11 +467,19 @@ func (e *editor) pattern() *clothing.Pattern {
 			pc.Trimmed[k].Trim = uint16(trimRemap[te.Trim])
 		}
 		for k, ge := range pc.Gathered {
-			if gatherRemap[ge.Gather] < 0 {
-				gatherRemap[ge.Gather] = len(p.Gathers)
-				p.Gathers = append(p.Gathers, e.gathers[ge.Gather])
+			pc.Gathered[k].Gather = gather(ge.Gather)
+		}
+		for k, de := range pc.Draped {
+			if drapeRemap[de.Drape] < 0 {
+				d := e.drapes[de.Drape]
+				d.Material = material(d.Material)
+				if d.Gather > 0 {
+					d.Gather = gather(d.Gather-1) + 1
+				}
+				drapeRemap[de.Drape] = len(p.Drapes)
+				p.Drapes = append(p.Drapes, d)
 			}
-			pc.Gathered[k].Gather = uint16(gatherRemap[ge.Gather])
+			pc.Draped[k].Drape = uint16(drapeRemap[de.Drape])
 		}
 		p.Pieces = append(p.Pieces, pc)
 	}
@@ -522,7 +550,7 @@ func (e *editor) piece(id int) *edPiece {
 
 // snapshot captures the state for undo.
 func (e *editor) snapshot() *edSnapshot {
-	s := &edSnapshot{nextID: e.nextID, guides: slices.Clone(e.guides), paint: clonePaint(e.paint), materials: slices.Clone(e.materials), trims: slices.Clone(e.trims), gathers: slices.Clone(e.gathers), laces: cloneLaces(e.laces)}
+	s := &edSnapshot{nextID: e.nextID, guides: slices.Clone(e.guides), paint: clonePaint(e.paint), materials: slices.Clone(e.materials), trims: slices.Clone(e.trims), gathers: slices.Clone(e.gathers), drapes: slices.Clone(e.drapes), laces: cloneLaces(e.laces)}
 	for _, p := range e.pieces {
 		s.pieces = append(s.pieces, p.clone())
 	}
@@ -538,6 +566,7 @@ func (e *editor) restore(s *edSnapshot) {
 	e.materials = slices.Clone(s.materials)
 	e.trims = slices.Clone(s.trims)
 	e.gathers = slices.Clone(s.gathers)
+	e.drapes = slices.Clone(s.drapes)
 	e.laces = cloneLaces(s.laces)
 	e.colorEdit, e.trimEdit, e.laceEdit, e.gatherEdit = -1, -1, -1, -1
 	if e.laceSel >= len(e.laces) || e.laceDrawing && len(e.laces[e.laceSel].Eyelets) == 0 {
@@ -1646,10 +1675,10 @@ func (e *editor) splitAt(p *edPiece, ends [2][2]float64) (*edPiece, error) {
 		for k := from; ; k = (k + 1) % n {
 			h.Poly = append(h.Poly, o.Poly[k])
 			if k == to {
-				h.Stitched, h.Bare, h.Trim, h.Gather = append(h.Stitched, true), append(h.Bare, false), append(h.Trim, 0), append(h.Gather, 0)
+				h.Stitched, h.Bare, h.Trim, h.Gather, h.Drape = append(h.Stitched, true), append(h.Bare, false), append(h.Trim, 0), append(h.Gather, 0), append(h.Drape, 0)
 				break
 			}
-			h.Stitched, h.Bare, h.Trim, h.Gather = append(h.Stitched, o.Stitched[k]), append(h.Bare, o.BareAt(k)), append(h.Trim, o.TrimAt(k)), append(h.Gather, o.GatherAt(k))
+			h.Stitched, h.Bare, h.Trim, h.Gather, h.Drape = append(h.Stitched, o.Stitched[k]), append(h.Bare, o.BareAt(k)), append(h.Trim, o.TrimAt(k)), append(h.Gather, o.GatherAt(k)), append(h.Drape, o.DrapeAt(k))
 		}
 		return h
 	}
@@ -1985,6 +2014,9 @@ func insertPoint(o *clothing.Outline, i int, at [2]float64) {
 	if o.Gather != nil {
 		o.Gather = slices.Insert(o.Gather, i+1, o.Gather[i])
 	}
+	if o.Drape != nil {
+		o.Drape = slices.Insert(o.Drape, i+1, o.Drape[i])
+	}
 }
 
 // deletePoint removes point i of o: edge i-1 takes the place of both
@@ -2000,6 +2032,9 @@ func deletePoint(o *clothing.Outline, i int) {
 	}
 	if o.Gather != nil {
 		o.Gather = slices.Delete(o.Gather, i, i+1)
+	}
+	if o.Drape != nil {
+		o.Drape = slices.Delete(o.Drape, i, i+1)
 	}
 }
 
@@ -2021,7 +2056,7 @@ func simplify(o clothing.Outline) clothing.Outline {
 		n := len(o.Poly)
 		for i := range n {
 			prev, next := (i+n-1)%n, (i+1)%n
-			if straight(o.Poly[prev], o.Poly[i], o.Poly[next]) && o.Stitched[prev] == o.Stitched[i] && o.BareAt(prev) == o.BareAt(i) && o.TrimAt(prev) == o.TrimAt(i) && o.GatherAt(prev) == o.GatherAt(i) && !joint(o.Poly[i], -1) {
+			if straight(o.Poly[prev], o.Poly[i], o.Poly[next]) && o.Stitched[prev] == o.Stitched[i] && o.BareAt(prev) == o.BareAt(i) && o.TrimAt(prev) == o.TrimAt(i) && o.GatherAt(prev) == o.GatherAt(i) && o.DrapeAt(prev) == o.DrapeAt(i) && !joint(o.Poly[i], -1) {
 				deletePoint(&o, i)
 				changed = true
 				break
@@ -2034,7 +2069,7 @@ func simplify(o clothing.Outline) clothing.Outline {
 			changed = false
 			for i := 1; i < len(ln.Pts)-1; i++ {
 				if straight(ln.Pts[i-1], ln.Pts[i], ln.Pts[i+1]) && ln.Stitched[i-1] == ln.Stitched[i] &&
-					ln.BareAt(i-1, 0) == ln.BareAt(i, 0) && ln.BareAt(i-1, 1) == ln.BareAt(i, 1) && !joint(ln.Pts[i], l) {
+					ln.BareAt(i-1, 0) == ln.BareAt(i, 0) && ln.BareAt(i-1, 1) == ln.BareAt(i, 1) && ln.DrapeAt(i-1) == ln.DrapeAt(i) && !joint(ln.Pts[i], l) {
 					deleteLinePoint(&ln, i)
 					changed = true
 					break
@@ -2066,6 +2101,9 @@ func deleteLinePoint(l *clothing.Line, i int) {
 	l.Stitched = slices.Delete(l.Stitched, seg, seg+1)
 	if l.Bare != nil {
 		l.Bare = slices.Delete(l.Bare, seg, seg+1)
+	}
+	if l.Drape != nil {
+		l.Drape = slices.Delete(l.Drape, seg, seg+1)
 	}
 }
 

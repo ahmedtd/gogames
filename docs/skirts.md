@@ -270,3 +270,32 @@ fewer bend constraints are there if it needs to be cheaper.
     fine mesh of a compiled drape (step 4) rides on it. Standing, the cone
     holds its flare like a stiff petticoat; a softer squeeze or a rest
     shape draped offline would hang better.
+- **Step 3, drape data and format: done.** `Pattern.Drapes` holds each
+  drape's settings, and `Piece.Draped` the edges it hangs from (a border
+  edge, or an edge of a line), as an index into it, the way trims and
+  gathers are kept. A `Drape` is:
+  - `Material`, an index into the pattern's materials (regions come with
+    the panel, step 6);
+  - `Length` down from the attach line, in metres (to 1.5);
+  - `Flare`, the hem's width over the top's (0.5 to 4: below 1 tapers);
+  - `Gather`, 0 or a pattern gather plus one, whose fullness makes the
+    top longer than the attach line;
+  - `Spacing`, the grid's spacing in metres (2 to 15 cm) along the line
+    and down it, rather than a count of columns and rows, so a drape keeps
+    its resolution as its length or the body changes;
+  - `Simulated`, and `Hold`, how far the hem may stray from rest (0 to 1
+    m), growing from 0 at the attach line. The cloth's behaviour will
+    come from the material kind (step 4).
+  - `DefaultDrape` is a 50 cm simulated skirt, flare 1.6, 4.5 cm spacing,
+    hold 10 cm.
+  - Validation: settings in range, each edge draped once, and on each
+    piece a drape's edges make runs (no vertex on three). A drape's edges
+    may be on several pieces (a skirt round a front and a back), so
+    joining them into one run, and finding it closed or open, is left to
+    compiling.
+  - The editor keeps drapes through remeshing (`Outline.Drape`,
+    `Line.Drape`, both 0 or a drape plus one), splitting, simplifying and
+    opening a file; saving keeps only the drapes in use, with their
+    materials and gathers remapped. There is no tool to set them yet (step
+    5).
+  - Format version 6: the drapes in the metadata, `piece.i.draped` [d, 3].

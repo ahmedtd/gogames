@@ -133,6 +133,7 @@ type Pattern struct {
     Trims  []Trim          // trim styles: kind ("lace"), colour, width
     Laces  []Lacing        // cords and ribbons through eyelets, in order
     Gathers []Gather       // gather styles: fullness, how far folds run
+    Drapes  []Drape        // cloth hanging from runs of edges (docs/skirts.md)
 }
 
 type Piece struct {
@@ -145,6 +146,7 @@ type Piece struct {
     Bare     [][2]int32    // stitched edges with no thread on this piece's side
     Trimmed  []TrimmedEdge // border edges with a trim, an index into Trims
     Gathered []GatheredEdge // border edges gathered, an index into Gathers
+    Draped   []DrapedEdge  // border or line edges a drape hangs from, an index into Drapes
     Decor    []Decoration  // rivets etc. at a UV point
 }
 ```
@@ -170,14 +172,16 @@ The header maps each tensor name to `{"dtype", "shape", "data_offsets"}`.
 `data_offsets` are relative to the data buffer, and all data is
 little-endian. The format allows only strings in `__metadata__`, so it
 holds:
-- `"format": "gogames-garment"` and `"version": "5"`;
+- `"format": "gogames-garment"` and `"version": "6"`;
 - `"garment"`: a JSON document with everything that isn't an array: the
   name, the authoring skin, the material list (each a kind and a linear
   RGB colour, `{"kind": "canvas", "color": [r, g, b]}`; version 1 had bare
   names), the trim styles (kind, colour, width; new in version 3), the
   lacings (kind, colour, width, the UV points of the eyelets they go
   through and which spans pass under the cloth; new in version 4), the
-  gather styles (fullness, run; new in version 5), piece names,
+  gather styles (fullness, run; new in version 5), the drapes
+  (material, length, flare, gather, grid spacing, simulated, hold; new in
+  version 6), piece names,
   decorations
   (kind, UV point, size), paint stroke settings and guides (kind, bone, how
   far along it, offset, normal, lock group).
@@ -195,6 +199,7 @@ Tensors, for piece *i* and paint stroke *j*:
 | `piece.i.lines` | I32 | [l, 2], optional: the triangle edges along the piece's interior lines |
 | `piece.i.trimmed` | I32 | [t, 3], optional: trimmed border edges, each (a, b, trim style) |
 | `piece.i.gathered` | I32 | [g, 3], optional: gathered border edges, each (a, b, gather style) |
+| `piece.i.draped` | I32 | [d, 3], optional: border or line edges drapes hang from, each (a, b, drape) |
 | `paint.j.points` | F64 | [p, 2] |
 
 The format forbids padding between tensors. Instead, tensors are written

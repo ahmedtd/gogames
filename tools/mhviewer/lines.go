@@ -135,6 +135,7 @@ func (e *editor) attach(p *edPiece, x [2]float64) ([]*edPiece, bool) {
 				ln.Pts = slices.Insert(ln.Pts, i+1, at)
 				ln.Stitched = slices.Insert(ln.Stitched, i+1, ln.Stitched[i])
 				ln.Bare = slices.Insert(ln.Bare, i+1, ln.Bare[i])
+				ln.Drape = slices.Insert(ln.Drape, i+1, ln.Drape[i])
 				p.out.Lines[l] = ln
 				return []*edPiece{p}, true
 			}
@@ -254,12 +255,13 @@ func (e *editor) extend(p *edPiece, pts [][2]float64) error {
 		for k := from; k != to; k = (k + 1) % n {
 			u.Poly = append(u.Poly, o.Poly[k])
 			u.Stitched, u.Bare = append(u.Stitched, o.Stitched[k]), append(u.Bare, o.BareAt(k))
+			u.Drape = append(u.Drape, o.DrapeAt(k))
 		}
 		u.Poly = append(u.Poly, o.Poly[to])
-		u.Stitched, u.Bare = append(u.Stitched, false), append(u.Bare, false)
+		u.Stitched, u.Bare, u.Drape = append(u.Stitched, false), append(u.Bare, false), append(u.Drape, 0)
 		for _, q := range via {
 			u.Poly = append(u.Poly, q)
-			u.Stitched, u.Bare = append(u.Stitched, false), append(u.Bare, false)
+			u.Stitched, u.Bare, u.Drape = append(u.Stitched, false), append(u.Bare, false), append(u.Drape, 0)
 		}
 		// The join: the old outline from to forward to from, with the old
 		// piece on its left.
@@ -271,6 +273,7 @@ func (e *editor) extend(p *edPiece, pts [][2]float64) error {
 			}
 			ln.Stitched = append(ln.Stitched, o.Stitched[k])
 			ln.Bare = append(ln.Bare, [2]bool{o.BareAt(k), false})
+			ln.Drape = append(ln.Drape, o.DrapeAt(k))
 		}
 		u.Lines = append(u.Lines, ln)
 		panel := slices.Clone(ln.Pts)

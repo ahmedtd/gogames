@@ -24,7 +24,7 @@ import (
 // the data. Its "__metadata__" entry (string values only, per the format)
 // holds "format": GarmentFormat, "version", and "garment": a JSON
 // document with the parts that are not arrays (names, materials, trims,
-// gathers, lacings, decorations, paint settings).
+// gathers, drapes, lacings, decorations, paint settings).
 //
 // Tensors, for piece i and paint stroke j:
 //
@@ -42,13 +42,17 @@ import (
 //	piece.i.gathered  I32  [g, 3]  (optional: gathered border edges, as
 //	                               two vertices and an index into the
 //	                               metadata's gathers)
+//	piece.i.draped    I32  [d, 3]  (optional: edges drapes hang from,
+//	                               border or line edges, as two
+//	                               vertices and an index into the
+//	                               metadata's drapes)
 //	paint.j.points    F64  [p, 2]
 //
 // Tensors are stored largest element first, so every tensor is aligned to
 // its element size without padding, which the format does not allow.
 const (
 	GarmentFormat  = "gogames-garment"
-	GarmentVersion = 5
+	GarmentVersion = 6
 	GarmentExt     = ".garment"
 )
 
@@ -77,6 +81,7 @@ type garmentMeta struct {
 	Materials []Material   `json:"materials"`
 	Trims     []Trim       `json:"trims,omitempty"`
 	Gathers   []Gather     `json:"gathers,omitempty"`
+	Drapes    []Drape      `json:"drapes,omitempty"`
 	Laces     []Lacing     `json:"laces,omitempty"`
 	Pieces    []pieceMeta  `json:"pieces"`
 	Paint     []strokeMeta `json:"paint,omitempty"`
@@ -122,7 +127,7 @@ func WriteGarment(w io.Writer, p *Pattern) error {
 	if err := p.Validate(); err != nil {
 		return err
 	}
-	meta := garmentMeta{Name: p.Name, Skin: p.Skin, Materials: p.Materials, Trims: p.Trims, Gathers: p.Gathers, Laces: p.Laces, Guides: p.Guides}
+	meta := garmentMeta{Name: p.Name, Skin: p.Skin, Materials: p.Materials, Trims: p.Trims, Gathers: p.Gathers, Drapes: p.Drapes, Laces: p.Laces, Guides: p.Guides}
 	if meta.Materials == nil {
 		meta.Materials = []Material{}
 	}
@@ -144,20 +149,21 @@ func WriteGarment(w io.Writer, p *Pattern) error {
 		if len(pc.Lines) > 0 {
 			ts = append(ts, tensor{pre + "lines", "I32", []int64{int64(len(pc.Lines)), 2}, i32s(flat2i(pc.Lines))})
 		}
-		if len(pc.Trimmed) > 0 {
-			flat := make([]int32, 0, 3*len(pc.Trimmed))
-			for _, te := range pc.Trimmed {
-				flat = append(flat, te.Edge[0], te.Edge[1], int32(te.Trim))
+		// styled writes edges with a style (a trim, a gather, a drape).
+		styled := func(name string, n int, at func(i int) ([2]int32, uint16)) {
+			if n == 0 {
+				return
 			}
-			ts = append(ts, tensor{pre + "trimmed", "I32", []int64{int64(len(pc.Trimmed)), 3}, i32s(flat)})
-		}
-		if len(pc.Gathered) > 0 {
-			flat := make([]int32, 0, 3*len(pc.Gathered))
-			for _, ge := range pc.Gathered {
-				flat = append(flat, ge.Edge[0], ge.Edge[1], int32(ge.Gather))
+			flat := make([]int32, 0, 3*n)
+			for i := range n {
+				e, s := at(i)
+				flat = append(flat, e[0], e[1], int32(s))
 			}
-			ts = append(ts, tensor{pre + "gathered", "I32", []int64{int64(len(pc.Gathered)), 3}, i32s(flat)})
+			ts = append(ts, tensor{pre + name, "I32", []int64{int64(n), 3}, i32s(flat)})
 		}
+		styled("trimmed", len(pc.Trimmed), func(i int) ([2]int32, uint16) { return pc.Trimmed[i].Edge, pc.Trimmed[i].Trim })
+		styled("gathered", len(pc.Gathered), func(i int) ([2]int32, uint16) { return pc.Gathered[i].Edge, pc.Gathered[i].Gather })
+		styled("draped", len(pc.Draped), func(i int) ([2]int32, uint16) { return pc.Draped[i].Edge, pc.Draped[i].Drape })
 	}
 	for j, s := range p.Paint {
 		meta.Paint = append(meta.Paint, strokeMeta{Color: s.Color, Gloss: s.Gloss, Radius: s.Radius})
@@ -191,7 +197,7 @@ func ReadGarment(r io.Reader) (*Pattern, error) {
 	if err := json.Unmarshal([]byte(meta["garment"]), &gm); err != nil {
 		return nil, fmt.Errorf("garment metadata: %w", err)
 	}
-	p := &Pattern{Name: gm.Name, Skin: gm.Skin, Materials: gm.Materials, Trims: gm.Trims, Gathers: gm.Gathers, Laces: gm.Laces, Guides: gm.Guides}
+	p := &Pattern{Name: gm.Name, Skin: gm.Skin, Materials: gm.Materials, Trims: gm.Trims, Gathers: gm.Gathers, Drapes: gm.Drapes, Laces: gm.Laces, Guides: gm.Guides}
 	used := map[string]bool{}
 	get := func(name, dtype string, cols int64) (tensor, error) {
 		t, ok := ts[name]
@@ -255,31 +261,32 @@ func ReadGarment(r io.Reader) (*Pattern, error) {
 			}
 			pc.Lines = unflat2i(readI32s(lines.data))
 		}
-		if _, ok := ts[pre+"trimmed"]; ok {
-			tr, err := get(pre+"trimmed", "I32", 3)
-			if err != nil {
-				return nil, err
+		// styled reads edges with a style (a trim, a gather, a drape).
+		styled := func(name string, add func(e [2]int32, s uint16)) error {
+			if _, ok := ts[pre+name]; !ok {
+				return nil
 			}
-			flat := readI32s(tr.data)
+			t, err := get(pre+name, "I32", 3)
+			if err != nil {
+				return err
+			}
+			flat := readI32s(t.data)
 			for k := 0; k+2 < len(flat); k += 3 {
 				if flat[k+2] < 0 || flat[k+2] > math.MaxUint16 {
-					return nil, fmt.Errorf("tensor %s: trim %d", pre+"trimmed", flat[k+2])
+					return fmt.Errorf("tensor %s: style %d", pre+name, flat[k+2])
 				}
-				pc.Trimmed = append(pc.Trimmed, TrimmedEdge{Edge: [2]int32{flat[k], flat[k+1]}, Trim: uint16(flat[k+2])})
+				add([2]int32{flat[k], flat[k+1]}, uint16(flat[k+2]))
 			}
+			return nil
 		}
-		if _, ok := ts[pre+"gathered"]; ok {
-			ga, err := get(pre+"gathered", "I32", 3)
-			if err != nil {
-				return nil, err
-			}
-			flat := readI32s(ga.data)
-			for k := 0; k+2 < len(flat); k += 3 {
-				if flat[k+2] < 0 || flat[k+2] > math.MaxUint16 {
-					return nil, fmt.Errorf("tensor %s: gather %d", pre+"gathered", flat[k+2])
-				}
-				pc.Gathered = append(pc.Gathered, GatheredEdge{Edge: [2]int32{flat[k], flat[k+1]}, Gather: uint16(flat[k+2])})
-			}
+		if err := styled("trimmed", func(e [2]int32, s uint16) { pc.Trimmed = append(pc.Trimmed, TrimmedEdge{Edge: e, Trim: s}) }); err != nil {
+			return nil, err
+		}
+		if err := styled("gathered", func(e [2]int32, s uint16) { pc.Gathered = append(pc.Gathered, GatheredEdge{Edge: e, Gather: s}) }); err != nil {
+			return nil, err
+		}
+		if err := styled("draped", func(e [2]int32, s uint16) { pc.Draped = append(pc.Draped, DrapedEdge{Edge: e, Drape: s}) }); err != nil {
+			return nil, err
 		}
 		p.Pieces = append(p.Pieces, pc)
 	}

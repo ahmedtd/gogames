@@ -78,6 +78,9 @@ type Pattern struct {
 	// Piece.Gathered.
 	Trims   []Trim
 	Gathers []Gather
+	// Drapes are cloth hanging from runs of edges, referenced by index
+	// from Piece.Draped.
+	Drapes []Drape
 	// Laces are cords and ribbons threaded through eyelets, which may be
 	// on different pieces.
 	Laces  []Lacing
@@ -114,7 +117,10 @@ type Piece struct {
 	Trimmed []TrimmedEdge
 	// Gathered lists border edges the cloth is gathered along.
 	Gathered []GatheredEdge
-	Decor    []Decoration
+	// Draped lists the edges drapes hang from: border edges, or edges of
+	// Lines.
+	Draped []DrapedEdge
+	Decor  []Decoration
 }
 
 // GatheredEdge is a border edge of a piece (a vertex pair) gathered as
@@ -142,6 +148,55 @@ const (
 
 // DefaultGather is a usual gather.
 var DefaultGather = Gather{Fullness: 1.8, Run: 0.06}
+
+// DrapedEdge is an edge of a piece (a vertex pair) that drape
+// Pattern.Drapes[Drape] hangs from: a border edge or a line edge.
+type DrapedEdge struct {
+	Edge  [2]int32
+	Drape uint16
+}
+
+// Drape is cloth hanging from a run of a garment's edges: a skirt, a
+// peplum, an apron (docs/skirts.md). Its edges are listed by the pieces
+// in Piece.Draped and may be on several pieces; together they make one
+// run, closed (a tube) or open (a panel), which compiling the garment
+// finds. It is sewn under the edges, as trims are, so a trim may share
+// them.
+type Drape struct {
+	// Material is the cloth's: an index into Pattern.Materials.
+	Material uint16 `json:"material"`
+	// Length is how far, in metres, the cloth hangs down from the attach
+	// line.
+	Length float64 `json:"length"`
+	// Flare is the hem's width over the top's: 1 hangs straight, more
+	// flares, less tapers.
+	Flare float64 `json:"flare"`
+	// Gather gathers the top: 0 for none, k for Pattern.Gathers[k-1],
+	// whose fullness makes the top that much longer than the attach line.
+	Gather uint16 `json:"gather,omitempty"`
+	// Spacing is the simulation grid's spacing, in metres, along the
+	// line and down it.
+	Spacing float64 `json:"spacing"`
+	// Simulated drapes are cloth; the others are bound to the skin in
+	// their rest shape, as pieces are.
+	Simulated bool `json:"simulated"`
+	// Hold is how far, in metres, a simulated drape's hem may stray from
+	// its rest shape while the body is animated; it grows from 0 at the
+	// attach line.
+	Hold float64 `json:"hold"`
+}
+
+// Drape limits.
+const (
+	MaxDrapeLength                   = 1.5
+	MinFlare, MaxFlare               = 0.5, 4.0
+	MinDrapeSpacing, MaxDrapeSpacing = 0.02, 0.15
+	MaxDrapeHold                     = 1.0
+)
+
+// DefaultDrape is a knee-length simulated skirt in the pattern's first
+// material.
+var DefaultDrape = Drape{Length: 0.5, Flare: 1.6, Spacing: 0.045, Simulated: true, Hold: 0.1}
 
 // TrimmedEdge is a border edge of a piece (a vertex pair) with trim
 // Pattern.Trims[Trim] along it.
@@ -222,9 +277,29 @@ func (p *Pattern) Validate() error {
 			errs = append(errs, fmt.Errorf("gather %d: run %v", gi, g.Run))
 		}
 	}
+	for di, d := range p.Drapes {
+		if int(d.Material) >= len(p.Materials) {
+			errs = append(errs, fmt.Errorf("drape %d: material %d out of range", di, d.Material))
+		}
+		if !finite(d.Length) || d.Length <= 0 || d.Length > MaxDrapeLength {
+			errs = append(errs, fmt.Errorf("drape %d: length %v", di, d.Length))
+		}
+		if !finite(d.Flare) || d.Flare < MinFlare || d.Flare > MaxFlare {
+			errs = append(errs, fmt.Errorf("drape %d: flare %v", di, d.Flare))
+		}
+		if int(d.Gather) > len(p.Gathers) {
+			errs = append(errs, fmt.Errorf("drape %d: gather %d out of range", di, d.Gather))
+		}
+		if !finite(d.Spacing) || d.Spacing < MinDrapeSpacing || d.Spacing > MaxDrapeSpacing {
+			errs = append(errs, fmt.Errorf("drape %d: spacing %v", di, d.Spacing))
+		}
+		if !finite(d.Hold) || d.Hold < 0 || d.Hold > MaxDrapeHold {
+			errs = append(errs, fmt.Errorf("drape %d: hold %v", di, d.Hold))
+		}
+	}
 	errs = append(errs, p.validateLaces()...)
 	for pi := range p.Pieces {
-		if err := p.Pieces[pi].validate(len(p.Materials), len(p.Trims), len(p.Gathers)); err != nil {
+		if err := p.Pieces[pi].validate(len(p.Materials), len(p.Trims), len(p.Gathers), len(p.Drapes)); err != nil {
 			errs = append(errs, fmt.Errorf("piece %d (%q): %w", pi, p.Pieces[pi].Name, err))
 		}
 	}
@@ -247,7 +322,7 @@ func (p *Pattern) Validate() error {
 	return errors.Join(errs...)
 }
 
-func (pc *Piece) validate(nmat, ntrim, ngather int) error {
+func (pc *Piece) validate(nmat, ntrim, ngather, ndrape int) error {
 	n := len(pc.Tris)
 	if len(pc.TriMat) != n {
 		return fmt.Errorf("%d materials for %d triangles", len(pc.TriMat), n)
@@ -291,10 +366,13 @@ func (pc *Piece) validate(nmat, ntrim, ngather int) error {
 			return fmt.Errorf("bare edge %d-%d is not stitched", e[0], e[1])
 		}
 	}
+	lines := map[[2]int32]bool{}
 	for _, e := range pc.Lines {
-		if !edges[[2]int32{min(e[0], e[1]), max(e[0], e[1])}] {
+		k := [2]int32{min(e[0], e[1]), max(e[0], e[1])}
+		if !edges[k] {
 			return fmt.Errorf("line edge %d-%d is not a triangle edge", e[0], e[1])
 		}
+		lines[k] = true
 	}
 	// styled checks edges given a style (a trim, a gather): border edges,
 	// each once, with a style in range.
@@ -320,6 +398,28 @@ func (pc *Piece) validate(nmat, ntrim, ngather int) error {
 	}
 	if err := styled("gathered", len(pc.Gathered), ngather, func(i int) ([2]int32, uint16) { return pc.Gathered[i].Edge, pc.Gathered[i].Gather }); err != nil {
 		return err
+	}
+	// Draped edges: border or line edges, each once, a drape's edges a
+	// run (no vertex on more than two of them).
+	draped := map[[2]int32]bool{}
+	ends := map[[2]int32]int{} // (drape, vertex) -> edges
+	for _, de := range pc.Draped {
+		e := de.Edge
+		k := [2]int32{min(e[0], e[1]), max(e[0], e[1])}
+		switch {
+		case uses[k] != 1 && !lines[k]:
+			return fmt.Errorf("draped edge %d-%d is not a border or line edge", e[0], e[1])
+		case int(de.Drape) >= ndrape:
+			return fmt.Errorf("draped edge %d-%d: drape %d out of range", e[0], e[1], de.Drape)
+		case draped[k]:
+			return fmt.Errorf("edge %d-%d is draped twice", e[0], e[1])
+		}
+		draped[k] = true
+		for _, v := range e {
+			if ends[[2]int32{int32(de.Drape), v}]++; ends[[2]int32{int32(de.Drape), v}] > 2 {
+				return fmt.Errorf("drape %d branches at vertex %d", de.Drape, v)
+			}
+		}
 	}
 	for di, d := range pc.Decor {
 		if d.Kind == "" || !finite(d.Size) || d.Size <= 0 || !finite(d.UV[0]) || !finite(d.UV[1]) {

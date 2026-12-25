@@ -17,6 +17,11 @@ func samplePattern() *Pattern {
 		Skin:      FemaleSkin,
 		Materials: []Material{DefaultMaterial(Leather), {Kind: Canvas, Color: [3]float64{0.1, 0.3, 0.05}}},
 		Trims:     []Trim{DefaultTrim(Lace), {Kind: Lace, Color: [3]float64{0.2, 0.2, 0.6}, Width: 0.04}},
+		Gathers:   []Gather{DefaultGather},
+		Drapes: []Drape{
+			DefaultDrape,
+			{Material: 1, Length: 0.3, Flare: 0.9, Gather: 1, Spacing: 0.03, Hold: 0},
+		},
 		Pieces: []Piece{
 			{
 				Name:     "bodice",
@@ -28,7 +33,10 @@ func samplePattern() *Pattern {
 				Bare:     [][2]int32{{0, 1}, {2, 0}},
 				Lines:    [][2]int32{{0, 2}},
 				Trimmed:  []TrimmedEdge{{Edge: [2]int32{1, 2}, Trim: 1}, {Edge: [2]int32{3, 0}}},
-				Decor:    []Decoration{{Kind: "rivet", UV: [2]float64{0.35, 0.55}, Size: 0.006}},
+				// A drape on two border edges, one trimmed too, and one
+				// on the line.
+				Draped: []DrapedEdge{{Edge: [2]int32{2, 3}}, {Edge: [2]int32{3, 0}}, {Edge: [2]int32{0, 2}, Drape: 1}},
+				Decor:  []Decoration{{Kind: "rivet", UV: [2]float64{0.35, 0.55}, Size: 0.006}},
 			},
 			{
 				Name:   "skirt",
@@ -146,6 +154,20 @@ func TestGarmentRejects(t *testing.T) {
 		{"stitch not an edge", func(p *Pattern) { p.Pieces[0].Stitched[0] = [2]int32{1, 3} }, "not a triangle edge"},
 		{"relax length", func(p *Pattern) { p.Pieces[1].Relax = nil }, "relax flags"},
 		{"decoration size", func(p *Pattern) { p.Pieces[0].Decor[0].Size = 0 }, "decoration"},
+		{"drape not an edge", func(p *Pattern) { p.Pieces[0].Draped[0].Edge = [2]int32{1, 3} }, "not a border or line edge"},
+		{"drape on an inner edge", func(p *Pattern) { p.Pieces[0].Lines = nil }, "not a border or line edge"},
+		{"drape index", func(p *Pattern) { p.Pieces[0].Draped[0].Drape = 2 }, "drape 2 out of range"},
+		{"draped twice", func(p *Pattern) { p.Pieces[0].Draped[1].Edge = [2]int32{3, 2} }, "draped twice"},
+		{"drape branches", func(p *Pattern) {
+			p.Pieces[0].Draped[2].Drape = 0
+			p.Pieces[0].Draped = append(p.Pieces[0].Draped, DrapedEdge{Edge: [2]int32{0, 1}})
+		}, "branches at vertex 0"},
+		{"drape material", func(p *Pattern) { p.Drapes[1].Material = 2 }, "drape 1: material"},
+		{"drape length", func(p *Pattern) { p.Drapes[0].Length = 0 }, "drape 0: length"},
+		{"drape flare", func(p *Pattern) { p.Drapes[0].Flare = 5 }, "drape 0: flare"},
+		{"drape gather", func(p *Pattern) { p.Drapes[1].Gather = 2 }, "drape 1: gather"},
+		{"drape spacing", func(p *Pattern) { p.Drapes[0].Spacing = 0.001 }, "drape 0: spacing"},
+		{"drape hold", func(p *Pattern) { p.Drapes[0].Hold = -1 }, "drape 0: hold"},
 	} {
 		p := samplePattern()
 		tc.edit(p)
