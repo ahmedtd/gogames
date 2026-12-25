@@ -93,6 +93,7 @@ var (
 	uvOutline   = color.RGBA{235, 238, 242, 255}
 	uvSelected  = color.RGBA{255, 200, 90, 255}
 	uvGather    = color.RGBA{150, 210, 255, 220}
+	uvDrape     = color.RGBA{255, 170, 90, 230}
 	uvOverlap   = color.RGBA{255, 60, 60, 255}
 	uvStitch    = color.RGBA{120, 230, 140, 255}
 	uvTriWire   = color.RGBA{255, 255, 255, 40}
@@ -177,6 +178,24 @@ func (v *uvView) gatherTicks(a, b [2]float64, c color.RGBA, width float64) {
 	}
 }
 
+// drapeFringe draws a draped edge: a fringe of ticks hanging from it,
+// to the right of a to b (outside an outline, which runs anticlockwise).
+func (v *uvView) drapeFringe(a, b [2]float64, c color.RGBA, width float64) {
+	d := sub2(b, a)
+	l := math.Hypot(d[0], d[1])
+	if l == 0 {
+		return
+	}
+	const gap, long = 5.0, 9.0 // pixels
+	out := [2]float64{d[1] / l * long / v.scale, -d[0] / l * long / v.scale}
+	v.line(a, b, width+1, c, 0)
+	n := int(l * v.scale / gap)
+	for k := 0; k <= n; k++ {
+		p := lerp2v(a, b, (float64(k)+0.5)/float64(n+1))
+		v.line(p, [2]float64{p[0] + out[0], p[1] + out[1]}, width, c, 0)
+	}
+}
+
 // trimBand draws a trimmed edge's trim: a dashed band just outside it,
 // to the right of a to b.
 func (v *uvView) trimBand(a, b [2]float64, c color.RGBA, width float64) {
@@ -212,6 +231,14 @@ func (v *uvView) draw(e *editor) {
 			poly := q.out.Poly
 			for _, k := range run {
 				v.line(poly[k], poly[(k+1)%len(poly)], 3, uvSelected, 0)
+			}
+		}
+	}
+	if e.tool == toolDrape {
+		if q, line, run, _ := e.selectedDrape(); q != nil {
+			t := stitchTarget{q: q, line: line, run: run}
+			for _, sg := range t.segs() {
+				v.line(sg[0], sg[1], 3, uvSelected, 0)
 			}
 		}
 	}
@@ -285,6 +312,14 @@ func (v *uvView) draw(e *editor) {
 			if t, why := e.gatherTargetAt(e.rawHover, e.hoverCtrl); why == "" {
 				for _, sg := range t.segs() {
 					v.gatherTicks(sg[0], sg[1], uvBrushRing, 2)
+				}
+			}
+			v.dot(e.hover, 2, uvSnap)
+		case e.tool == toolDrape:
+			// What a click would hang a drape from.
+			if t, why := e.drapeTargetAt(e.rawHover, e.hoverCtrl); why == "" {
+				for _, sg := range t.segs() {
+					v.drapeFringe(sg[0], sg[1], uvBrushRing, 2)
 				}
 			}
 			v.dot(e.hover, 2, uvSnap)
@@ -410,6 +445,9 @@ func (v *uvView) drawPiece(e *editor, p *edPiece) {
 		if p.out.GatherAt(i) > 0 {
 			v.gatherTicks(a, b, uvGather, 1.5)
 		}
+		if p.out.DrapeAt(i) > 0 {
+			v.drapeFringe(a, b, uvDrape, 1.5)
+		}
 	}
 	// Lines: thread drawn beside each stitched segment, on the sides
 	// that have it.
@@ -417,6 +455,9 @@ func (v *uvView) drawPiece(e *editor, p *edPiece) {
 		for i := range len(ln.Pts) - 1 {
 			a, b := ln.Pts[i], ln.Pts[i+1]
 			v.line(a, b, width-0.5, col, 0)
+			if ln.DrapeAt(i) > 0 {
+				v.drapeFringe(a, b, uvDrape, 1.5)
+			}
 			if !ln.Stitched[i] {
 				continue
 			}

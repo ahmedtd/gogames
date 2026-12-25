@@ -79,7 +79,6 @@ func main() {
 	flag.BoolVar(&o.bones, "bones", false, "show the bones")
 	flag.Float64Var(&o.ragdoll, "ragdoll", 0, "drop the body as a ragdoll and simulate this many seconds (for -capture)")
 	flag.Float64Var(&o.hop, "hop", 0, "hop in place this many seconds, then hold still (for -capture)")
-	flag.BoolVar(&o.skirt, "skirt", false, "start with the prototype skirt on (S)")
 	flag.StringVar(&o.hold, "hold", "", "with -ragdoll: hang the body by its ankles (ankles) or drag it by its wrists (wrists)")
 	flag.BoolVar(&o.noJiggle, "nojiggle", false, "start with the soft tissue's swing off")
 	flag.Parse()
@@ -175,12 +174,9 @@ type viewer struct {
 	jig         jiggleState
 	floorMesh   *gpuMesh
 	capsuleMesh *gpuMesh
-	skirtMesh   *gpuMesh
-	// skirt is the prototype skirt (S), skirtOn whether it is wanted
-	// (it is built once there is a body); hold is -hold.
-	skirt   *skirtState
-	skirtOn bool
-	hold    string
+	// drapes are the worn garments' drapes (drapes.go); hold is -hold.
+	drapes drapeState
+	hold   string
 	// The guides in 3D (guides3d.go), and what they were built for.
 	guideMesh, guideSelMesh *gpuMesh
 	guideKey                guideKey
@@ -202,7 +198,7 @@ type options struct {
 	set, tab, capture, eyes, skin, texture, pose    string
 	garments, edit, uvFocus                         string
 	yaw, pitch, uiScale, dist, lookAt, ragdoll, hop float64
-	male, bones, noJiggle, construct, skirt         bool
+	male, bones, noJiggle, construct                bool
 	hold                                            string
 }
 
@@ -346,7 +342,6 @@ func run(dataDir string, width, height int, o options) error {
 	v.captureTo = o.capture
 	v.ragdollAt = o.ragdoll
 	v.hopAt = o.hop
-	v.skirtOn = o.skirt
 	switch o.hold {
 	case "", "ankles", "wrists":
 		v.hold = o.hold
@@ -598,10 +593,7 @@ func (v *viewer) update(fbW, fbH int, dt float64, in *input.State) (bool, error)
 			v.baking = t != v.tone
 		}
 	}
-	if v.ragdollAt > 0 && v.joints != nil && v.pendingPreset < 0 && !v.pending {
-		if v.skirtOn && v.skirt == nil {
-			v.buildSkirt()
-		}
+	if v.ragdollAt > 0 && v.joints != nil && v.pendingPreset < 0 && !v.pending && v.drapesReady() {
 		if err := v.startRagdoll(); err != nil {
 			return false, err
 		}
@@ -618,8 +610,11 @@ func (v *viewer) update(fbW, fbH int, dt float64, in *input.State) (bool, error)
 	}
 	v.stepRagdoll(dt)
 	v.stepJiggle(dt)
-	v.stepSkirt(dt)
-	if err := v.updateSkirt(); err != nil {
+	if err := v.syncDrapes(); err != nil {
+		return false, err
+	}
+	v.stepDrapes(dt)
+	if err := v.updateDrapes(); err != nil {
 		return false, err
 	}
 	v.updatePivot()
@@ -630,7 +625,7 @@ func (v *viewer) update(fbW, fbH int, dt float64, in *input.State) (bool, error)
 	if err := v.updateBones(); err != nil {
 		return false, err
 	}
-	if v.captureTo != "" && v.haveMesh && !v.pending && !v.baking && (v.painter == nil || !v.painter.pending()) && v.pendingPreset < 0 && v.ragdollAt == 0 && v.hopAt == 0 &&
+	if v.captureTo != "" && v.haveMesh && !v.pending && v.drapesReady() && !v.baking && (v.painter == nil || !v.painter.pending()) && v.pendingPreset < 0 && v.ragdollAt == 0 && v.hopAt == 0 &&
 		(v.con.ed == nil || (!v.con.compiling && !v.con.ed.changed && v.con.slot >= 0)) {
 		if err := v.saveCapture(fbW, fbH); err != nil {
 			log.Fatal(err)
@@ -665,7 +660,7 @@ func (v *viewer) infoLines() []string {
 		"L-drag orbit  R-drag up/down  wheel zoom",
 		"R reset  F/M preset  1/3/7 views",
 		"Space spin  E eyes  K skin  J jiggle " + onOff(!v.jig.off) + "  H hop",
-		"B bones  P pose  O rest pose  L limits  G ragdoll  S skirt",
+		"B bones  P pose  O rest pose  L limits  G ragdoll",
 		v.skinLine(),
 		v.poseLine(),
 	}
@@ -825,8 +820,6 @@ func (v *viewer) handleInput(in *input.State, scale float32, fbW, fbH int, dt fl
 		v.choosePose(0)
 	case kb.JustPressed(input.KeyG):
 		v.toggleRagdoll()
-	case kb.JustPressed(input.KeyS):
-		v.toggleSkirt()
 	case kb.JustPressed(input.KeyL):
 		v.setLimits(!v.useLimits)
 	case kb.JustPressed(input.KeyW):
@@ -925,11 +918,6 @@ func (v *viewer) initGPU(device *wgpu.Device, queue *wgpu.Queue, format gputypes
 		return err
 	}
 	v.capsuleMesh.overlay, v.capsuleMesh.visible = true, false
-	sidx := skirtIndices()
-	if v.skirtMesh, err = r.addMesh("skirt", skirtRows*skirtCols, sidx, skirtMaterial); err != nil {
-		return err
-	}
-	v.skirtMesh.visible = false
 	gidx := make([]uint32, guideCap)
 	for i := range gidx {
 		gidx[i] = uint32(i)

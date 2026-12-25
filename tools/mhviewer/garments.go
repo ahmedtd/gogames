@@ -152,6 +152,15 @@ func (w *wardrobe) changed() {
 	w.version++
 }
 
+// dressing is garment i's dressing on skin s: its parts', or for a
+// garment with none, dressed again.
+func (w *wardrobe) dressing(s, i int) *clothing.Dressing {
+	if parts := w.parts[s][i]; len(parts) > 0 {
+		return parts[0].dressing
+	}
+	return w.bySkin[s][i].Dress()
+}
+
 // names lists the worn garments.
 func (w *wardrobe) names() []string {
 	var out []string
@@ -166,7 +175,7 @@ func (w *wardrobe) names() []string {
 func garmentParts(g *clothing.Garment) []*garmentPart {
 	d := g.Dress()
 	if d.Skipped > 0 {
-		log.Printf("%s: %d decorations not on the garment", g.Name, d.Skipped)
+		log.Printf("%s: %d decorations, lacing spans or drapes not on the garment", g.Name, d.Skipped)
 	}
 	var parts []*garmentPart
 	for i := range d.Parts {

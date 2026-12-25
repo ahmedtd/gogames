@@ -226,7 +226,9 @@ fewer bend constraints are there if it needs to be cheaper.
     and pulled back by the drive), deterministic.
 - `ragdoll.Ragdoll.Capsules`: the parts' capsules in any pose, without
   simulating, for an animated body.
-- **Step 2, viewer prototype: working.** S puts a cone skirt round the
+- **Step 2, viewer prototype: done, and replaced by worn drapes (step 5).**
+  The notes below are about the cone; the S key and `-skirt` are gone. S
+  put a cone skirt round the
   hips (16 by 7, waistband 8 cm above the hip joints, 50 cm long, 12 cm
   of flare), widened row by row to clear the skin. Standing, it rides
   the pelvis, held within 10 cm at the hem and driven back at 3 per
@@ -299,8 +301,7 @@ fewer bend constraints are there if it needs to be cheaper.
     materials and gathers remapped. There is no tool to set them yet (step
     5).
   - Format version 6: the drapes in the metadata, `piece.i.draped` [d, 3].
-- **Step 4, compiling drapes: done in `lib/clothing` (drape.go); not yet
-  in the viewer.**
+- **Step 4, compiling drapes: done in `lib/clothing` (drape.go).**
   - `Conform` keeps draped edges as UV segments (`Garment.Draped`,
     `DrapeSeg`), marked border or line.
   - `Dress` joins each drape's segments into runs (`Dressing.Drapes`, a
@@ -358,5 +359,32 @@ fewer bend constraints are there if it needs to be cheaper.
   - Left for later: the gather's folds shaded into the top of the fine
     mesh, as gathered pieces have; a closed rig's seam has duplicate fine
     vertices for its UVs, smoothed in `FineNormals`; the fine mesh
-    doesn't yet sit inside the clearance, and isn't two-sided (seen from
-    inside when hung).
+    doesn't yet sit inside the clearance.
+- **Step 5, viewer: drapes: done.**
+  - The drape tool (V) hangs the tool's drape from an outline edge or a
+    line's edge: a click takes the run of edges up to a corner (Ctrl+click:
+    one edge) and selects it; a click on edges that already have it, or a
+    right-click, takes it off. The UV view draws draped edges as a fringe on
+    the side the drape hangs, and previews what a click would do.
+  - The Clothing tab's Drapes section edits the selected drape, or the
+    tool's settings: length, flare, gathered (a fullness; below 1.05 is
+    none), material, simulated, hold (when simulated) and spacing. A
+    slider drag is one undo step.
+  - Worn drapes (drapes.go) replace the cone: built in the background
+    when the garment, the skin or the body changes (the rest solve), then
+    stepped on the main thread at 60 steps a second against the ragdoll's
+    capsules, the soft-tissue spheres and the floor. Standing they are
+    held near their skinned targets; as a ragdoll (`-ragdoll`, `-hold
+    ankles|wrists`) they are free. Skin-bound drapes are placed by their
+    targets. The fine mesh is drawn two-sided (the inside 0.6 mm in,
+    normals flipped) in its material, without gathers or grain.
+  - `data/garments/skirt.garment` (`TestExampleSkirt`): a canvas
+    waistband with a cotton skirt and a frill on its lower edge. On the
+    default female it is a 13 by 27 grid with 8296 fine vertices. It hangs
+    A-line from the band standing, drapes over the legs on a fall, flips
+    over the torso hung by the ankles and trails when dragged.
+  - Seen: the frill is mostly hidden under the drape's top, which stands
+    off the band; in a fall the band's inside shows its thread marks.
+  - Left for later: the gather's folds at the top (step 4); the fine mesh
+    inside the clearance; each frame places the whole garment to find the
+    targets, which could be cut to the attach points' bones.

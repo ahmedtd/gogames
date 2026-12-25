@@ -37,10 +37,11 @@ const (
 	toolTrim                   // put trim on edges (trimtool.go)
 	toolLace                   // lace through eyelets (lacetool.go)
 	toolGather                 // gather edges (gathertool.go)
+	toolDrape                  // hang drapes from edges (drapetool.go)
 	numTools
 )
 
-var toolNames = [numTools]string{"piece", "edit", "relax brush", "material", "stitch", "decor", "guide", "paint", "trim", "lacing", "gather"}
+var toolNames = [numTools]string{"piece", "edit", "relax brush", "material", "stitch", "decor", "guide", "paint", "trim", "lacing", "gather", "drape"}
 
 // Editor tunables.
 const (
@@ -163,8 +164,13 @@ type editor struct {
 	gatherSel                *gatherSel
 	gatherEdit, gatherPushes int
 	// drapes are the drapes outline and line edges hang (Outline.Drape,
-	// Line.Drape); each refers to e.materials and e.gathers.
-	drapes []clothing.Drape
+	// Line.Drape); each refers to e.materials and e.gathers. drape,
+	// drapeSel, drapeEdit and drapePushes are as the gathers' fields, for
+	// the drape tool; drape's material is the editor's (toolDrape).
+	drapes                 []clothing.Drape
+	drape                  clothing.Drape
+	drapeSel               *drapeSel
+	drapeEdit, drapePushes int
 	// decorKind is the kind of decoration the decor tool places.
 	decorKind string
 	pieces    []*edPiece
@@ -315,6 +321,7 @@ func newEditor(surf *clothing.Surface, path string) (*editor, error) {
 	e.trim = clothing.DefaultTrim(clothing.Lace)
 	e.lace = clothing.DefaultLacing(clothing.Cord)
 	e.gather, e.gatherEdit = clothing.DefaultGather, -1
+	e.drape, e.drapeEdit = clothing.DefaultDrape, -1
 	e.decorKind = clothing.Rivet
 	e.colorEdit, e.trimEdit, e.laceSel, e.laceEdit = -1, -1, -1, -1
 	p, err := clothing.LoadGarment(path)
@@ -568,7 +575,7 @@ func (e *editor) restore(s *edSnapshot) {
 	e.gathers = slices.Clone(s.gathers)
 	e.drapes = slices.Clone(s.drapes)
 	e.laces = cloneLaces(s.laces)
-	e.colorEdit, e.trimEdit, e.laceEdit, e.gatherEdit = -1, -1, -1, -1
+	e.colorEdit, e.trimEdit, e.laceEdit, e.gatherEdit, e.drapeEdit = -1, -1, -1, -1, -1
 	if e.laceSel >= len(e.laces) || e.laceDrawing && len(e.laces[e.laceSel].Eyelets) == 0 {
 		e.laceSel, e.laceDrawing = -1, false
 	}
@@ -812,6 +819,8 @@ func (e *editor) pointer(p edPointer) {
 		e.laceTool(p)
 	case toolGather:
 		e.gatherTool(p)
+	case toolDrape:
+		e.drapeTool(p)
 	}
 }
 
@@ -1798,6 +1807,8 @@ func (e *editor) escape() {
 		e.trimSel = nil
 	case e.tool == toolGather && e.gatherSel != nil:
 		e.gatherSel = nil
+	case e.tool == toolDrape && e.drapeSel != nil:
+		e.drapeSel = nil
 	case e.tool == toolLace && e.laceDrawing:
 		e.finishLace()
 	case e.tool == toolLace && e.laceSel >= 0:
@@ -2282,6 +2293,20 @@ func (e *editor) statusLines(compile string) []string {
 			"  Cotton puffs out between its edges; gathering gives it the slack to puff more")
 		if q, run, k := e.selectedGather(); q != nil {
 			lines = append(lines, fmt.Sprintf("  Selected: %d edges of piece %d, %s", len(run), q.id, gatherName(e.gathers[k])))
+		}
+	case toolDrape:
+		lines = append(lines,
+			"  Click a piece's edge, or a line inside it, to hang a drape from it: a skirt from a waistband, a peplum from a waist line; click draped edges to take it off, or right-click",
+			"  A click takes the edges running on from the one clicked, up to a corner; Ctrl+click takes the one edge",
+			"  The clicked edges stay selected: the Clothing tab sets their drape's length, flare, gather, material and simulation; Esc deselects",
+			"  The drape is sewn in under the edge, so a trim on the same edge hides the seam; edges that meet, on any pieces, make one drape, and a closed run makes a tube",
+			"  Wear the garment (W) to see it hang; simulated drapes swing with the body and fall with the ragdoll")
+		if q, line, run, k := e.selectedDrape(); q != nil {
+			what := "edges"
+			if line >= 0 {
+				what = "line segments"
+			}
+			lines = append(lines, fmt.Sprintf("  Selected: %d %s of piece %d, %s", len(run), what, q.id, e.drapeName(e.drapes[k])))
 		}
 	case toolDecor:
 		lines = append(lines,

@@ -158,7 +158,7 @@ func (v *viewer) handleConstructInput(ms *input.MouseState, kb *input.KeyboardSt
 		alt:          kb.Modifier(input.ModAlt),
 	}
 	took := false
-	usesRight := e.tool == toolRelax || e.tool == toolMaterial || e.tool == toolDecor || e.tool == toolGuide || e.tool == toolPaint || e.tool == toolTrim || e.tool == toolLace || e.tool == toolGather
+	usesRight := e.tool == toolRelax || e.tool == toolMaterial || e.tool == toolDecor || e.tool == toolGuide || e.tool == toolPaint || e.tool == toolTrim || e.tool == toolLace || e.tool == toolGather || e.tool == toolDrape
 	switch {
 	case c.pan:
 		c.view.pan(float64(dx), float64(dy))
@@ -232,6 +232,8 @@ func (v *viewer) editorKeys(kb *input.KeyboardState) {
 		e.setTool(toolLace)
 	case kb.JustPressed(input.KeyH):
 		e.setTool(toolGather)
+	case kb.JustPressed(input.KeyV):
+		e.setTool(toolDrape)
 	case e.tool == toolPaint && kb.JustPressed(input.KeyM):
 		e.cyclePaintColor()
 	case e.tool == toolPaint && kb.JustPressed(input.KeyO):
@@ -331,6 +333,7 @@ func (v *viewer) clothingTab(ui *imui.Context) {
 	v.materialBar(ui)
 	v.trimSettings(ui)
 	v.gatherSettings(ui)
+	v.drapeSettings(ui)
 	v.decorSettings(ui)
 	v.laceSettings(ui)
 	v.paintSettings(ui)

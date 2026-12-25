@@ -59,9 +59,8 @@ func (v *viewer) startRagdoll() error {
 	}
 	v.rag = &ragdollState{rd: rd, world: w, xf: rd.Transforms()}
 	v.holdBody()
-	if v.skirt != nil && v.hold == "ankles" {
-		v.skirt.ragdoll = true
-		v.placeSkirt(true) // turned over: a jump
+	if v.hold == "ankles" {
+		v.drapes.ragdoll, v.drapes.jump = true, true // turned over: a jump
 	}
 	v.jig.hop = -1
 	v.grab, v.selected = nil, -1
@@ -108,8 +107,10 @@ func (v *viewer) simulateRagdoll(secs float64) {
 		r.world.Step(ragdollStep)
 		r.xf = r.rd.Transforms()
 		v.stepJiggle(ragdollStep)
-		if v.skirt != nil {
-			v.stepSkirtOnce()
+		if len(v.drapes.sims) > 0 {
+			v.drapes.ragdoll = true
+			v.placeDrapes()
+			v.stepDrapesOnce()
 		}
 	}
 	r.paused = true

@@ -455,3 +455,76 @@ func TestExampleDirndlTop(t *testing.T) {
 		t.Errorf("%s differs from what the editor authors; run with -update", path)
 	}
 }
+
+// skirt authors the example skirt through the editor: a canvas
+// waistband round the hips, a knee-length blue cotton skirt hung from its
+// lower edge, and a frill along that edge, over the seam.
+func skirt(t *testing.T, s *clothing.Surface, path string) *editor {
+	e, err := newEditor(s, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.name = "skirt"
+	const lo, hi = 0.515, 0.55
+	e.scale = 1e6
+	e.mat = e.materialIndex(clothing.DefaultMaterial(clothing.Canvas))
+	drawPiece(t, e, band(s, lo, hi)...)
+	l, h := islandEdges(s, lo, 0.004)
+	bottom := [2]float64{(l + h) / 2, lo}
+	e.setTool(toolStitch)
+	click(e, bottom, false)
+	e.mat = e.materialIndex(clothing.Material{Kind: clothing.Cotton, Color: [3]float64{0.05, 0.12, 0.3}})
+	e.setTool(toolDrape)
+	click(e, bottom, false)
+	e.trim = clothing.DefaultTrim(clothing.Frill)
+	e.setTool(toolTrim)
+	click(e, bottom, false)
+	return e
+}
+
+// TestExampleSkirt checks the example skirt against its file; -update
+// rewrites it.
+func TestExampleSkirt(t *testing.T) {
+	s := femaleSurface(t)
+	path := filepath.Join(garmentsDir, "skirt"+clothing.GarmentExt)
+	e := skirt(t, s, filepath.Join(t.TempDir(), "skirt.garment"))
+	p := e.pattern()
+	if err := p.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Pieces) != 1 || len(p.Drapes) != 1 || len(p.Trims) != 1 {
+		t.Fatalf("%d pieces, drapes %v, trims %v (%s)", len(p.Pieces), p.Drapes, p.Trims, e.msg)
+	}
+	g, err := clothing.Conform(p, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := g.Dress()
+	if len(d.Drapes) != 1 || !d.Drapes[0].Closed || d.Skipped > 0 {
+		t.Fatalf("%d drapes (%d skipped), want one round the hips", len(d.Drapes), d.Skipped)
+	}
+	parts := map[string]int{}
+	for _, dp := range d.Parts {
+		parts[dp.Kind]++
+	}
+	if want := map[string]int{clothing.Canvas: 1, clothing.Thread: 1, clothing.Frill: 1}; !maps.Equal(parts, want) {
+		t.Errorf("dressed parts %v, want %v", parts, want)
+	}
+	var want bytes.Buffer
+	if err := clothing.WriteGarment(&want, p); err != nil {
+		t.Fatal(err)
+	}
+	if *update {
+		if err := os.WriteFile(path, want.Bytes(), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("%v (run with -update)", err)
+	}
+	if !bytes.Equal(got, want.Bytes()) {
+		t.Errorf("%s differs from what the editor authors; run with -update", path)
+	}
+}

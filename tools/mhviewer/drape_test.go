@@ -71,3 +71,84 @@ func TestEditorDrapes(t *testing.T) {
 		t.Errorf("%d outline edges draped after opening, want 1", n)
 	}
 }
+
+// TestDrapeTool: a click hangs the tool's drape from the run of edges
+// (in the editor's material), and selects it; the Clothing tab's settings
+// change it in one undo step; a click on a line hangs one from the line;
+// a second click takes a drape off.
+func TestDrapeTool(t *testing.T) {
+	e := testEditor(t)
+	e.scale = 1e6
+	e.mat = e.materialIndex(clothing.DefaultMaterial(clothing.Cotton))
+	p := drawPiece(t, e, uvRect(0.36, 0.62, 0.40, 0.66)...)
+	e.setTool(toolDrape)
+	draped := func() (outline, line int) {
+		q := e.piece(p.id)
+		for i := range q.out.Poly {
+			if q.out.DrapeAt(i) > 0 {
+				outline++
+			}
+		}
+		for _, ln := range q.out.Lines {
+			for i := range ln.Stitched {
+				if ln.DrapeAt(i) > 0 {
+					line++
+				}
+			}
+		}
+		return outline, line
+	}
+	click(e, [2]float64{0.38, 0.62}, false)
+	if n, _ := draped(); n != 1 || e.drapeSel == nil {
+		t.Fatalf("%d edges draped (%s)", n, e.msg)
+	}
+	pat := e.pattern()
+	if err := pat.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	want := clothing.DefaultDrape
+	want.Material = 0
+	if len(pat.Drapes) != 1 || pat.Drapes[0] != want || pat.Materials[0].Kind != clothing.Cotton {
+		t.Fatalf("drapes %+v, materials %+v", pat.Drapes, pat.Materials)
+	}
+	// Restyle: a drag on a slider is one undo step.
+	before := len(e.undo)
+	for _, l := range []float64{0.4, 0.35, 0.3} {
+		d := e.drapes[0]
+		d.Length = l
+		e.setDrape(d)
+	}
+	if _, _, _, k := e.selectedDrape(); k < 0 || e.drapes[k].Length != 0.3 || len(e.undo) != before+1 {
+		t.Errorf("restyled to %+v in %d undo steps", e.drapes, len(e.undo)-before)
+	}
+	if pat := e.pattern(); len(pat.Drapes) != 1 || pat.Drapes[0].Length != 0.3 {
+		t.Errorf("pattern drapes %+v", pat.Drapes)
+	}
+	// Again: taken off.
+	click(e, [2]float64{0.38, 0.62}, false)
+	if n, _ := draped(); n != 0 {
+		t.Errorf("%d edges still draped", n)
+	}
+	// A line inside the piece (Ctrl+click in the edit tool draws one).
+	q := e.piece(p.id)
+	q.out = q.out.Clone()
+	q.out.Lines = append(q.out.Lines, clothing.Line{Pts: [][2]float64{{0.365, 0.64}, {0.395, 0.64}}, Stitched: []bool{false}})
+	if err := e.remeshAll([]*edPiece{q}); err != nil {
+		t.Fatal(err)
+	}
+	e.setTool(toolDrape)
+	click(e, [2]float64{0.38, 0.64}, false)
+	if _, n := draped(); n != 1 {
+		t.Fatalf("%d line segments draped (%s)", n, e.msg)
+	}
+	if q, line, _, _ := e.selectedDrape(); q == nil || line != 0 {
+		t.Errorf("the line's drape isn't selected")
+	}
+	if err := e.pattern().Validate(); err != nil {
+		t.Fatal(err)
+	}
+	e.undoEdit()
+	if _, n := draped(); n != 0 {
+		t.Error("undo left the line draped")
+	}
+}
