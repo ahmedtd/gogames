@@ -77,16 +77,89 @@ Per particle, each frame:
   down), the skinned shape points the wrong way; the drive fades with how
   far the pelvis has turned, as `lib/jiggle` does, so gravity takes over.
 
-## Binding the garment
+## Authoring: drapes
 
-- The waistband stays skin-bound, as now.
-- Below a line, each render point binds to a cell of the grid (its
-  position in the cell, plus an offset along the grid's normal), so the
-  fine mesh rides on the simulation.
-- The particles' radius is the clearance: the render surface may sit a
-  little inside it, which is fine for a skirt hanging away from the legs.
-- The current skin-bound result becomes the rest shape the simulation
-  starts from, its skinned target and its backstop.
+A skirt is one kind of *drape*: cloth hanging from a run of a garment's
+edges. Peplums, aprons and tiers are drapes too. "Drape" is the name in
+the code and the editor.
+
+### Decisions (agreed)
+
+- **Drapes hang from edges.** A drape is attached to a run of edges, chosen
+  as a trim's are: a piece's outline edge, or a line drawn inside a piece.
+  A closed run makes a tube (a skirt); an open one a panel (an apron, a
+  peplum's front).
+- **Sewn under, alongside trims.** A drape is sewn to the inside of the
+  piece's edge, as trims are, so the piece overlaps the join. It doesn't
+  exclude a trim on the same edge: a frill along a waistband hides the
+  seam between the drape and the piece.
+- **Its own UV panel, in metres.** Each drape has a flat panel: across it,
+  the distance along the attach line; down it, the distance down from the
+  line. It is a rectangle, or a fan for a flared drape. Measured in metres
+  (not 0 to 1 like body UV), so a trim's width or a fold's spacing means
+  the same on a drape as on a piece.
+- **Simulated or not.** A drape that isn't simulated is bound to the skin
+  like any piece: a pencil skirt is a drape of medium length and little
+  flare with simulation off, and the artist keeps it to animations that
+  don't distort it.
+- **No layering yet.** Drapes collide with the body only, not with each
+  other: no petticoat under a skirt, no drape hung from a drape.
+
+### Settings (the Clothing tab)
+
+- Length, down from the attach line.
+- Flare: the hem's width against the attached width.
+- Fullness at the top: reusing gathers on the attach line.
+- Resolution: the grid's columns and rows, or a target spacing.
+- Simulated, and if so how far it may stray from its rest shape while the
+  body is animated (the hold), and the cloth's behaviour from its material
+  (light cotton, canvas, leather: a `GridSpec` per material kind).
+
+### The drape's UV panel
+
+The UV view switches to a drape's panel, and the usual tools work there:
+
+- **Regions and materials:** several colours or kinds of material.
+- **Hem shape:** a cut line across the panel trims the cloth past it:
+  ragged, handkerchief or dipped hems.
+- **Slits:** a cut line up from the hem splits the render mesh, and the
+  simulation stops joining the grid's columns across it, so a leg pushes
+  the two sides apart there.
+- **Trims, stitches and decorations** on the drape's edges and in its
+  panel, as on pieces: a frill on the hem, lace on a slit.
+
+### Compiling a drape
+
+- **Rest shape, offline.** When the garment compiles, the drape is run to
+  rest on the body in the rest pose, hanging from its attach line.
+- **Not simulated:** the rest shape is bound to the skin like any piece.
+- **Simulated:** the grid starts from the rest shape, and is held near it
+  (skinned with the body) while the body is animated.
+- **Attach line.** The grid's first row is pinned to the garment points
+  along the attach line, so it follows the piece it hangs from.
+- **Fine mesh.** The render mesh is the panel triangulated at the
+  garment's usual triangle size, cut by the hem and slits. Each point
+  binds to the grid cell it falls in: its position in the cell, plus an
+  offset along the grid's normal, so it rides on the simulation.
+- **Clearance.** The particles' radius is the clearance: the render
+  surface may sit a little inside it, which is fine for cloth hanging away
+  from the legs.
+
+### Pleats
+
+Pleats are simulated as flat cloth; their shape is in the fine mesh. A
+fold field across the panel, as gathers make, but with a sharp, regular
+crease profile, running the drape's whole length rather than dying out,
+and opening towards a flared hem. Settings: a count or width, a depth,
+and knife or box pleats. Where the mesh is too coarse to hold them they
+are shading only, as gathers are.
+
+### Later
+
+- Layering: drapes colliding with drapes, and drapes hung from drapes
+  (tiers).
+- Drapes not resting on the body (a cape spreading wide), which need more
+  care in their rest shape.
 
 ## Cost
 
@@ -107,10 +180,17 @@ fewer bend constraints are there if it needs to be cheaper.
 2. **Viewer prototype.** A plain cone skirt round the hips, simulated
    against the ragdoll's capsules: the ragdoll drop (`-ragdoll`), a hang
    by the ankles, and a drag. Measure the cost.
-3. **Garment binding.** A skirt region in the pattern: the grid built from
-   the garment, render points bound to it, the rest shape from the
-   skin-bound fit.
-4. **Gameplay scaling.** The max-distance scale and drive fade from the
+3. **Drape data and format.** `Pattern.Drapes`: the attach run of edges
+   and the settings; a format version bump, the examples regenerated.
+4. **Compiling drapes.** The rest shape, the grid and the fine mesh from
+   the panel; the skin binding for drapes that aren't simulated.
+5. **Viewer: drapes.** A drape tool to pick the attach edges, the
+   Clothing tab's settings, and simulating worn drapes in place of the
+   prototype cone.
+6. **The drape UV panel.** Regions and materials, hem cuts, slits.
+7. **Trims, stitches and decorations on drapes.**
+8. **Pleats.**
+9. **Gameplay scaling.** The hold's scale and the drive's fade from the
    body's state.
 
 ## Limits (expected)
@@ -187,6 +267,6 @@ fewer bend constraints are there if it needs to be cheaper.
     The fall no longer shows skin through the cloth. Hung upside down,
     the skirt drapes on the arms where they stick out past it.
   - The grid draws faceted; the
-    garment binding (step 3) puts a fine mesh on it. Standing, the cone
+    fine mesh of a compiled drape (step 4) rides on it. Standing, the cone
     holds its flare like a stiff petticoat; a softer squeeze or a rest
     shape draped offline would hang better.
