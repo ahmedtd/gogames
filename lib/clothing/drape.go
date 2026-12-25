@@ -62,6 +62,11 @@ const (
 	// clearance grows from drapeTight to the particles' radius, and the
 	// rows above it are pinned to their skinned places.
 	drapeFit = 0.1
+	// drapeFineClear is how far, in meters, the fine mesh clears the
+	// skin at rest (DrapeRest.Lift); drapeFineReach how far off the
+	// skin it looks for it.
+	drapeFineClear = drapeTight
+	drapeFineReach = 0.03
 	// drapeSlitSide is how far, in columns, a slit's sides are drawn
 	// apart in the grid, so each side's vertices are on its side.
 	drapeSlitSide = 1e-6
@@ -266,6 +271,12 @@ type DrapeRest struct {
 	// X are the particles at rest; Influences their bone weights.
 	X          []mh.V3
 	Influences [][]mh.Influence
+	// Lift is how far each fine vertex is lifted, beyond the mesh's own
+	// (DrapeMesh.Lift), to clear the skin at rest by drapeFineClear:
+	// between the particles the fine mesh cuts across the body's
+	// curves, and a pleat's inner folds dip into it. Nil if none needs
+	// it.
+	Lift []float64
 }
 
 // drapePoint is one point of an attach run: where it is in UV and on
@@ -1042,9 +1053,10 @@ func (r *DrapeRig) gridTaps(at [2]float64, tap func(k int, w float64)) {
 }
 
 // FineVerts places the fine mesh on the particles x, into out (made if
-// nil), each vertex moved by its Lift along the cloth's normal there:
-// the particles' normals, blended as their places are.
-func (r *DrapeRig) FineVerts(x, out []mh.V3) []mh.V3 {
+// nil), each vertex moved by its Lift, and rest's (if not nil: the rest
+// x is from), along the cloth's normal there: the particles' normals,
+// blended as their places are.
+func (r *DrapeRig) FineVerts(x []mh.V3, rest *DrapeRest, out []mh.V3) []mh.V3 {
 	if out == nil {
 		out = make([]mh.V3, len(r.Fine.Grid))
 	}
@@ -1052,8 +1064,12 @@ func (r *DrapeRig) FineVerts(x, out []mh.V3) []mh.V3 {
 		r.cacheTaps()
 	}
 	t, lift := r.fineTaps, r.Fine.Lift
+	var extra []float64
+	if rest != nil {
+		extra = rest.Lift
+	}
 	var pn []vec3.T
-	if lift != nil {
+	if lift != nil || extra != nil {
 		xs := make([]vec3.T, len(x))
 		for k, p := range x {
 			xs[k] = vec3.T(p)
@@ -1068,14 +1084,21 @@ func (r *DrapeRig) FineVerts(x, out []mh.V3) []mh.V3 {
 			q, w := &x[k], ws[j]
 			px, py, pz = px+q[0]*w, py+q[1]*w, pz+q[2]*w
 		}
-		if lift != nil && lift[i] != 0 {
+		l := 0.0
+		if lift != nil {
+			l = lift[i]
+		}
+		if extra != nil {
+			l += extra[i]
+		}
+		if l != 0 {
 			var nx, ny, nz float64
 			for j, k := range ks {
 				n, w := &pn[k], ws[j]
 				nx, ny, nz = nx+n[0]*w, ny+n[1]*w, nz+n[2]*w
 			}
-			if l := math.Sqrt(nx*nx + ny*ny + nz*nz); l > 0 {
-				f := lift[i] / l
+			if ln := math.Sqrt(nx*nx + ny*ny + nz*nz); ln > 0 {
+				f := l / ln
 				px, py, pz = px+nx*f, py+ny*f, pz+nz*f
 			}
 		}
@@ -1281,7 +1304,56 @@ func (r *DrapeRig) Rest(s *Surface, skin, top, topN []mh.V3) *DrapeRest {
 	for _, k := range r.Twins {
 		rest.Influences = append(rest.Influences, rest.Influences[k])
 	}
+	rest.Lift = r.restLift(rest, ds)
 	return rest
+}
+
+// restLift is each fine vertex's lift to clear the skin at rest by
+// drapeFineClear (DrapeRest.Lift), or nil if none needs one.
+func (r *DrapeRig) restLift(rest *DrapeRest, ds *drapeSkin) []float64 {
+	xs := make([]vec3.T, len(rest.X))
+	for k, p := range rest.X {
+		xs[k] = vec3.T(p)
+	}
+	pn := r.Normals(xs, nil)
+	lift := make([]float64, len(r.Fine.Grid))
+	any := false
+	t := r.fineTaps
+	if t == nil {
+		r.cacheTaps()
+		t = r.fineTaps
+	}
+	// Twice: lifted, a vertex may come nearer other skin.
+	for range 2 {
+		fine := r.FineVerts(rest.X, &DrapeRest{Lift: lift}, nil)
+		for i, p := range fine {
+			q, n, _, _, ok := ds.closest(p, drapeFineReach)
+			if !ok {
+				continue
+			}
+			d := drapeFineClear - p.Sub(q).Dot(n)
+			if d <= 0 {
+				continue
+			}
+			// Along the lift's direction: the particles' normals, blended
+			// as the vertex's taps are.
+			var dir mh.V3
+			for j := t.start[i]; j < t.start[i+1]; j++ {
+				dir = dir.Add(mh.V3(pn[t.k[j]]).Scale(t.w[j]))
+			}
+			dir = dir.Normalize()
+			c := dir.Dot(n)
+			if c < 0.3 {
+				continue
+			}
+			lift[i] += d / c
+			any = true
+		}
+	}
+	if !any {
+		return nil
+	}
+	return lift
 }
 
 // initial is the rig's starting shape: down from each attach point, a

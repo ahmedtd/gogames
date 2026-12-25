@@ -225,6 +225,12 @@ As built (step 7):
 - **Clearance.** The particles' radius is the clearance: the render
   surface may sit a little inside it, which is fine for cloth hanging away
   from the legs.
+  Where the fine mesh comes near the skin, though, it must clear it: a
+  skin-bound drape's particles are 4 mm off the skin, and between them
+  the mesh cut across the thighs and buttocks, a pleat's inner folds
+  deeper still. The rest solve measures each fine vertex against the skin
+  and lifts those within 4 mm out to it, along the cloth's normal
+  (`DrapeRest.Lift`); the lift rides on the mesh as the pleats' does.
 
 ### Pleats
 
@@ -597,3 +603,13 @@ fewer bend constraints are there if it needs to be cheaper.
     band's frill (it did before, held as authored); the thresholds are
     first guesses, untuned against real animations, which the viewer
     doesn't have (only poses, the hop and the ragdoll).
+- **Skin-bound drapes clear the skin.** The pleated skirt, not simulated,
+  showed skin through it at the front of the thighs and the top of the
+  buttocks' cleft: the fine mesh between particles 4 mm off the skin cut
+  into the body's curves (2.5 mm at worst plain), and the pleats' inner
+  folds dipped deeper. `DrapeRest.Lift` lifts each fine vertex to clear
+  the skin by 4 mm at rest (`FineVerts` takes the rest); the cloth still
+  follows the cleft. `TestDrapeRestLift`: a plain and a pleated
+  skin-bound skirt, 187 and 411 fine vertices inside the skin unlifted,
+  none lifted. Posed away from rest a skin-bound drape can still meet the
+  legs, as any skin-bound garment can.

@@ -227,7 +227,7 @@ func TestDrapeRest(t *testing.T) {
 				}
 			}
 			// The fine mesh, through the particles at the grid's points.
-			fine := r.FineVerts(x, nil)
+			fine := r.FineVerts(x, nil, nil)
 			m := r.Fine
 			k := (m.Rows - 1) / (r.Rows - 1)
 			for i := range r.Rows {
@@ -474,7 +474,7 @@ func TestDrapePanel(t *testing.T) {
 	// At rest the slit is shut and the seam closed; parting the cloth
 	// opens the slit.
 	rest := dr.RestDrapes(s.Rest, nil)[0]
-	fine := r.FineVerts(rest.X, nil)
+	fine := r.FineVerts(rest.X, nil, nil)
 	for _, e := range r.Fine.Seam {
 		if d := fine[e[0]].Sub(fine[e[1]]).Len(); d > 1e-9 {
 			t.Fatalf("seam open by %.3g m", d)
@@ -509,7 +509,7 @@ func TestDrapePanel(t *testing.T) {
 			parted[k] = parted[k].Add(mh.V3{0, 0, 0.1})
 		}
 	}
-	fine = r.FineVerts(parted, fine)
+	fine = r.FineVerts(parted, nil, fine)
 	least := math.Inf(1)
 	for _, e := range pairs {
 		if g := r.Fine.Grid[e[0]]; g[0] > sl.Top+1 {
@@ -637,7 +637,7 @@ func TestDrapePanelDetails(t *testing.T) {
 		}
 	}
 	for _, x := range [][]mh.V3{rest.X, parted} {
-		fine := r.FineVerts(x, nil)
+		fine := r.FineVerts(x, nil, nil)
 		normals := r.FineNormals(fine, nil)
 		for _, part := range r.Parts {
 			if part.Kind == Thread || part.Kind == Metal {

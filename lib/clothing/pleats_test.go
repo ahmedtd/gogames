@@ -118,7 +118,7 @@ func TestDrapePleats(t *testing.T) {
 		// Placed on the body at rest, each vertex is its lift off the
 		// cloth's surface.
 		rest := dr.RestDrapes(s.Rest, nil)[0]
-		fine := r.FineVerts(rest.X, nil)
+		fine := r.FineVerts(rest.X, nil, nil)
 		worst := 0.0
 		for v, g := range m.Grid {
 			worst = max(worst, math.Abs(fine[v].Sub(r.GridPoint(rest.X, g)).Len()-math.Abs(m.Lift[v])))
@@ -152,7 +152,7 @@ func TestDrapePleats(t *testing.T) {
 		t.Fatalf("panel split to %d triangles, %d slits, %d parts", len(r.panel.Tris), len(r.Slits), len(r.Parts))
 	}
 	rest := dr.RestDrapes(s.Rest, nil)[0]
-	fine := r.FineVerts(rest.X, nil)
+	fine := r.FineVerts(rest.X, nil, nil)
 	for _, v := range fine {
 		if !finite(v[0]) || v.Sub(mh.V3{}).Len() > 3 {
 			t.Fatalf("fine vertex at %v", v)
@@ -185,11 +185,58 @@ func BenchmarkPleatedFineVerts(b *testing.B) {
 		b.Run(name, func(b *testing.B) {
 			var out, n []mh.V3
 			for b.Loop() {
-				out = r.FineVerts(rest.X, out)
+				out = r.FineVerts(rest.X, nil, out)
 				n = r.FineNormals(out, n)
 			}
 			b.ReportMetric(float64(len(r.Fine.Grid)), "verts")
 			b.ReportMetric(float64(len(r.fineTaps.k))/float64(len(r.Fine.Grid)), "taps/vert")
 		})
+	}
+}
+
+// TestDrapeRestLift: a skin-bound drape's fine mesh, plain or pleated,
+// clears the skin at rest: between the particles it would cut across
+// the body's curves (the thighs, the buttocks), and a pleat's inner
+// folds would dip into it.
+func TestDrapeRestLift(t *testing.T) {
+	_, ss := testSurfaces(t)
+	s := ss["female"]
+	for _, c := range []struct {
+		name string
+		d    Drape
+	}{
+		{"plain", Drape{Length: 0.48, Flare: 1.3, Spacing: 0.045}},
+		{"pleated", Drape{Length: 0.48, Flare: 1.3, Spacing: 0.045, Pleats: DefaultPleats}},
+	} {
+		g, err := Conform(waistSkirt(s, c.d), s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dr := g.Dress()
+		r := &dr.Drapes[0]
+		rest := dr.RestDrapes(s.Rest, nil)[0]
+		ds := newDrapeSkin(s, s.Rest)
+		depth := func(fine []mh.V3) (worst float64, inside int) {
+			worst = math.Inf(1)
+			for _, p := range fine {
+				if q, n, _, _, ok := ds.closest(p, 0.08); ok {
+					d := p.Sub(q).Dot(n)
+					worst = min(worst, d)
+					if d < 0 {
+						inside++
+					}
+				}
+			}
+			return worst, inside
+		}
+		w0, in0 := depth(r.FineVerts(rest.X, nil, nil))
+		w, in := depth(r.FineVerts(rest.X, rest, nil))
+		t.Logf("%s: unlifted %.4f m off the skin at worst (%d inside), lifted %.4f (%d)", c.name, w0, in0, w, in)
+		if in0 == 0 {
+			t.Errorf("%s: unlifted, nothing is inside the skin: the test doesn't test", c.name)
+		}
+		if in > 0 || w < 0.9*drapeFineClear {
+			t.Errorf("%s: lifted, %d vertices inside the skin, worst %.4f m off it", c.name, in, w)
+		}
 	}
 }

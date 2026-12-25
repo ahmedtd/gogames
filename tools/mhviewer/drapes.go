@@ -370,7 +370,7 @@ func (v *viewer) updateDrapes() error {
 		if sim.x == nil {
 			continue
 		}
-		sim.fine = sim.rig.FineVerts(sim.x, sim.fine)
+		sim.fine = sim.rig.FineVerts(sim.x, sim.rest, sim.fine)
 		sim.fineN = sim.rig.FineNormals(sim.fine, sim.fineN)
 		vb := v.drapeVertices(sim)
 		for _, m := range sim.meshes {
