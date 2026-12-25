@@ -60,8 +60,8 @@ type drapeSim struct {
 	// x are the particles as drawn; tg their targets this frame.
 	x, tg       []mh.V3
 	fine, fineN []mh.V3
-	mesh        *gpuMesh
-	idx         []uint32
+	// meshes draw the fine mesh, one for each of its materials.
+	meshes []*gpuMesh
 }
 
 // drapeBuild is a build of the worn drapes, from the goroutine that
@@ -162,8 +162,8 @@ func (v *viewer) syncDrapes() error {
 func (v *viewer) takeDrapes(b drapeBuild) error {
 	s := &v.drapes
 	for _, sim := range s.sims {
-		if sim.mesh != nil {
-			v.gpu.removeMesh(sim.mesh)
+		for _, m := range sim.meshes {
+			v.gpu.removeMesh(m)
 		}
 	}
 	s.sims, s.key, s.built = b.sims, b.key, true
@@ -182,18 +182,27 @@ func (v *viewer) takeDrapes(b drapeBuild) error {
 			sim.maxDist = append([]float64(nil), sim.c.MaxDist...)
 			sim.drive = append([]float64(nil), sim.c.Drive...)
 		}
-		sim.idx = drapeIndices(r)
-		p := &clothing.DressPart{Kind: r.Material.Name, Color: r.Material.Color}
-		mat := garmentMaterial(p)
-		// The panel's UVs aren't body UV: no gathers' folds, no grain
-		// laid out for body UV.
-		mat.gather, mat.grain = false, 0
-		var err error
-		label := fmt.Sprintf("drape %d of garment %d", i, sim.garment)
-		if sim.mesh, err = v.gpu.addMesh(label, 2*len(r.Fine.Grid), sim.idx, mat); err != nil {
-			return err
+		mats := map[uint16]bool{}
+		for _, m := range r.Fine.Mats {
+			mats[m] = true
 		}
-		sim.mesh.visible = false
+		for m := range uint16(len(sim.g.Materials)) {
+			if !mats[m] {
+				continue
+			}
+			spec, _ := sim.g.Materials[m].Spec()
+			mat := garmentMaterial(&clothing.DressPart{Kind: spec.Name, Color: spec.Color})
+			// The panel's UVs aren't body UV: no gathers' folds, no grain
+			// laid out for body UV.
+			mat.gather, mat.grain = false, 0
+			label := fmt.Sprintf("drape %d of garment %d, material %d", i, sim.garment, m)
+			mesh, err := v.gpu.addMesh(label, 2*len(r.Fine.Grid), drapeIndices(r, m), mat)
+			if err != nil {
+				return err
+			}
+			mesh.visible = false
+			sim.meshes = append(sim.meshes, mesh)
+		}
 		log.Printf("drape on %s: %d by %d grid, %d fine vertices", sim.g.Name, r.Rows, r.Cols, len(r.Fine.Grid))
 	}
 	s.jump = true
@@ -235,7 +244,7 @@ func (v *viewer) placeDrapes() {
 		for k, p := range sim.tg {
 			c.Target[k] = vec3.T(p)
 		}
-		cloth.GridNormals(c.Target, sim.rig.Rows, sim.rig.Cols, sim.rig.Closed, c.Normal)
+		sim.rig.Normals(c.Target, c.Normal)
 		free := v.rag != nil
 		for k := range c.X {
 			if free && k >= sim.rig.Cols {
@@ -317,10 +326,13 @@ func (v *viewer) updateDrapes() error {
 		}
 		sim.fine = sim.rig.FineVerts(sim.x, sim.fine)
 		sim.fineN = sim.rig.FineNormals(sim.fine, sim.fineN)
-		if err := v.gpu.uploadVertices(sim.mesh, v.drapeVertices(sim)); err != nil {
-			return err
+		vb := v.drapeVertices(sim)
+		for _, m := range sim.meshes {
+			if err := v.gpu.uploadVertices(m, vb); err != nil {
+				return err
+			}
+			m.visible = v.wear.worn
 		}
-		sim.mesh.visible = v.wear.worn
 	}
 	return nil
 }
@@ -347,16 +359,20 @@ func (v *viewer) drapeVertices(sim *drapeSim) []byte {
 	return out
 }
 
-// drapeIndices are a drape's triangles: its outer faces, then its inner
-// faces wound the other way.
-func drapeIndices(r *clothing.DrapeRig) []uint32 {
+// drapeIndices are a drape's triangles in material m: its outer faces,
+// then its inner faces wound the other way.
+func drapeIndices(r *clothing.DrapeRig, m uint16) []uint32 {
 	n := uint32(len(r.Fine.Grid))
-	idx := make([]uint32, 0, 6*len(r.Fine.Faces))
-	for _, f := range r.Fine.Faces {
-		idx = append(idx, uint32(f[0]), uint32(f[1]), uint32(f[2]))
+	var idx []uint32
+	for fi, f := range r.Fine.Faces {
+		if r.Fine.Mats[fi] == m {
+			idx = append(idx, uint32(f[0]), uint32(f[1]), uint32(f[2]))
+		}
 	}
-	for _, f := range r.Fine.Faces {
-		idx = append(idx, n+uint32(f[0]), n+uint32(f[2]), n+uint32(f[1]))
+	for fi, f := range r.Fine.Faces {
+		if r.Fine.Mats[fi] == m {
+			idx = append(idx, n+uint32(f[0]), n+uint32(f[2]), n+uint32(f[1]))
+		}
 	}
 	return idx
 }

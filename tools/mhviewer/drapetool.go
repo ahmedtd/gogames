@@ -89,7 +89,7 @@ func (e *editor) setRunDrape(q *edPiece, line int, run []int, k uint16) error {
 // toolDrape is the tool's drape, in the material the editor is on.
 func (e *editor) toolDrape() clothing.Drape {
 	d := e.drape
-	d.Material = e.mat
+	d.Material, d.Panel = e.mat, nil
 	return d
 }
 

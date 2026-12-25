@@ -73,6 +73,7 @@ func main() {
 	flag.StringVar(&o.edit, "edit", "untitled.garment", "the garment the construction mode (C) edits; created on first save")
 	flag.BoolVar(&o.construct, "construct", false, "start in construction mode")
 	flag.StringVar(&o.uvFocus, "uvfocus", "", "construction mode: centre the UV view on u,v at a zoom (e.g. 0.38,0.64,3)")
+	flag.BoolVar(&o.panel, "panel", false, "construction mode: open the edited garment's first drape's panel")
 	flag.StringVar(&o.eyes, "eyes", "high-poly", "eye mesh: high-poly, low-poly or none")
 	flag.Float64Var(&o.uiScale, "uiscale", 0, "panel scale (default: the window's device scale)")
 	flag.StringVar(&o.pose, "pose", "rest", "initial preset pose")
@@ -198,7 +199,7 @@ type options struct {
 	set, tab, capture, eyes, skin, texture, pose    string
 	garments, edit, uvFocus                         string
 	yaw, pitch, uiScale, dist, lookAt, ragdoll, hop float64
-	male, bones, noJiggle, construct                bool
+	male, bones, noJiggle, construct, panel         bool
 	hold                                            string
 }
 
@@ -369,7 +370,7 @@ func run(dataDir string, width, height int, o options) error {
 		v.painter = newPainter()
 		v.paintBase = v.skinTex
 	}
-	if o.construct || o.uvFocus != "" {
+	if o.construct || o.uvFocus != "" || o.panel {
 		if err := v.openEditor(o.edit); err != nil {
 			return err
 		}
@@ -380,6 +381,13 @@ func run(dataDir string, width, height int, o options) error {
 				return fmt.Errorf("-uvfocus %q: want u,v,zoom", o.uvFocus)
 			}
 			v.con.view.focus = &[3]float64{u, w, z}
+		}
+		if o.panel {
+			if err := v.con.ed.openFirstPanel(); err != nil {
+				return fmt.Errorf("-panel: %w", err)
+			}
+			sz := v.con.ed.panel.size
+			v.con.view.fitTo = &sz
 		}
 	}
 	v.requestMorph()

@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 )
 
 // Material kinds: the material table (materials.go) gives each its
@@ -120,7 +121,10 @@ type Piece struct {
 	// Draped lists the edges drapes hang from: border edges, or edges of
 	// Lines.
 	Draped []DrapedEdge
-	Decor  []Decoration
+	// Cut lists line edges the cloth is cut along: slits, only in a
+	// drape's panel (Drape.Panel).
+	Cut   [][2]int32
+	Decor []Decoration
 }
 
 // GatheredEdge is a border edge of a piece (a vertex pair) gathered as
@@ -184,7 +188,19 @@ type Drape struct {
 	// its rest shape while the body is animated; it grows from 0 at the
 	// attach line.
 	Hold float64 `json:"hold"`
+	// Panel, if set, is the drape's cloth laid flat: a piece in the
+	// drape's panel space, where u in [0, 1] runs along the attach run
+	// (Dressing's drape rigs say where it starts) and v in [-1, 0] from
+	// the attach line at 0 down to Length at -1. Its triangles are the
+	// render mesh, their materials the cloth's colours; its outline cut
+	// short of the full rectangle shapes the hem, and its Cut lines are
+	// slits. Without one, the drape is the whole rectangle in Material.
+	Panel *Piece `json:"-"`
 }
+
+// PanelRect is a drape panel's full extent: u from 0 to 1, v from -1 to
+// 0.
+var PanelRect = [2][2]float64{{0, -1}, {1, 0}}
 
 // Drape limits.
 const (
@@ -278,6 +294,11 @@ func (p *Pattern) Validate() error {
 		}
 	}
 	for di, d := range p.Drapes {
+		if d.Panel != nil {
+			if err := d.Panel.validatePanel(len(p.Materials)); err != nil {
+				errs = append(errs, fmt.Errorf("drape %d's panel: %w", di, err))
+			}
+		}
 		if int(d.Material) >= len(p.Materials) {
 			errs = append(errs, fmt.Errorf("drape %d: material %d out of range", di, d.Material))
 		}
@@ -299,8 +320,11 @@ func (p *Pattern) Validate() error {
 	}
 	errs = append(errs, p.validateLaces()...)
 	for pi := range p.Pieces {
-		if err := p.Pieces[pi].validate(len(p.Materials), len(p.Trims), len(p.Gathers), len(p.Drapes)); err != nil {
-			errs = append(errs, fmt.Errorf("piece %d (%q): %w", pi, p.Pieces[pi].Name, err))
+		pc := &p.Pieces[pi]
+		if err := pc.validate(len(p.Materials), len(p.Trims), len(p.Gathers), len(p.Drapes)); err != nil {
+			errs = append(errs, fmt.Errorf("piece %d (%q): %w", pi, pc.Name, err))
+		} else if len(pc.Cut) > 0 {
+			errs = append(errs, fmt.Errorf("piece %d (%q): cuts are only in drape panels", pi, pc.Name))
 		}
 	}
 	for si, s := range p.Paint {
@@ -421,12 +445,118 @@ func (pc *Piece) validate(nmat, ntrim, ngather, ndrape int) error {
 			}
 		}
 	}
+	for _, e := range pc.Cut {
+		if !lines[[2]int32{min(e[0], e[1]), max(e[0], e[1])}] {
+			return fmt.Errorf("cut edge %d-%d is not a line edge", e[0], e[1])
+		}
+	}
 	for di, d := range pc.Decor {
 		if d.Kind == "" || !finite(d.Size) || d.Size <= 0 || !finite(d.UV[0]) || !finite(d.UV[1]) {
 			return fmt.Errorf("decoration %d: bad kind, size or position", di)
 		}
 	}
 	return nil
+}
+
+// validatePanel checks a drape's panel: a piece within PanelRect, with
+// no trims, gathers, drapes or stitches yet; each slit (a chain of cut
+// edges) reaches the outline at one end only.
+func (pc *Piece) validatePanel(nmat int) error {
+	if err := pc.validate(nmat, 0, 0, 0); err != nil {
+		return err
+	}
+	if len(pc.Tris) == 0 {
+		return errors.New("no triangles")
+	}
+	if len(pc.Stitched) > 0 || len(pc.Trimmed) > 0 || len(pc.Gathered) > 0 || len(pc.Draped) > 0 {
+		return errors.New("stitches, trims, gathers and drapes aren't on panels yet")
+	}
+	const tol = 1e-9
+	for _, uv := range pc.UV {
+		if uv[0] < PanelRect[0][0]-tol || uv[0] > PanelRect[1][0]+tol || uv[1] < PanelRect[0][1]-tol || uv[1] > PanelRect[1][1]+tol {
+			return fmt.Errorf("point (%g, %g) outside the panel", uv[0], uv[1])
+		}
+	}
+	for _, s := range pc.Slits() {
+		if !s.OK {
+			return errors.New("a slit must run from the outline into the panel, unbranched")
+		}
+	}
+	return nil
+}
+
+// Slit is a chain of a panel's cut edges: Path its vertices, from its
+// end on the outline to its tip inside. OK is false for a chain that
+// doesn't have just its first vertex on the outline, or branches.
+type Slit struct {
+	Path []int32
+	OK   bool
+}
+
+// Slits chains the piece's cut edges.
+func (pc *Piece) Slits() []Slit {
+	if len(pc.Cut) == 0 {
+		return nil
+	}
+	uses := map[[2]int32]int{}
+	for _, t := range pc.Tris {
+		for k := range 3 {
+			uses[edgeKey(t[k], t[(k+1)%3])]++
+		}
+	}
+	onBorder := map[int32]bool{}
+	for e, n := range uses {
+		if n == 1 {
+			onBorder[e[0]], onBorder[e[1]] = true, true
+		}
+	}
+	adj := map[int32][]int32{}
+	for _, e := range pc.Cut {
+		adj[e[0]] = append(adj[e[0]], e[1])
+		adj[e[1]] = append(adj[e[1]], e[0])
+	}
+	verts := make([]int32, 0, len(adj))
+	for v := range adj {
+		verts = append(verts, v)
+	}
+	slices.Sort(verts)
+	seen := map[int32]bool{}
+	var out []Slit
+	// Chains start at an end on the outline, then at any end, then
+	// anywhere (loops).
+	for pass := range 3 {
+		for _, v := range verts {
+			end := len(adj[v]) == 1
+			if seen[v] || pass == 0 && !(end && onBorder[v]) || pass == 1 && !end {
+				continue
+			}
+			sl := Slit{Path: []int32{v}, OK: end && onBorder[v]}
+			seen[v] = true
+			for at := v; ; {
+				if len(adj[at]) > 2 {
+					sl.OK = false
+				}
+				next := int32(-1)
+				for _, w := range adj[at] {
+					if !seen[w] {
+						next = w
+						break
+					}
+				}
+				if next < 0 {
+					break
+				}
+				if onBorder[next] {
+					sl.OK = false
+				}
+				sl.Path = append(sl.Path, next)
+				seen[next] = true
+				at = next
+			}
+			out = append(out, sl)
+		}
+	}
+	return out
 }
 
 func finite(x float64) bool { return !math.IsNaN(x) && !math.IsInf(x, 0) }

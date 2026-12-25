@@ -46,13 +46,17 @@ import (
 //	                               border or line edges, as two
 //	                               vertices and an index into the
 //	                               metadata's drapes)
+//	piece.i.cut       I32  [c, 2]  (optional: line edges cut through;
+//	                               drape panels only)
+//	drape.d.*                      (optional: drape d's panel, a piece
+//	                               as above, in its panel space)
 //	paint.j.points    F64  [p, 2]
 //
 // Tensors are stored largest element first, so every tensor is aligned to
 // its element size without padding, which the format does not allow.
 const (
 	GarmentFormat  = "gogames-garment"
-	GarmentVersion = 6
+	GarmentVersion = 7
 	GarmentExt     = ".garment"
 )
 
@@ -135,35 +139,12 @@ func WriteGarment(w io.Writer, p *Pattern) error {
 	var ts []tensor
 	for i, pc := range p.Pieces {
 		meta.Pieces = append(meta.Pieces, pieceMeta{Name: pc.Name, Decor: pc.Decor})
-		pre := "piece." + strconv.Itoa(i) + "."
-		ts = append(ts,
-			tensor{pre + "uv", "F64", []int64{int64(len(pc.UV)), 2}, f64s(flat2(pc.UV))},
-			tensor{pre + "tris", "I32", []int64{int64(len(pc.Tris)), 3}, i32s(flat3(pc.Tris))},
-			tensor{pre + "tri_mat", "U16", []int64{int64(len(pc.TriMat))}, u16s(pc.TriMat)},
-			tensor{pre + "relax", "BOOL", []int64{int64(len(pc.Relax))}, bools(pc.Relax)},
-			tensor{pre + "stitched", "I32", []int64{int64(len(pc.Stitched)), 2}, i32s(flat2i(pc.Stitched))},
-		)
-		if len(pc.Bare) > 0 {
-			ts = append(ts, tensor{pre + "bare", "I32", []int64{int64(len(pc.Bare)), 2}, i32s(flat2i(pc.Bare))})
+		ts = append(ts, pieceTensors("piece."+strconv.Itoa(i)+".", &pc)...)
+	}
+	for d, dr := range p.Drapes {
+		if dr.Panel != nil {
+			ts = append(ts, pieceTensors("drape."+strconv.Itoa(d)+".", dr.Panel)...)
 		}
-		if len(pc.Lines) > 0 {
-			ts = append(ts, tensor{pre + "lines", "I32", []int64{int64(len(pc.Lines)), 2}, i32s(flat2i(pc.Lines))})
-		}
-		// styled writes edges with a style (a trim, a gather, a drape).
-		styled := func(name string, n int, at func(i int) ([2]int32, uint16)) {
-			if n == 0 {
-				return
-			}
-			flat := make([]int32, 0, 3*n)
-			for i := range n {
-				e, s := at(i)
-				flat = append(flat, e[0], e[1], int32(s))
-			}
-			ts = append(ts, tensor{pre + name, "I32", []int64{int64(n), 3}, i32s(flat)})
-		}
-		styled("trimmed", len(pc.Trimmed), func(i int) ([2]int32, uint16) { return pc.Trimmed[i].Edge, pc.Trimmed[i].Trim })
-		styled("gathered", len(pc.Gathered), func(i int) ([2]int32, uint16) { return pc.Gathered[i].Edge, pc.Gathered[i].Gather })
-		styled("draped", len(pc.Draped), func(i int) ([2]int32, uint16) { return pc.Draped[i].Edge, pc.Draped[i].Drape })
 	}
 	for j, s := range p.Paint {
 		meta.Paint = append(meta.Paint, strokeMeta{Color: s.Color, Gloss: s.Gloss, Radius: s.Radius})
@@ -214,81 +195,23 @@ func ReadGarment(r io.Reader) (*Pattern, error) {
 		return t, nil
 	}
 	for i, pm := range gm.Pieces {
-		pre := "piece." + strconv.Itoa(i) + "."
-		pc := Piece{Name: pm.Name, Decor: pm.Decor}
-		uv, err := get(pre+"uv", "F64", 2)
+		pc, err := readPiece("piece."+strconv.Itoa(i)+".", ts, get)
 		if err != nil {
 			return nil, err
 		}
-		tris, err := get(pre+"tris", "I32", 3)
+		pc.Name, pc.Decor = pm.Name, pm.Decor
+		p.Pieces = append(p.Pieces, *pc)
+	}
+	for d := range p.Drapes {
+		pre := "drape." + strconv.Itoa(d) + "."
+		if _, ok := ts[pre+"uv"]; !ok {
+			continue
+		}
+		pc, err := readPiece(pre, ts, get)
 		if err != nil {
 			return nil, err
 		}
-		mat, err := get(pre+"tri_mat", "U16", 0)
-		if err != nil {
-			return nil, err
-		}
-		relax, err := get(pre+"relax", "BOOL", 0)
-		if err != nil {
-			return nil, err
-		}
-		st, err := get(pre+"stitched", "I32", 2)
-		if err != nil {
-			return nil, err
-		}
-		pc.UV = unflat2(readF64s(uv.data))
-		pc.Tris = unflat3(readI32s(tris.data))
-		pc.TriMat = readU16s(mat.data)
-		pc.Relax = make([]bool, len(relax.data))
-		for k, b := range relax.data {
-			if b > 1 {
-				return nil, fmt.Errorf("tensor %s: bool byte %d", pre+"relax", b)
-			}
-			pc.Relax[k] = b == 1
-		}
-		pc.Stitched = unflat2i(readI32s(st.data))
-		if _, ok := ts[pre+"bare"]; ok {
-			bare, err := get(pre+"bare", "I32", 2)
-			if err != nil {
-				return nil, err
-			}
-			pc.Bare = unflat2i(readI32s(bare.data))
-		}
-		if _, ok := ts[pre+"lines"]; ok {
-			lines, err := get(pre+"lines", "I32", 2)
-			if err != nil {
-				return nil, err
-			}
-			pc.Lines = unflat2i(readI32s(lines.data))
-		}
-		// styled reads edges with a style (a trim, a gather, a drape).
-		styled := func(name string, add func(e [2]int32, s uint16)) error {
-			if _, ok := ts[pre+name]; !ok {
-				return nil
-			}
-			t, err := get(pre+name, "I32", 3)
-			if err != nil {
-				return err
-			}
-			flat := readI32s(t.data)
-			for k := 0; k+2 < len(flat); k += 3 {
-				if flat[k+2] < 0 || flat[k+2] > math.MaxUint16 {
-					return fmt.Errorf("tensor %s: style %d", pre+name, flat[k+2])
-				}
-				add([2]int32{flat[k], flat[k+1]}, uint16(flat[k+2]))
-			}
-			return nil
-		}
-		if err := styled("trimmed", func(e [2]int32, s uint16) { pc.Trimmed = append(pc.Trimmed, TrimmedEdge{Edge: e, Trim: s}) }); err != nil {
-			return nil, err
-		}
-		if err := styled("gathered", func(e [2]int32, s uint16) { pc.Gathered = append(pc.Gathered, GatheredEdge{Edge: e, Gather: s}) }); err != nil {
-			return nil, err
-		}
-		if err := styled("draped", func(e [2]int32, s uint16) { pc.Draped = append(pc.Draped, DrapedEdge{Edge: e, Drape: s}) }); err != nil {
-			return nil, err
-		}
-		p.Pieces = append(p.Pieces, pc)
+		p.Drapes[d].Panel = pc
 	}
 	for j, sm := range gm.Paint {
 		pts, err := get("paint."+strconv.Itoa(j)+".points", "F64", 2)
@@ -306,6 +229,127 @@ func ReadGarment(r io.Reader) (*Pattern, error) {
 		return nil, err
 	}
 	return p, nil
+}
+
+// pieceTensors are a piece's tensors, named from pre.
+func pieceTensors(pre string, pc *Piece) []tensor {
+	ts := []tensor{
+		{pre + "uv", "F64", []int64{int64(len(pc.UV)), 2}, f64s(flat2(pc.UV))},
+		{pre + "tris", "I32", []int64{int64(len(pc.Tris)), 3}, i32s(flat3(pc.Tris))},
+		{pre + "tri_mat", "U16", []int64{int64(len(pc.TriMat))}, u16s(pc.TriMat)},
+		{pre + "relax", "BOOL", []int64{int64(len(pc.Relax))}, bools(pc.Relax)},
+		{pre + "stitched", "I32", []int64{int64(len(pc.Stitched)), 2}, i32s(flat2i(pc.Stitched))},
+	}
+	edges := func(name string, es [][2]int32) {
+		if len(es) > 0 {
+			ts = append(ts, tensor{pre + name, "I32", []int64{int64(len(es)), 2}, i32s(flat2i(es))})
+		}
+	}
+	edges("bare", pc.Bare)
+	edges("lines", pc.Lines)
+	edges("cut", pc.Cut)
+	// styled writes edges with a style (a trim, a gather, a drape).
+	styled := func(name string, n int, at func(i int) ([2]int32, uint16)) {
+		if n == 0 {
+			return
+		}
+		flat := make([]int32, 0, 3*n)
+		for i := range n {
+			e, s := at(i)
+			flat = append(flat, e[0], e[1], int32(s))
+		}
+		ts = append(ts, tensor{pre + name, "I32", []int64{int64(n), 3}, i32s(flat)})
+	}
+	styled("trimmed", len(pc.Trimmed), func(i int) ([2]int32, uint16) { return pc.Trimmed[i].Edge, pc.Trimmed[i].Trim })
+	styled("gathered", len(pc.Gathered), func(i int) ([2]int32, uint16) { return pc.Gathered[i].Edge, pc.Gathered[i].Gather })
+	styled("draped", len(pc.Draped), func(i int) ([2]int32, uint16) { return pc.Draped[i].Edge, pc.Draped[i].Drape })
+	return ts
+}
+
+// readPiece reads the piece whose tensors are named from pre, through
+// get (which marks them used).
+func readPiece(pre string, ts map[string]tensor, get func(name, dtype string, cols int64) (tensor, error)) (*Piece, error) {
+	pc := Piece{}
+	uv, err := get(pre+"uv", "F64", 2)
+	if err != nil {
+		return nil, err
+	}
+	tris, err := get(pre+"tris", "I32", 3)
+	if err != nil {
+		return nil, err
+	}
+	mat, err := get(pre+"tri_mat", "U16", 0)
+	if err != nil {
+		return nil, err
+	}
+	relax, err := get(pre+"relax", "BOOL", 0)
+	if err != nil {
+		return nil, err
+	}
+	st, err := get(pre+"stitched", "I32", 2)
+	if err != nil {
+		return nil, err
+	}
+	pc.UV = unflat2(readF64s(uv.data))
+	pc.Tris = unflat3(readI32s(tris.data))
+	pc.TriMat = readU16s(mat.data)
+	pc.Relax = make([]bool, len(relax.data))
+	for k, b := range relax.data {
+		if b > 1 {
+			return nil, fmt.Errorf("tensor %s: bool byte %d", pre+"relax", b)
+		}
+		pc.Relax[k] = b == 1
+	}
+	pc.Stitched = unflat2i(readI32s(st.data))
+	if _, ok := ts[pre+"bare"]; ok {
+		bare, err := get(pre+"bare", "I32", 2)
+		if err != nil {
+			return nil, err
+		}
+		pc.Bare = unflat2i(readI32s(bare.data))
+	}
+	if _, ok := ts[pre+"lines"]; ok {
+		lines, err := get(pre+"lines", "I32", 2)
+		if err != nil {
+			return nil, err
+		}
+		pc.Lines = unflat2i(readI32s(lines.data))
+	}
+	// styled reads edges with a style (a trim, a gather, a drape).
+	styled := func(name string, add func(e [2]int32, s uint16)) error {
+		if _, ok := ts[pre+name]; !ok {
+			return nil
+		}
+		t, err := get(pre+name, "I32", 3)
+		if err != nil {
+			return err
+		}
+		flat := readI32s(t.data)
+		for k := 0; k+2 < len(flat); k += 3 {
+			if flat[k+2] < 0 || flat[k+2] > math.MaxUint16 {
+				return fmt.Errorf("tensor %s: style %d", pre+name, flat[k+2])
+			}
+			add([2]int32{flat[k], flat[k+1]}, uint16(flat[k+2]))
+		}
+		return nil
+	}
+	if err := styled("trimmed", func(e [2]int32, s uint16) { pc.Trimmed = append(pc.Trimmed, TrimmedEdge{Edge: e, Trim: s}) }); err != nil {
+		return nil, err
+	}
+	if err := styled("gathered", func(e [2]int32, s uint16) { pc.Gathered = append(pc.Gathered, GatheredEdge{Edge: e, Gather: s}) }); err != nil {
+		return nil, err
+	}
+	if err := styled("draped", func(e [2]int32, s uint16) { pc.Draped = append(pc.Draped, DrapedEdge{Edge: e, Drape: s}) }); err != nil {
+		return nil, err
+	}
+	if _, ok := ts[pre+"cut"]; ok {
+		cut, err := get(pre+"cut", "I32", 2)
+		if err != nil {
+			return nil, err
+		}
+		pc.Cut = unflat2i(readI32s(cut.data))
+	}
+	return &pc, nil
 }
 
 func writeSafetensors(w io.Writer, meta map[string]string, ts []tensor) error {

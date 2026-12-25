@@ -62,6 +62,9 @@ const (
 	// clearance grows from drapeTight to the particles' radius, and the
 	// rows above it are pinned to their skinned places.
 	drapeFit = 0.1
+	// drapeSlitSide is how far, in columns, a slit's sides are drawn
+	// apart in the grid, so each side's vertices are on its side.
+	drapeSlitSide = 1e-6
 )
 
 // DrapeSpec is how a material hangs as a drape's cloth (cloth.GridSpec).
@@ -137,18 +140,84 @@ type DrapeRig struct {
 
 	// Fine is the render mesh, which rides on the grid.
 	Fine DrapeMesh
+	// Slits are where the grid is cut (the panel's Cut lines), up from
+	// the hem. Below its top a slit's column is doubled: Twins are the
+	// grid particles the extra particles copy, particle Rows*Cols+m
+	// copying Twins[m], which is the column's left side and the copy its
+	// right. Constraints over the slit are dropped.
+	Slits []DrapeSlit
+	Twins []int32
+	// twin maps a doubled particle to its copy.
+	twin map[int32]int32
+}
+
+// DrapeSlit is a slit in a drape's grid: along column Col, from
+// fractional row Top down.
+type DrapeSlit struct {
+	Col int
+	Top float64
+}
+
+// Particles is how many particles the rig has: the grid's and the
+// slits' twins.
+func (r *DrapeRig) Particles() int { return r.Rows*r.Cols + len(r.Twins) }
+
+// grid is the grid particle that particle k is, or copies.
+func (r *DrapeRig) grid(k int) int {
+	if n := r.Rows * r.Cols; k >= n {
+		return int(r.Twins[k-n])
+	}
+	return k
+}
+
+// slitRows is the first row a slit doubles: the rows below its top.
+func (sl DrapeSlit) slitRows() int { return int(math.Floor(sl.Top)) + 1 }
+
+// addTwins doubles the slits' columns below their tops.
+func (r *DrapeRig) addTwins() {
+	r.Twins, r.twin = nil, map[int32]int32{}
+	for _, sl := range r.Slits {
+		for i := sl.slitRows(); i < r.Rows; i++ {
+			k := int32(i*r.Cols + sl.Col)
+			if _, dup := r.twin[k]; dup {
+				continue
+			}
+			r.twin[k] = int32(r.Rows*r.Cols + len(r.Twins))
+			r.Twins = append(r.Twins, k)
+		}
+	}
+}
+
+// Normals are the grid's outward normals at x (cloth.GridNormals), the
+// twins' their originals', into out (made if nil).
+func (r *DrapeRig) Normals(x []vec3.T, out []vec3.T) []vec3.T {
+	if out == nil {
+		out = make([]vec3.T, r.Particles())
+	}
+	n := r.Rows * r.Cols
+	cloth.GridNormals(x[:n], r.Rows, r.Cols, r.Closed, out[:n])
+	for m, k := range r.Twins {
+		out[n+m] = out[k]
+	}
+	return out
 }
 
 // DrapeMesh is a drape's render mesh: each vertex at a place in the grid
 // (Grid: a fractional row and column), its faces facing out of the
-// grid's front (cloth.GridNormals), its UVs its place in the panel.
+// grid's front (cloth.GridNormals), its UVs its place in the panel, in
+// metres.
 type DrapeMesh struct {
 	Grid  [][2]float64
 	Faces [][3]int32
 	UVs   [][2]float64
-	// Rows and Cols are its own grid's size: vertex a*Cols+b. A closed
-	// rig's mesh has one column more than it wraps round to, at its seam,
-	// so its UVs don't wrap.
+	// Mats is each face's material, an index into Garment.Materials.
+	Mats []uint16
+	// Seam pairs vertices in the same place, which are smoothed as one:
+	// a closed rig's mesh has its first column again past its last, so
+	// its UVs don't wrap.
+	Seam [][2]int32
+	// Rows and Cols are the size of the mesh made without a panel, a grid
+	// of its own (vertex a*Cols+b); 0 for a panel's mesh.
 	Rows, Cols int
 }
 
@@ -394,10 +463,18 @@ func (b *dresser) drapeRig(di uint16, set Drape, spec MaterialSpec, segs []Drape
 		r.Cols = max(2, int(math.Round(mid/set.Spacing))+1)
 	}
 	r.Rows = 1 + max(1, int(math.Ceil(set.Length/set.Spacing)))
-	// The attach points, evenly along the run.
+	// The attach points, evenly along the run: a tube's from the back
+	// centre, so its panel's middle is at the front.
 	span := r.span()
+	s0 := 0.0
+	if closed {
+		s0 = arc[backCentre(pts)]
+	}
 	for j := range r.Cols {
 		s := total * float64(j) / float64(span)
+		if closed {
+			s = math.Mod(s0+s, total)
+		}
 		k, _ := slices.BinarySearch(arc, s)
 		k = min(max(k, 1), len(pts))
 		p, q := pts[k-1], pts[k%len(pts)]
@@ -441,7 +518,12 @@ func (b *dresser) drapeRig(di uint16, set Drape, spec MaterialSpec, segs []Drape
 		facing += mh.V3{0, -1, 0}.Cross(across).Dot(topN[j])
 	}
 	if facing < 0 {
-		slices.Reverse(r.Attach)
+		if closed {
+			// Keep the first at the back centre.
+			slices.Reverse(r.Attach[1:])
+		} else {
+			slices.Reverse(r.Attach)
+		}
 	}
 	for _, pt := range r.Attach {
 		r.AttachInfluences = append(r.AttachInfluences, pointInfluences(g, pt))
@@ -464,8 +546,33 @@ func (b *dresser) drapeRig(di uint16, set Drape, spec MaterialSpec, segs []Drape
 		Squeeze: spec.Drape.Squeeze,
 		Slack:   drapeSlack,
 	}
-	r.Fine = r.fineMesh()
+	if set.Panel != nil {
+		r.Fine, r.Slits = r.panelMesh(set.Panel)
+		r.addTwins()
+	} else {
+		r.Fine = r.fineMesh()
+	}
 	return r, true
+}
+
+// backCentre is the run point nearest the body's back centre: behind
+// the run's middle (the body faces +z), nearest its centre line.
+func backCentre(pts []drapePoint) int {
+	var c mh.V3
+	for _, p := range pts {
+		c = c.Add(p.pos)
+	}
+	c = c.Scale(1 / float64(len(pts)))
+	best, bd := 0, math.Inf(1)
+	for i, p := range pts {
+		if p.pos[2] >= c[2] {
+			continue
+		}
+		if d := math.Abs(p.pos[0] - c[0]); d < bd {
+			best, bd = i, d
+		}
+	}
+	return best
 }
 
 // Clearance is how far off the skin row i rests: drapeTight at the
@@ -518,6 +625,92 @@ func (r *DrapeRig) panelAt(row, col float64) [2]float64 {
 	r0 := r.Settings.Length / (f - 1) // the fan's centre, above (or below, tapering)
 	th, rho := s/r0, r0+v
 	return [2]float64{rho * math.Sin(th), r0 - rho*math.Cos(th)}
+}
+
+// dcol is how many columns c is right of a, the short way round a tube.
+func (r *DrapeRig) dcol(a, c int) int {
+	d := c - a
+	if r.Closed {
+		if d > r.Cols/2 {
+			d -= r.Cols
+		} else if d < -r.Cols/2 {
+			d += r.Cols
+		}
+	}
+	return d
+}
+
+// overSlit reports whether grid particles a and c are joined over a slit
+// below its top: their columns either side of it.
+func (r *DrapeRig) overSlit(a, c int32) bool {
+	ia, ja := int(a)/r.Cols, int(a)%r.Cols
+	ic := int(c) / r.Cols
+	d := r.dcol(ja, int(c)%r.Cols)
+	for _, sl := range r.Slits {
+		if min(ia, ic) < sl.slitRows() {
+			continue
+		}
+		e := r.dcol(ja, sl.Col)
+		if d > 0 && e > 0 && e < d || d < 0 && e < 0 && e > d {
+			return true
+		}
+	}
+	return false
+}
+
+// side is the particle a grid point's cloth uses at grid particle k:
+// its twin if the point is right of k's slit (right set).
+func (r *DrapeRig) side(k int, right bool) int {
+	if right {
+		if t, ok := r.twin[int32(k)]; ok {
+			return int(t)
+		}
+	}
+	return k
+}
+
+// columns is the range of columns, unwrapped, that the fine mesh at
+// grid place g rides on: the whole grid (all set), or between the slits
+// either side of it, below their tops.
+func (r *DrapeRig) columns(g [2]float64) (lo, hi int, all bool) {
+	left, right := math.Inf(-1), math.Inf(1)
+	n := float64(r.Cols)
+	for _, sl := range r.Slits {
+		if g[0] <= sl.Top {
+			continue
+		}
+		for _, shift := range []float64{-1, 0, 1} {
+			if shift != 0 && !r.Closed {
+				continue
+			}
+			col := float64(sl.Col) + shift*n
+			if col < g[1] {
+				left = max(left, col)
+			} else {
+				right = min(right, col)
+			}
+		}
+	}
+	if math.IsInf(left, -1) && math.IsInf(right, 1) {
+		return 0, r.Cols - 1, true
+	}
+	if r.Closed {
+		// One slit opens the tube: its two sides bound the cloth.
+		if math.IsInf(left, -1) {
+			left = right - n
+		}
+		if math.IsInf(right, 1) {
+			right = left + n
+		}
+	}
+	lo, hi = 0, r.Cols-1
+	if !math.IsInf(left, -1) {
+		lo = int(left)
+	}
+	if !math.IsInf(right, 1) {
+		hi = int(right)
+	}
+	return lo, hi, false
 }
 
 // panelDist is the rest distance between particles a and c in the
@@ -612,9 +805,102 @@ func (r *DrapeRig) fineMesh() DrapeMesh {
 			v00 := int32(a*m.Cols + c)
 			v10, v01, v11 := v00+int32(m.Cols), v00+1, v00+int32(m.Cols)+1
 			m.Faces = append(m.Faces, [3]int32{v00, v10, v01}, [3]int32{v01, v10, v11})
+			m.Mats = append(m.Mats, r.Settings.Material, r.Settings.Material)
+		}
+	}
+	if r.Closed {
+		for a := range m.Rows {
+			m.Seam = append(m.Seam, [2]int32{int32(a * m.Cols), int32(a*m.Cols + m.Cols - 1)})
 		}
 	}
 	return m
+}
+
+// panelMesh is the render mesh from the drape's panel pc: its
+// triangles, each vertex at its panel place in the grid, split along
+// its slits (the vertices on a slit, but for its tip, doubled, the
+// faces on its right taking the copies); and the slits.
+func (r *DrapeRig) panelMesh(pc *Piece) (DrapeMesh, []DrapeSlit) {
+	span := float64(r.span())
+	at := func(uv [2]float64) [2]float64 {
+		return [2]float64{min(max(-uv[1], 0), 1) * float64(r.Rows-1), min(max(uv[0], 0), 1) * span}
+	}
+	m := DrapeMesh{Faces: slices.Clone(pc.Tris), Mats: slices.Clone(pc.TriMat)}
+	for _, uv := range pc.UV {
+		m.Grid = append(m.Grid, at(uv))
+	}
+	var slits []DrapeSlit
+	for _, sl := range pc.Slits() {
+		if !sl.OK || len(sl.Path) < 2 {
+			continue
+		}
+		at, top := 0.0, math.Inf(1)
+		for _, v := range sl.Path {
+			at += m.Grid[v][1]
+			top = min(top, m.Grid[v][0])
+		}
+		at /= float64(len(sl.Path))
+		// The slit runs along its nearest column, the mesh round it
+		// warped to put it there.
+		c := int(math.Round(at))
+		if !r.Closed {
+			c = min(max(c, 1), r.Cols-2)
+		}
+		col := float64(c)
+		if lo, hi := math.Ceil(min(at, col))-1, math.Floor(max(at, col))+1; at != col {
+			lo, hi = max(lo, 0), min(hi, span)
+			for v, g := range m.Grid {
+				switch x := g[1]; {
+				case x > lo && x <= at:
+					m.Grid[v][1] = lo + (x-lo)*(col-lo)/(at-lo)
+				case x > at && x < hi:
+					m.Grid[v][1] = col + (x-at)*(hi-col)/(hi-at)
+				}
+			}
+		}
+		slits = append(slits, DrapeSlit{Col: c % r.Cols, Top: top})
+		// Double the path but its tip: the copy, a hair to the right,
+		// for the faces right of the slit; the original a hair left.
+		cp := map[int32]int32{}
+		for _, v := range sl.Path[:len(sl.Path)-1] {
+			g := m.Grid[v]
+			cp[v] = int32(len(m.Grid))
+			m.Grid = append(m.Grid, [2]float64{g[0], col + drapeSlitSide})
+			m.Grid[v] = [2]float64{g[0], col - drapeSlitSide}
+		}
+		for fi, f := range m.Faces {
+			c := (m.Grid[f[0]][1] + m.Grid[f[1]][1] + m.Grid[f[2]][1]) / 3
+			if c <= col {
+				continue
+			}
+			for k, v := range f {
+				if w, ok := cp[v]; ok {
+					m.Faces[fi][k] = w
+				}
+			}
+		}
+	}
+	for _, g := range m.Grid {
+		m.UVs = append(m.UVs, r.panelAt(g[0], g[1]))
+	}
+	if r.Closed {
+		// The panel's sides meet.
+		left := map[int64]int32{}
+		key := func(row float64) int64 { return int64(math.Round(row * 1e6)) }
+		for v, g := range m.Grid {
+			if g[1] < 1e-9 {
+				left[key(g[0])] = int32(v)
+			}
+		}
+		for v, g := range m.Grid {
+			if g[1] > span-1e-9 {
+				if l, ok := left[key(g[0])]; ok {
+					m.Seam = append(m.Seam, [2]int32{l, int32(v)})
+				}
+			}
+		}
+	}
+	return m, slits
 }
 
 // catmullRom is the weights of four points p-1, p0, p1, p2 for the curve
@@ -650,13 +936,31 @@ func taps(k, n int, wrap bool) [2]struct {
 
 // GridPoint is the point at a fractional row and column of the grid of
 // particles x: a smooth (Catmull-Rom) surface through them.
+//
+// Below a slit's top, a point rides on its own side's columns only, as
+// on an open grid's edge, so the slit can open: the slit's column
+// itself is the left side's particle or the right side's twin.
 func (r *DrapeRig) GridPoint(x []mh.V3, at [2]float64) mh.V3 {
 	i0 := min(max(int(math.Floor(at[0])), 0), max(r.Rows-2, 0))
-	j0 := int(math.Floor(at[1]))
-	if !r.Closed {
-		j0 = min(max(j0, 0), max(r.Cols-2, 0))
+	lo, hi, all := r.columns(at)
+	wrap := r.Closed && all
+	col := at[1]
+	if !all && r.Closed {
+		// Unwrapped into the side's range.
+		n := float64(r.Cols)
+		for col < float64(lo) {
+			col += n
+		}
+		for col > float64(hi) {
+			col -= n
+		}
 	}
-	wr, wc := catmullRom(at[0]-float64(i0)), catmullRom(at[1]-float64(j0))
+	n := hi - lo + 1
+	j0 := int(math.Floor(col)) - lo
+	if !wrap {
+		j0 = min(max(j0, 0), max(n-2, 0))
+	}
+	wr, wc := catmullRom(at[0]-float64(i0)), catmullRom(col-float64(lo+j0))
 	var p mh.V3
 	for a := range 4 {
 		for _, ti := range taps(i0-1+a, r.Rows, false) {
@@ -664,9 +968,15 @@ func (r *DrapeRig) GridPoint(x []mh.V3, at [2]float64) mh.V3 {
 				continue
 			}
 			for c := range 4 {
-				for _, tj := range taps(j0-1+c, r.Cols, r.Closed) {
+				for _, tj := range taps(j0-1+c, n, wrap) {
 					if w := wr[a] * ti.w * wc[c] * tj.w; w != 0 {
-						p = p.Add(x[ti.i*r.Cols+tj.i].Scale(w))
+						j := ((lo+tj.i)%r.Cols + r.Cols) % r.Cols
+						k := ti.i*r.Cols + j
+						if !all && tj.i == 0 {
+							// The left end of the range: a slit's right.
+							k = r.side(k, true)
+						}
+						p = p.Add(x[k].Scale(w))
 					}
 				}
 			}
@@ -701,13 +1011,9 @@ func (r *DrapeRig) FineNormals(verts, out []mh.V3) []mh.V3 {
 			out[v] = out[v].Add(fn)
 		}
 	}
-	if r.Closed {
-		m := r.Fine
-		for a := range m.Rows {
-			l, rr := a*m.Cols, a*m.Cols+m.Cols-1
-			s := out[l].Add(out[rr])
-			out[l], out[rr] = s, s
-		}
+	for _, e := range r.Fine.Seam {
+		s := out[e[0]].Add(out[e[1]])
+		out[e[0]], out[e[1]] = s, s
 	}
 	for i := range out {
 		out[i] = out[i].Normalize()
@@ -737,6 +1043,9 @@ func (r *DrapeRig) NewCloth(x []mh.V3) *cloth.Cloth {
 		}
 	}
 	c := cloth.Grid(rows, r.Closed, r.Cloth)
+	if len(r.Slits) > 0 {
+		c.Constraints = slices.DeleteFunc(c.Constraints, func(cn cloth.Constraint) bool { return r.overSlit(cn.A, cn.B) })
+	}
 	for k := range c.Constraints {
 		cn := &c.Constraints[k]
 		cn.Rest = max(cn.Rest, r.panelDist(cn.A, cn.B))
@@ -745,15 +1054,72 @@ func (r *DrapeRig) NewCloth(x []mh.V3) *cloth.Cloth {
 		t := &c.Tethers[k]
 		t.Len = max(t.Len, r.down(float64(int(t.P)/r.Cols))*(1+r.Cloth.Slack))
 	}
+	if len(r.Twins) > 0 {
+		r.splitCloth(c, x)
+	}
 	fit := r.Fitted()
 	for k := range c.X {
-		if i := k / r.Cols; i < fit {
+		if i := r.grid(k) / r.Cols; i < fit {
 			c.W[k] = 0
 		} else {
 			c.MaxDist[k], c.Drive[k] = r.Settings.Hold*float64(i-fit+1)/float64(r.Rows-fit), drapeDrive
 		}
 	}
 	return c
+}
+
+// splitCloth adds the slits' twins to c, at x's (or their originals'
+// places): the constraints right of a slit's column move to the twins,
+// and those along it are doubled, as are its tethers.
+func (r *DrapeRig) splitCloth(c *cloth.Cloth, x []mh.V3) {
+	n := r.Rows * r.Cols
+	for m, k := range r.Twins {
+		p := c.X[k]
+		if len(x) > n+m {
+			p = vec3.T(x[n+m])
+		}
+		c.X = append(c.X, p)
+		c.V = append(c.V, vec3.T{})
+		c.W = append(c.W, c.W[k])
+		c.Target = append(c.Target, p)
+		c.Normal = append(c.Normal, c.Normal[k])
+		c.MaxDist = append(c.MaxDist, c.MaxDist[k])
+		c.Drive = append(c.Drive, c.Drive[k])
+		c.Backstop = append(c.Backstop, c.Backstop[k])
+	}
+	twin := func(k int32) (int32, bool) {
+		t, ok := r.twin[k]
+		return t, ok
+	}
+	var more []cloth.Constraint
+	for i := range c.Constraints {
+		cn := &c.Constraints[i]
+		d := r.dcol(int(cn.A)%r.Cols, int(cn.B)%r.Cols)
+		ta, oka := twin(cn.A)
+		tb, okb := twin(cn.B)
+		switch {
+		case d == 0 && (oka || okb):
+			// Along the slit's column: both sides have it.
+			dup := *cn
+			if oka {
+				dup.A = ta
+			}
+			if okb {
+				dup.B = tb
+			}
+			more = append(more, dup)
+		case d > 0 && oka:
+			cn.A = ta // B is right of A: A's right side
+		case d < 0 && okb:
+			cn.B = tb
+		}
+	}
+	c.Constraints = append(c.Constraints, more...)
+	for _, t := range slices.Clone(c.Tethers) {
+		if tp, ok := twin(t.P); ok {
+			c.Tethers = append(c.Tethers, cloth.Tether{P: tp, Anchor: t.Anchor, Len: t.Len})
+		}
+	}
 }
 
 // Rest hangs the rig on a body in the rest pose: s's vertices at skin,
@@ -800,7 +1166,10 @@ func (r *DrapeRig) Rest(s *Surface, skin, top, topN []mh.V3) *DrapeRest {
 		c.Step(drapeStep, cloth.Colliders{})
 		// The particles move a little a step: a short reach finds them.
 		for k := fit * r.Cols; k < len(c.X); k++ {
-			clearance := r.Clearance(k / r.Cols)
+			if c.W[k] == 0 {
+				continue
+			}
+			clearance := r.Clearance(r.grid(k) / r.Cols)
 			p, n, moved := out(mh.V3(c.X[k]), clearance, clearance+drapeCell)
 			if moved {
 				c.X[k] = vec3.T(p)
@@ -814,7 +1183,11 @@ func (r *DrapeRig) Rest(s *Surface, skin, top, topN []mh.V3) *DrapeRest {
 	for k, p := range c.X {
 		rest.X[k] = mh.V3(p)
 	}
-	rest.Influences = r.bind(s, ds, rest.X)
+	n := r.Rows * r.Cols
+	rest.Influences = r.bind(s, ds, rest.X[:n])
+	for _, k := range r.Twins {
+		rest.Influences = append(rest.Influences, rest.Influences[k])
+	}
 	return rest
 }
 

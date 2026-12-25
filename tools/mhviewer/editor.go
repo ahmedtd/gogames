@@ -38,10 +38,11 @@ const (
 	toolLace                   // lace through eyelets (lacetool.go)
 	toolGather                 // gather edges (gathertool.go)
 	toolDrape                  // hang drapes from edges (drapetool.go)
+	toolSlit                   // cut slits in a drape's panel (drapepanel.go)
 	numTools
 )
 
-var toolNames = [numTools]string{"piece", "edit", "relax brush", "material", "stitch", "decor", "guide", "paint", "trim", "lacing", "gather", "drape"}
+var toolNames = [numTools]string{"piece", "edit", "relax brush", "material", "stitch", "decor", "guide", "paint", "trim", "lacing", "gather", "drape", "slit"}
 
 // Editor tunables.
 const (
@@ -173,9 +174,12 @@ type editor struct {
 	drapeEdit, drapePushes int
 	// decorKind is the kind of decoration the decor tool places.
 	decorKind string
-	pieces    []*edPiece
-	nextID    int
-	sel       int // selected piece id, or 0
+	// pieces are the pieces shown: the body's, or while a drape's panel
+	// is edited (panel set, drapepanel.go), the panel alone.
+	pieces []*edPiece
+	panel  *panelState
+	nextID int
+	sel    int // selected piece id, or 0
 
 	tool   edTool
 	mat    uint16 // index into materials, for new pieces and the brush
@@ -458,7 +462,7 @@ func (e *editor) pattern() *clothing.Pattern {
 	for i := range drapeRemap {
 		drapeRemap[i] = -1
 	}
-	for i, ep := range e.pieces {
+	for i, ep := range e.bodyPieces() {
 		pc := *ep.clone().pc
 		if pc.Name == "" {
 			pc.Name = fmt.Sprintf("piece %d", i+1)
@@ -480,6 +484,7 @@ func (e *editor) pattern() *clothing.Pattern {
 			if drapeRemap[de.Drape] < 0 {
 				d := e.drapes[de.Drape]
 				d.Material = material(d.Material)
+				d.Panel = panelPattern(d.Panel, material)
 				if d.Gather > 0 {
 					d.Gather = gather(d.Gather-1) + 1
 				}
@@ -558,22 +563,27 @@ func (e *editor) piece(id int) *edPiece {
 // snapshot captures the state for undo.
 func (e *editor) snapshot() *edSnapshot {
 	s := &edSnapshot{nextID: e.nextID, guides: slices.Clone(e.guides), paint: clonePaint(e.paint), materials: slices.Clone(e.materials), trims: slices.Clone(e.trims), gathers: slices.Clone(e.gathers), drapes: slices.Clone(e.drapes), laces: cloneLaces(e.laces)}
-	for _, p := range e.pieces {
+	for _, p := range e.bodyPieces() {
 		s.pieces = append(s.pieces, p.clone())
 	}
 	return s
 }
 
 func (e *editor) restore(s *edSnapshot) {
-	e.pieces = nil
+	var body []*edPiece
 	for _, p := range s.pieces {
-		e.pieces = append(e.pieces, p.clone())
+		body = append(body, p.clone())
 	}
 	e.nextID = s.nextID
 	e.materials = slices.Clone(s.materials)
 	e.trims = slices.Clone(s.trims)
 	e.gathers = slices.Clone(s.gathers)
 	e.drapes = slices.Clone(s.drapes)
+	if e.panel != nil {
+		e.restorePanel(body)
+	} else {
+		e.pieces = body
+	}
 	e.laces = cloneLaces(s.laces)
 	e.colorEdit, e.trimEdit, e.laceEdit, e.gatherEdit, e.drapeEdit = -1, -1, -1, -1, -1
 	if e.laceSel >= len(e.laces) || e.laceDrawing && len(e.laces[e.laceSel].Eyelets) == 0 {
@@ -602,6 +612,7 @@ func (e *editor) pushUndo(s *edSnapshot) {
 
 // commit ends an edit: the garment is due to be conformed again.
 func (e *editor) commit() {
+	e.syncPanel()
 	e.checkOverlaps()
 	e.modified, e.changed, e.redraw = true, true, true
 	e.paintGen++ // body-paint pieces
@@ -686,6 +697,14 @@ func (e *editor) syncTwin(p *edPiece) error {
 // --- Tools ---
 
 func (e *editor) setTool(t edTool) {
+	if e.panel != nil && !slices.Contains(panelTools, t) {
+		e.msg = "on a drape's panel: the edit (E), material (A) and slit (L) tools; U goes back to the body"
+		e.redraw = true
+		return
+	}
+	if e.tool == toolSlit && t != toolSlit {
+		e.trace = nil
+	}
 	if e.tool == toolPiece && t != toolPiece && len(e.draft) > 0 {
 		e.draft = nil
 		e.msg = "piece abandoned"
@@ -773,6 +792,11 @@ func (e *editor) toggleSingle() {
 }
 
 func (e *editor) toggleMirror() {
+	if e.panel != nil {
+		e.msg = "no mirror mode on a drape's panel"
+		e.redraw = true
+		return
+	}
 	e.mirror = !e.mirror
 	e.msg = "mirror mode " + onOff(e.mirror)
 	e.redraw = true
@@ -781,6 +805,9 @@ func (e *editor) toggleMirror() {
 // pointer handles the pointer for the current tool.
 func (e *editor) pointer(p edPointer) {
 	prevOK, prev, prevCtrl := e.hoverOK, e.rawHover, e.hoverCtrl
+	if e.panel != nil {
+		p.uv = e.clampPanel(p.uv)
+	}
 	e.hoverOK, e.rawHover, e.hoverCtrl = p.ok, p.uv, p.ctrl
 	if p.ok {
 		var skip []dragRef
@@ -821,6 +848,8 @@ func (e *editor) pointer(p edPointer) {
 		e.gatherTool(p)
 	case toolDrape:
 		e.drapeTool(p)
+	case toolSlit:
+		e.slitTool(p)
 	}
 }
 
@@ -1227,6 +1256,15 @@ func (e *editor) deleteAtHover() {
 				return
 			}
 		}
+	}
+	if e.panel != nil {
+		// A panel can't go: it starts again as the whole rectangle.
+		e.drapes[e.panel.drape].Panel = nil
+		e.restorePanel(e.panel.body)
+		e.pushUndo(before)
+		e.commit()
+		e.msg = "the panel is whole again"
+		return
 	}
 	e.pieces = slices.DeleteFunc(e.pieces, func(q *edPiece) bool { return q.id == p.id })
 	if t := e.piece(p.twin); t != nil {
@@ -2228,8 +2266,18 @@ func (e *editor) statusLines(compile string) []string {
 	lines := []string{
 		fmt.Sprintf("CONSTRUCTION: %s%s", filepath.Base(e.path), mod),
 		"  C  leave construction mode",
-		"Tool: " + toolNames[e.tool] + ":",
 	}
+	if st := e.panel; st != nil {
+		d := e.drapes[st.drape]
+		lines = append(lines,
+			fmt.Sprintf("PANEL of the drape %s: U goes back to the body", e.drapeName(d)),
+			"  The drape's cloth laid flat: the attach line along the top, the hem at the bottom; shown about its size on the body",
+			"  On a tube (a skirt), the ticks along the top are its back centre at both ends, its right side, its front and its left side",
+			"  Shape the hem by moving the outline's points, and add points (Ctrl+click an edge twice) for a dipped or ragged hem; the cloth past it is cut away",
+			"  Draw lines across it (Ctrl+click in the edit tool) to make regions for the material tool (A)",
+			"  Cut slits up from the hem with the slit tool (L)")
+	}
+	lines = append(lines, "Tool: "+toolNames[e.tool]+":")
 	switch e.tool {
 	case toolPiece:
 		lines = append(lines,
@@ -2300,13 +2348,22 @@ func (e *editor) statusLines(compile string) []string {
 			"  A click takes the edges running on from the one clicked, up to a corner; Ctrl+click takes the one edge",
 			"  The clicked edges stay selected: the Clothing tab sets their drape's length, flare, gather, material and simulation; Esc deselects",
 			"  The drape is sewn in under the edge, so a trim on the same edge hides the seam; edges that meet, on any pieces, make one drape, and a closed run makes a tube",
-			"  Wear the garment (W) to see it hang; simulated drapes swing with the body and fall with the ragdoll")
+			"  Wear the garment (W) to see it hang; simulated drapes swing with the body and fall with the ragdoll",
+			"  U opens the selected drape's panel: its cloth laid flat, for its hem, materials and slits")
 		if q, line, run, k := e.selectedDrape(); q != nil {
 			what := "edges"
 			if line >= 0 {
 				what = "line segments"
 			}
 			lines = append(lines, fmt.Sprintf("  Selected: %d %s of piece %d, %s", len(run), what, q.id, e.drapeName(e.drapes[k])))
+		}
+	case toolSlit:
+		lines = append(lines,
+			"  Click the panel's edge where a slit opens (the hem), then inside where it ends: the cloth is cut there, so a leg parts it",
+			"  Click a slit, or right-click, to take it out; Esc stops a slit being cut",
+			"  A slit runs along the simulation's nearest column, so it opens on the body within half its spacing of where it is drawn")
+		if e.panel == nil {
+			lines = append(lines, "  Open a drape's panel first: select the drape with the drape tool (V), then press U")
 		}
 	case toolDecor:
 		lines = append(lines,
@@ -2367,6 +2424,9 @@ func (e *editor) statusLines(compile string) []string {
 		"  B  trim edges (lace)",
 		"  J  lacing through eyelets",
 		"  H  gather edges",
+		"  V  hang drapes from edges",
+		"  U  the selected drape's panel, and back",
+		"  L  cut slits (in a drape's panel)",
 		"  Tab  next tool",
 		"Settings (also on the Clothing tab):",
 		"  M  material: "+e.materialName(e.mat),

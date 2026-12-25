@@ -10,6 +10,20 @@ import (
 	"testing"
 )
 
+// samplePanel is a drape panel in both materials, with a slit up from
+// the middle of its hem.
+func samplePanel() *Piece {
+	return &Piece{
+		UV:       [][2]float64{{0, -1}, {0.5, -1}, {1, -1}, {1, 0}, {0, 0}, {0.5, -0.5}},
+		Tris:     [][3]int32{{0, 1, 5}, {1, 2, 5}, {2, 3, 5}, {3, 4, 5}, {4, 0, 5}},
+		TriMat:   []uint16{0, 1, 1, 0, 0},
+		Relax:    make([]bool, 5),
+		Stitched: [][2]int32{},
+		Lines:    [][2]int32{{1, 5}},
+		Cut:      [][2]int32{{1, 5}},
+	}
+}
+
 // samplePattern is a two-piece, two-material garment with every field set.
 func samplePattern() *Pattern {
 	return &Pattern{
@@ -20,7 +34,7 @@ func samplePattern() *Pattern {
 		Gathers:   []Gather{DefaultGather},
 		Drapes: []Drape{
 			DefaultDrape,
-			{Material: 1, Length: 0.3, Flare: 0.9, Gather: 1, Spacing: 0.03, Hold: 0},
+			{Material: 1, Length: 0.3, Flare: 0.9, Gather: 1, Spacing: 0.03, Hold: 0, Panel: samplePanel()},
 		},
 		Pieces: []Piece{
 			{
@@ -168,6 +182,17 @@ func TestGarmentRejects(t *testing.T) {
 		{"drape gather", func(p *Pattern) { p.Drapes[1].Gather = 2 }, "drape 1: gather"},
 		{"drape spacing", func(p *Pattern) { p.Drapes[0].Spacing = 0.001 }, "drape 0: spacing"},
 		{"drape hold", func(p *Pattern) { p.Drapes[0].Hold = -1 }, "drape 0: hold"},
+		{"panel outside", func(p *Pattern) { p.Drapes[1].Panel.UV[3] = [2]float64{1.2, 0} }, "outside the panel"},
+		{"cut not a line", func(p *Pattern) { p.Drapes[1].Panel.Cut[0] = [2]int32{0, 5} }, "not a line edge"},
+		{"slit inside", func(p *Pattern) {
+			pn := p.Drapes[1].Panel
+			pn.UV = append(pn.UV, [2]float64{0.5, -0.25})
+			pn.Tris[3] = [3]int32{3, 4, 6}
+			pn.Tris = append(pn.Tris, [3]int32{3, 6, 5}, [3]int32{4, 5, 6})
+			pn.TriMat, pn.Relax = append(pn.TriMat, 0, 0), append(pn.Relax, false, false)
+			pn.Lines, pn.Cut = [][2]int32{{5, 6}}, [][2]int32{{5, 6}}
+		}, "a slit must run from the outline"},
+		{"cut in a piece", func(p *Pattern) { p.Pieces[0].Cut = p.Pieces[0].Lines[:1] }, "only in drape panels"},
 	} {
 		p := samplePattern()
 		tc.edit(p)

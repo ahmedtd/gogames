@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"math"
 	"testing"
 
 	"github.com/ahmedtd/gogames/lib/clothing"
@@ -151,4 +152,91 @@ func TestDrapeTool(t *testing.T) {
 	if _, n := draped(); n != 0 {
 		t.Error("undo left the line draped")
 	}
+}
+
+// A drape's panel opens in place of the body (U): its hem band takes
+// another material, a slit is cut up from its hem, undo stays on the
+// panel, and the pattern's drape has the panel, which compiles to a
+// rig with its slit.
+func TestDrapePanelEditor(t *testing.T) {
+	e := testEditor(t)
+	e.scale = 1e5
+	e.mat = e.materialIndex(clothing.DefaultMaterial(clothing.Cotton))
+	red := e.materialIndex(clothing.Material{Kind: clothing.Cotton, Color: [3]float64{0.7, 0.1, 0.1}})
+	body := drawPiece(t, e, uvRect(0.30, 0.62, 0.46, 0.66)...)
+	e.setTool(toolDrape)
+	click(e, [2]float64{0.38, 0.62}, false)
+	if e.drapeSel == nil {
+		t.Fatalf("no drape (%s)", e.msg)
+	}
+	e.togglePanel()
+	if e.panel == nil || len(e.pieces) != 1 || e.tool != toolEdit {
+		t.Fatalf("panel not open: %s", e.msg)
+	}
+	w, l := e.panel.size[0], e.panel.size[1]
+	t.Logf("panel shown %.3f by %.3f UV", w, l)
+	if math.Abs(w-0.16) > 1e-6 || math.Abs(l-clothing.DefaultDrape.Length*uvPerMeter) > 1e-6 {
+		t.Errorf("panel %.3f by %.3f", w, l)
+	}
+	e.setTool(toolStitch)
+	if e.tool != toolEdit {
+		t.Error("the stitch tool works on a panel")
+	}
+
+	// A hem band.
+	before := e.snapshot()
+	if err := e.addLine(e.pieces[0], [][2]float64{{0, -0.8 * l}, {w, -0.8 * l}}, true); err != nil {
+		t.Fatal(err)
+	}
+	e.pushUndo(before)
+	e.commit()
+	e.setTool(toolMaterial)
+	click(e, [2]float64{w / 2, -0.9 * l}, false)
+	e.setRegionMaterial(red)
+	// A slit, up from the hem's middle.
+	e.setTool(toolSlit)
+	click(e, [2]float64{w / 2, -l}, false)
+	click(e, [2]float64{w / 2, -0.85 * l}, false)
+	pn := e.drapes[e.panel.drape].Panel
+	if pn == nil || len(pn.Cut) == 0 {
+		t.Fatalf("no slit (%s)", e.msg)
+	}
+	mats := map[uint16]bool{}
+	for _, m := range pn.TriMat {
+		mats[m] = true
+	}
+	if !mats[red] || len(mats) != 2 {
+		t.Errorf("panel materials %v", mats)
+	}
+	e.undoEdit()
+	if e.panel == nil || len(e.pieces) != 1 || len(e.drapes[e.panel.drape].Panel.Cut) != 0 {
+		t.Fatalf("undo left the panel (%v) or the slit", e.panel != nil)
+	}
+	e.redoEdit()
+
+	e.togglePanel()
+	if e.panel != nil || len(e.pieces) != 1 || e.pieces[0].id != body.id || e.tool != toolDrape {
+		t.Fatal("not back on the body")
+	}
+	pat := e.pattern()
+	if err := pat.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if len(pat.Drapes) != 1 || pat.Drapes[0].Panel == nil || len(pat.Drapes[0].Panel.Cut) == 0 {
+		t.Fatalf("pattern drapes %+v", pat.Drapes)
+	}
+	var b bytes.Buffer
+	if err := clothing.WriteGarment(&b, pat); err != nil {
+		t.Fatal(err)
+	}
+	g, err := clothing.Conform(pat, e.surf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dr := g.Dress()
+	if len(dr.Drapes) != 1 || len(dr.Drapes[0].Slits) != 1 {
+		t.Fatalf("%d rigs (%d skipped)", len(dr.Drapes), dr.Skipped)
+	}
+	r := dr.Drapes[0]
+	t.Logf("rig %d by %d, slit at column %d from row %.2f", r.Rows, r.Cols, r.Slits[0].Col, r.Slits[0].Top)
 }

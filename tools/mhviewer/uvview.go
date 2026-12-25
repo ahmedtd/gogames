@@ -28,8 +28,9 @@ type uvView struct {
 	// stripes and the gaps between them (8 x 8, tiled).
 	skinID, stripeID, gapID imui.TextureID
 	// focus, if set, is a u, v and zoom to show once the size is known
-	// (-uvfocus).
+	// (-uvfocus); fitTo, a drape panel's size to fit (-panel).
 	focus *[3]float64
+	fitTo *[2]float64
 }
 
 // setTexture changes the backdrop's skin texture.
@@ -80,6 +81,9 @@ func (v *uvView) resize(w, h int) {
 			v.centre = [2]float64{f[0], f[1]}
 			v.scale *= f[2]
 		}
+		if sz := v.fitTo; sz != nil {
+			v.fitPanel(*sz)
+		}
 	}
 }
 
@@ -94,6 +98,7 @@ var (
 	uvSelected  = color.RGBA{255, 200, 90, 255}
 	uvGather    = color.RGBA{150, 210, 255, 220}
 	uvDrape     = color.RGBA{255, 170, 90, 230}
+	uvCut       = color.RGBA{255, 110, 110, 255}
 	uvOverlap   = color.RGBA{255, 60, 60, 255}
 	uvStitch    = color.RGBA{120, 230, 140, 255}
 	uvTriWire   = color.RGBA{255, 255, 255, 40}
@@ -212,12 +217,18 @@ func (v *uvView) trimBand(a, b [2]float64, c color.RGBA, width float64) {
 // draw rebuilds the view of e in v.dl.
 func (v *uvView) draw(e *editor) {
 	v.dl.Reset(float32(v.w), float32(v.h), nil)
-	v.drawBackdrop(e.surf)
+	if e.panel != nil {
+		v.drawPanelBackdrop(e)
+	} else {
+		v.drawBackdrop(e.surf)
+	}
 
 	for _, p := range e.pieces {
 		v.drawPiece(e, p)
 	}
-	v.drawLaces(e)
+	if e.panel == nil {
+		v.drawLaces(e)
+	}
 	if e.tool == toolTrim {
 		if q, run, _ := e.selectedTrim(); q != nil {
 			poly := q.out.Poly
@@ -249,7 +260,14 @@ func (v *uvView) draw(e *editor) {
 			}
 		}
 	}
+	if e.tool == toolSlit && len(e.trace) > 0 && e.hoverOK {
+		v.line(e.trace[0], e.hover, 2, uvCut, 5)
+		v.dot(e.trace[0], 3, uvCut)
+	}
 	for gi, cs := range e.curves() {
+		if e.panel != nil {
+			break
+		}
 		col, width := uvGuide, 1.5
 		if slices.Contains(e.gsel, gi) {
 			col, width = uvGuideSel, 2.5
@@ -353,6 +371,18 @@ func (v *uvView) draw(e *editor) {
 			} else {
 				v.dot(e.hover, 2, uvSnap)
 			}
+		case e.tool == toolSlit && len(e.trace) == 0:
+			// The slit a click would take out.
+			for _, p := range e.pieces {
+				for _, ln := range p.out.Lines {
+					for i := range len(ln.Pts) - 1 {
+						if ln.CutAt(i) && segDist2(ln.Pts[i], ln.Pts[i+1], e.rawHover) < snapPx/v.scale {
+							v.line(ln.Pts[i], ln.Pts[i+1], 4, uvBrushRing, 0)
+						}
+					}
+				}
+			}
+			v.square(e.hover, 4, uvSnap)
 		case e.tool == toolRelax || e.tool == toolPaint:
 			v.ring(e.hover, e.brush*v.scale, uvBrushRing)
 		case e.hoverKind != "":
@@ -398,6 +428,25 @@ func (v *uvView) drawBackdrop(s *clothing.Surface) {
 	for _, o := range s.Open {
 		v.line(s.UVs[o[0]], s.UVs[o[1]], 1, uvOpen, 0)
 	}
+}
+
+// drawPanelBackdrop draws a drape panel's full extent, with ticks at
+// its quarters along the top (a tube's back centre, sides and front)
+// and the attach line along its top.
+func (v *uvView) drawPanelBackdrop(e *editor) {
+	v.dl.RectFilled(imui.Rect{X0: 0, Y0: 0, X1: float32(v.w), Y1: float32(v.h)}, uvBG)
+	w, l := e.panel.size[0], e.panel.size[1]
+	c := [][2]float64{{0, -l}, {w, -l}, {w, 0}, {0, 0}}
+	for i := range c {
+		v.line(c[i], c[(i+1)%4], 1, uvBorder, 6)
+	}
+	tick := 10 / v.scale
+	for q := range 5 {
+		x := w * float64(q) / 4
+		v.line([2]float64{x, 0}, [2]float64{x, tick}, 1.5, uvBorder, 0)
+		v.line([2]float64{x, -l}, [2]float64{x, -l - tick/2}, 1, uvBorder, 0)
+	}
+	v.drapeFringe([2]float64{0, 0}, [2]float64{w, 0}, uvDrape, 1.5)
 }
 
 func (v *uvView) drawPiece(e *editor, p *edPiece) {
@@ -454,6 +503,10 @@ func (v *uvView) drawPiece(e *editor, p *edPiece) {
 	for _, ln := range p.out.Lines {
 		for i := range len(ln.Pts) - 1 {
 			a, b := ln.Pts[i], ln.Pts[i+1]
+			if ln.CutAt(i) {
+				v.line(a, b, width+0.5, uvCut, 0)
+				continue
+			}
 			v.line(a, b, width-0.5, col, 0)
 			if ln.DrapeAt(i) > 0 {
 				v.drapeFringe(a, b, uvDrape, 1.5)

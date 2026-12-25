@@ -341,3 +341,183 @@ func TestDrapeOpenAndLine(t *testing.T) {
 		})
 	}
 }
+
+// testPanel is a drape panel: the whole rectangle, a band across it at
+// v -0.8 in material 1, and a slit up the middle from the hem to v -0.6.
+func testPanel(t *testing.T) *Piece {
+	t.Helper()
+	o := Outline{
+		Poly:     [][2]float64{{0, -1}, {0.5, -1}, {1, -1}, {1, -0.8}, {1, 0}, {0, 0}, {0, -0.8}},
+		Stitched: make([]bool, 7),
+		Edge:     0.02,
+		Lines: []Line{
+			{Pts: [][2]float64{{0, -0.8}, {0.5, -0.8}, {1, -0.8}}, Stitched: []bool{false, false}},
+			{Pts: [][2]float64{{0.5, -1}, {0.5, -0.8}, {0.5, -0.6}}, Stitched: []bool{false, false}, Cut: []bool{true, true}},
+		},
+	}
+	pc, err := o.Mesh(nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for ti, tr := range pc.Tris {
+		if (pc.UV[tr[0]][1]+pc.UV[tr[1]][1]+pc.UV[tr[2]][1])/3 < -0.8 {
+			pc.TriMat[ti] = 1
+		}
+	}
+	return pc
+}
+
+// A tube's panel starts at the back centre. A drape's panel is its render
+// mesh, in its materials; a slit doubles the grid's column below its
+// top, its sides joined by no constraint, and opens when the cloth
+// either side of it parts.
+func TestDrapePanel(t *testing.T) {
+	_, ss := testSurfaces(t)
+	s := ss["female"]
+	p := waistSkirt(s, DefaultDrape)
+	p.Materials = append(p.Materials, Material{Kind: Cotton, Color: [3]float64{0.8, 0.1, 0.1}})
+	p.Drapes[0].Panel = testPanel(t)
+	if err := p.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	g, err := Conform(p, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dr := g.Dress()
+	if len(dr.Drapes) != 1 {
+		t.Fatalf("%d rigs", len(dr.Drapes))
+	}
+	r := &dr.Drapes[0]
+	verts := g.Fit(s.Rest)
+	dr.Displace(verts)
+	top, _ := r.Top(verts, dr.Normals(verts))
+	var c mh.V3
+	for _, q := range top {
+		c = c.Add(q.Scale(1 / float64(len(top))))
+	}
+	back, front, side := top[0].Sub(c), top[r.Cols/2].Sub(c), top[r.Cols/4].Sub(c)
+	t.Logf("column 0 at %.3f, column %d at %.3f, column %d at %.3f (from the middle)", back, r.Cols/2, front, r.Cols/4, side)
+	if back[2] > -0.05 || math.Abs(back[0]) > 0.03 || front[2] < 0.05 {
+		t.Errorf("column 0 not at the back centre, or the middle not at the front")
+	}
+
+	// The mesh: the panel's, both materials, its seam and its slit.
+	pc := p.Drapes[0].Panel
+	if len(r.Fine.Faces) != len(pc.Tris) {
+		t.Errorf("%d faces, panel has %d", len(r.Fine.Faces), len(pc.Tris))
+	}
+	mats := map[uint16]int{}
+	for _, m := range r.Fine.Mats {
+		mats[m]++
+	}
+	if mats[0] == 0 || mats[1] == 0 || len(mats) != 2 {
+		t.Errorf("face materials %v", mats)
+	}
+	if len(r.Slits) != 1 {
+		t.Fatalf("%d slits", len(r.Slits))
+	}
+	sl := r.Slits[0]
+	t.Logf("slit at column %d from row %.2f; %d seam pairs, %d fine vertices for %d panel points", sl.Col, sl.Top, len(r.Fine.Seam), len(r.Fine.Grid), len(pc.UV))
+	if math.Abs(float64(sl.Col)-float64(r.Cols)/2) > 0.5 || math.Abs(sl.Top-0.6*float64(r.Rows-1)) > 0.01 {
+		t.Errorf("slit at column %d from row %.3f; want %.1f from %.3f", sl.Col, sl.Top, float64(r.Cols)/2, 0.6*float64(r.Rows-1))
+	}
+	if len(r.Fine.Seam) < 10 {
+		t.Errorf("%d seam pairs", len(r.Fine.Seam))
+	}
+	doubled := len(r.Fine.Grid) - len(pc.UV)
+	if doubled < 5 {
+		t.Errorf("%d slit vertices doubled", doubled)
+	}
+
+	// The grid: below the slit's top its column is doubled, and no
+	// constraint joins its sides.
+	if want := r.Rows - int(math.Floor(sl.Top)) - 1; len(r.Twins) != want {
+		t.Errorf("%d twins, want %d", len(r.Twins), want)
+	}
+	from := int(math.Floor(sl.Top)) + 1
+	cl := r.NewCloth(make([]mh.V3, r.Rows*r.Cols))
+	if len(cl.X) != r.Particles() {
+		t.Fatalf("%d particles, want %d", len(cl.X), r.Particles())
+	}
+	sideOf := func(k int32) int { // -1 left, 1 right, 0 above the top or away
+		g := r.grid(int(k))
+		if g/r.Cols < from {
+			return 0
+		}
+		if int(k) != g {
+			return 1
+		}
+		switch d := r.dcol(sl.Col, g%r.Cols); {
+		case d == 0 || d < 0 && d > -3:
+			return -1
+		case d > 0 && d < 3:
+			return 1
+		}
+		return 0
+	}
+	twinJoined := 0
+	for _, cn := range cl.Constraints {
+		a, b := sideOf(cn.A), sideOf(cn.B)
+		if a*b < 0 {
+			t.Fatalf("constraint %d-%d joins the slit's sides", cn.A, cn.B)
+		}
+		if int(cn.A) >= r.Rows*r.Cols || int(cn.B) >= r.Rows*r.Cols {
+			twinJoined++
+		}
+	}
+	t.Logf("%d constraints on the twins", twinJoined)
+	if twinJoined < 3*len(r.Twins) {
+		t.Errorf("%d constraints on %d twins", twinJoined, len(r.Twins))
+	}
+
+	// At rest the slit is shut and the seam closed; parting the cloth
+	// opens the slit.
+	rest := dr.RestDrapes(s.Rest, nil)[0]
+	fine := r.FineVerts(rest.X, nil)
+	for _, e := range r.Fine.Seam {
+		if d := fine[e[0]].Sub(fine[e[1]]).Len(); d > 1e-9 {
+			t.Fatalf("seam open by %.3g m", d)
+		}
+	}
+	pairs := [][2]int32{}
+	for v := len(pc.UV); v < len(r.Fine.Grid); v++ {
+		g := r.Fine.Grid[v]
+		for w := range pc.UV {
+			if o := r.Fine.Grid[w]; math.Abs(o[0]-g[0]) < 1e-9 && math.Abs(o[1]-g[1]) < 1e-5 {
+				pairs = append(pairs, [2]int32{int32(w), int32(v)})
+			}
+		}
+	}
+	if len(pairs) != doubled {
+		t.Fatalf("%d slit pairs for %d doubled vertices", len(pairs), doubled)
+	}
+	worst := 0.0
+	for _, e := range pairs {
+		worst = max(worst, fine[e[0]].Sub(fine[e[1]]).Len())
+	}
+	// Nothing holds the sides together: a flared drape's folds part them
+	// a little (a straight one's, under 1 cm).
+	t.Logf("slit open by %.4f m at rest", worst)
+	if worst > 0.05 {
+		t.Errorf("slit open by %.4f m at rest", worst)
+	}
+	parted := append([]mh.V3(nil), rest.X...)
+	for k := range parted {
+		g := r.grid(k)
+		if i, d := g/r.Cols, r.dcol(sl.Col, g%r.Cols); float64(i) > sl.Top && (d > 0 && d < r.Cols/4 || k != g) {
+			parted[k] = parted[k].Add(mh.V3{0, 0, 0.1})
+		}
+	}
+	fine = r.FineVerts(parted, fine)
+	least := math.Inf(1)
+	for _, e := range pairs {
+		if g := r.Fine.Grid[e[0]]; g[0] > sl.Top+1 {
+			least = min(least, fine[e[0]].Sub(fine[e[1]]).Len())
+		}
+	}
+	t.Logf("parted 10 cm, the slit opens at least %.4f m below its top's row", least)
+	if least < 0.05 {
+		t.Errorf("slit opens %.4f m, parted 10 cm", least)
+	}
+}

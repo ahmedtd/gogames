@@ -39,7 +39,7 @@ func (e *editor) eyeletAt(uv [2]float64) ([2]float64, bool) {
 // eyelets is the set of the pieces' eyelets.
 func (e *editor) eyelets() map[[2]float64]bool {
 	out := map[[2]float64]bool{}
-	for _, q := range e.pieces {
+	for _, q := range e.bodyPieces() {
 		for _, d := range q.pc.Decor {
 			if d.Kind == clothing.Eyelet {
 				out[d.UV] = true

@@ -3,6 +3,7 @@ package clothing
 import (
 	"math"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -457,5 +458,35 @@ func TestMeshDrapes(t *testing.T) {
 	}
 	if got, want := length(again), length(pc); math.Abs(got[0]-want[0]) > 1e-9 || math.Abs(got[1]-want[1]) > 1e-9 {
 		t.Errorf("meshed again: drapes %v long, want %v", got, want)
+	}
+}
+
+// A cut line meshes to cut edges, which PieceOutline gives back.
+func TestMeshCut(t *testing.T) {
+	o := Outline{
+		Poly:     [][2]float64{{0, -1}, {0.5, -1}, {1, -1}, {1, 0}, {0, 0}},
+		Stitched: make([]bool, 5),
+		Edge:     0.05,
+		Lines:    []Line{{Pts: [][2]float64{{0.5, -1}, {0.5, -0.4}}, Stitched: []bool{false}, Cut: []bool{true}}},
+	}
+	pc, err := o.Mesh(nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pc.Cut) == 0 || len(pc.Cut) != len(pc.Lines) {
+		t.Fatalf("%d cut edges of %d line edges", len(pc.Cut), len(pc.Lines))
+	}
+	if err := pc.validatePanel(1); err != nil {
+		t.Fatal(err)
+	}
+	if sl := pc.Slits(); len(sl) != 1 || !sl[0].OK || pc.UV[sl[0].Path[len(sl[0].Path)-1]][1] != -0.4 {
+		t.Fatalf("slits %+v", sl)
+	}
+	back, err := PieceOutline(pc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(back.Lines) != 1 || !slices.Equal(back.Lines[0].Cut, slices.Repeat([]bool{true}, len(back.Lines[0].Cut))) {
+		t.Fatalf("lines %+v", back.Lines)
 	}
 }

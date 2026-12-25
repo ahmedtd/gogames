@@ -95,9 +95,11 @@ the code and the editor.
   seam between the drape and the piece.
 - **Its own UV panel, in metres.** Each drape has a flat panel: across it,
   the distance along the attach line; down it, the distance down from the
-  line. It is a rectangle, or a fan for a flared drape. Measured in metres
-  (not 0 to 1 like body UV), so a trim's width or a fold's spacing means
-  the same on a drape as on a piece.
+  line. It is a rectangle, or a fan for a flared drape. Its texture UVs are
+  in metres (not 0 to 1 like body UV), so a weave or a fold's spacing
+  means the same on a drape as on a piece. It is *authored* in a
+  normalized space (see "The drape's UV panel"), so it follows the
+  drape's length and the edges it hangs from as they change.
 - **Simulated or not.** A drape that isn't simulated is bound to the skin
   like any piece: a pencil skirt is a drape of medium length and little
   flare with simulation off, and the artist keeps it to animations that
@@ -120,13 +122,37 @@ the code and the editor.
 The UV view switches to a drape's panel, and the usual tools work there:
 
 - **Regions and materials:** several colours or kinds of material.
-- **Hem shape:** a cut line across the panel trims the cloth past it:
-  ragged, handkerchief or dipped hems.
+- **Hem shape:** the panel's outline, cut short of the full rectangle,
+  trims the cloth past it: ragged, handkerchief or dipped hems.
 - **Slits:** a cut line up from the hem splits the render mesh, and the
   simulation stops joining the grid's columns across it, so a leg pushes
   the two sides apart there.
 - **Trims, stitches and decorations** on the drape's edges and in its
-  panel, as on pieces: a frill on the hem, lace on a slit.
+  panel, as on pieces: a frill on the hem, lace on a slit (step 7).
+
+As built (step 6):
+
+- **The panel is a piece** (`Drape.Panel`, a `Piece`), in the drape's
+  panel space: u from 0 to 1 along the attach run, v from 0 at the attach
+  line to -1 at the drape's length. So a slit drawn halfway down stays
+  halfway as the drape's length changes, and one drawn at the front stays
+  at the front as the waistband changes. Without one, a drape is the whole
+  rectangle in its material. Its triangles are the render mesh (each
+  vertex placed on the grid at its panel place), their materials the
+  cloth's colours; the cloth's behaviour stays the drape's material's.
+- **A tube starts at the back centre**, so u is the same place on every
+  body: 0 and 1 the back centre, 0.25 the body's right side, 0.5 the front,
+  0.75 its left.
+- **Slits** are a piece's `Cut` line edges (drape panels only): each from
+  the panel's outline into it, unbranched. A slit runs along its nearest
+  grid column (the mesh round it warped to put it there), and below its
+  top that column is doubled: the twin particles are the right side's,
+  the constraints right of the column move to them, those along it are
+  doubled, and those over it are dropped. The fine mesh on each side
+  rides on its own side's columns. Riding on the extrapolated columns
+  past the last particle (a slit between columns) didn't work: the cloth
+  buckles at the hem, and the two sides' extrapolations were 5 cm apart
+  with the slit shut.
 
 ### Compiling a drape
 
@@ -397,3 +423,39 @@ fewer bend constraints are there if it needs to be cheaper.
   - Left for later: the gather's folds at the top (step 4); the fine mesh
     inside the clearance; each frame places the whole garment to find the
     targets, which could be cut to the attach points' bones.
+- **Step 6, the drape's UV panel: done.** The data and compiling are as
+  in "The drape's UV panel" above; format version 7 (`drape.d.*`: a
+  drape's panel, as a piece; `piece.i.cut`).
+  - The editor: with a drape selected in the drape tool (V), U shows its
+    panel in the UV view in place of the body's map, about its size on
+    the body (as wide as its edges times their gather, as long as the
+    drape), with ticks at a tube's back, sides and front; U goes back.
+    On the panel only the edit, material and slit tools work: the edit
+    tool shapes the hem and draws lines across it (Ctrl+click), the
+    material tool gives the regions materials, the slit tool (L) cuts a
+    slit from a click on the outline to a click inside (through lines it
+    crosses, as a hem band's), and takes one out with a click on it.
+    Deleting the panel makes it the whole rectangle again. Edits write
+    the panel back to its drape normalized; undo stays on the panel. A
+    panel is never changed in place, so drapes sharing one (a restyled
+    drape keeps its panel) and undo steps are safe. `-panel` opens the
+    first drape's panel at start.
+  - The viewer draws a drape in each of its materials.
+  - `data/garments/skirt.garment` now has a cream band round its hem and
+    a slit up its left side, 22 cm. Standing, the slit opens a little
+    (the skirt flares); seen from the side the leg shows through it; in a
+    fall the band follows the hem.
+  - Tests: a tube's column 0 is at the back centre and its middle at the
+    front; a panel's mesh is the render mesh in its materials, its seam
+    closed; a slit doubles its column below its top, no constraint
+    joins its sides, shut it is open under 1 cm on a straight drape and
+    3 to 4 cm on a flared one (its folds part it: nothing holds the sides
+    together), and parting the cloth either side by 10 cm opens it 10 cm.
+    The editor opens and closes a panel, bands and slits it, undoes on
+    it, and its pattern compiles to a rig with the slit.
+  - Left for later: the panel is shown as a rectangle, not the fan the
+    flare makes (its texture follows the fan); the cloth past a cut hem
+    is still simulated, unseen; a panel's mesh is meshed at the body's
+    triangle size in the shown panel, so a flared hem's triangles are
+    wider (2689 fine vertices on the skirt, from 8296 without a panel);
+    a closed slit has nothing holding its sides together.

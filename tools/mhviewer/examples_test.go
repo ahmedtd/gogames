@@ -479,6 +479,27 @@ func skirt(t *testing.T, s *clothing.Surface, path string) *editor {
 	e.trim = clothing.DefaultTrim(clothing.Frill)
 	e.setTool(toolTrim)
 	click(e, bottom, false)
+	// The drape's panel: a band round the hem in cream, and a slit up
+	// the left side.
+	e.setTool(toolDrape)
+	e.togglePanel()
+	if e.panel == nil {
+		t.Fatalf("no panel: %s", e.msg)
+	}
+	w, l := e.panel.size[0], e.panel.size[1]
+	before := e.snapshot()
+	if err := e.addLine(e.pieces[0], [][2]float64{{0, -0.88 * l}, {w, -0.88 * l}}, true); err != nil {
+		t.Fatal(err)
+	}
+	e.pushUndo(before)
+	e.commit()
+	e.setTool(toolMaterial)
+	click(e, [2]float64{w / 2, -0.95 * l}, false)
+	e.setRegionMaterial(e.materialIndex(clothing.Material{Kind: clothing.Cotton, Color: [3]float64{0.75, 0.7, 0.55}}))
+	e.setTool(toolSlit)
+	click(e, [2]float64{0.75 * w, -l}, false)
+	click(e, [2]float64{0.75 * w, -0.55 * l}, false)
+	e.togglePanel()
 	return e
 }
 
@@ -502,6 +523,9 @@ func TestExampleSkirt(t *testing.T) {
 	d := g.Dress()
 	if len(d.Drapes) != 1 || !d.Drapes[0].Closed || d.Skipped > 0 {
 		t.Fatalf("%d drapes (%d skipped), want one round the hips", len(d.Drapes), d.Skipped)
+	}
+	if r := d.Drapes[0]; len(r.Slits) != 1 || len(slices.Compact(slices.Sorted(slices.Values(r.Fine.Mats)))) != 2 {
+		t.Errorf("%d slits, face materials %v; want a slit and a hem band", len(r.Slits), slices.Compact(slices.Sorted(slices.Values(r.Fine.Mats))))
 	}
 	parts := map[string]int{}
 	for _, dp := range d.Parts {

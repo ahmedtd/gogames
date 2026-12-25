@@ -44,6 +44,10 @@ type construction struct {
 	fromBody bool
 	// lastTool is the editor's tool as last synced (syncMaterialTab).
 	lastTool edTool
+	// bodyView is the UV view of the body, kept while a drape's panel is
+	// shown.
+	bodyView [2]float64
+	bodyZoom float64
 }
 
 type compileResult struct {
@@ -158,7 +162,7 @@ func (v *viewer) handleConstructInput(ms *input.MouseState, kb *input.KeyboardSt
 		alt:          kb.Modifier(input.ModAlt),
 	}
 	took := false
-	usesRight := e.tool == toolRelax || e.tool == toolMaterial || e.tool == toolDecor || e.tool == toolGuide || e.tool == toolPaint || e.tool == toolTrim || e.tool == toolLace || e.tool == toolGather || e.tool == toolDrape
+	usesRight := e.tool == toolRelax || e.tool == toolMaterial || e.tool == toolDecor || e.tool == toolGuide || e.tool == toolPaint || e.tool == toolTrim || e.tool == toolLace || e.tool == toolGather || e.tool == toolDrape || e.tool == toolSlit
 	switch {
 	case c.pan:
 		c.view.pan(float64(dx), float64(dy))
@@ -178,7 +182,7 @@ func (v *viewer) handleConstructInput(ms *input.MouseState, kb *input.KeyboardSt
 		}
 		ptr.uv, ptr.ok = c.view.toUV(float64(int(mx)-uvX)+0.5, float64(my)+0.5), true
 		took = true
-	case in3D && (shift || c.fromBody && (ptr.left || ptr.right)):
+	case in3D && e.panel == nil && (shift || c.fromBody && (ptr.left || ptr.right)):
 		ptr.uv, ptr.ok = v.pickUV(float64(mx), float64(my), vp)
 		c.fromBody = ptr.left || ptr.right || ptr.leftPressed || ptr.rightPressed
 		took = ptr.ok || c.fromBody
@@ -234,6 +238,8 @@ func (v *viewer) editorKeys(kb *input.KeyboardState) {
 		e.setTool(toolGather)
 	case kb.JustPressed(input.KeyV):
 		e.setTool(toolDrape)
+	case kb.JustPressed(input.KeyU):
+		v.togglePanel()
 	case e.tool == toolPaint && kb.JustPressed(input.KeyM):
 		e.cyclePaintColor()
 	case e.tool == toolPaint && kb.JustPressed(input.KeyO):
@@ -260,6 +266,10 @@ func (v *viewer) editorKeys(kb *input.KeyboardState) {
 			a = -a
 		}
 		e.tiltGuides(mh.V3{0, 0, 1}, a)
+	case kb.JustPressed(input.KeyL):
+		e.setTool(toolSlit)
+	case kb.JustPressed(input.KeyTab) && e.panel != nil:
+		e.setTool(panelTools[(slices.Index(panelTools, e.tool)+1)%len(panelTools)])
 	case kb.JustPressed(input.KeyTab):
 		e.setTool((e.tool + 1) % numTools)
 	case e.tool == toolMaterial && kb.JustPressed(input.KeyM):
@@ -287,9 +297,38 @@ func (v *viewer) editorKeys(kb *input.KeyboardState) {
 	case kb.JustPressed(input.KeyEscape):
 		e.escape()
 	case kb.JustPressed(input.KeyF):
-		v.con.view.fit()
+		if e.panel != nil {
+			v.con.fitPanel()
+		} else {
+			v.con.view.fit()
+		}
 		e.redraw = true
 	}
+}
+
+// togglePanel opens the selected drape's panel in the UV view, fitted to
+// it, or goes back to the body as it was shown.
+func (v *viewer) togglePanel() {
+	c := &v.con
+	was := c.ed.panel != nil
+	c.ed.togglePanel()
+	switch now := c.ed.panel != nil; {
+	case now && !was:
+		c.bodyView, c.bodyZoom = c.view.centre, c.view.scale
+		c.fitPanel()
+	case was && !now:
+		c.view.centre, c.view.scale = c.bodyView, c.bodyZoom
+	}
+	c.ed.redraw = true
+}
+
+// fitPanel shows the whole of the panel being edited.
+func (c *construction) fitPanel() { c.view.fitPanel(c.ed.panel.size) }
+
+// fitPanel shows the whole of a drape panel of size sz.
+func (v *uvView) fitPanel(sz [2]float64) {
+	v.centre = [2]float64{sz[0] / 2, -sz[1] / 2}
+	v.scale = 0.85 * min(float64(v.w)/sz[0], float64(v.h)/sz[1])
 }
 
 // syncMaterialTab shows the Clothing tab, with its material buttons,
