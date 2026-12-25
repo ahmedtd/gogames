@@ -99,6 +99,7 @@ var (
 	uvGather    = color.RGBA{150, 210, 255, 220}
 	uvDrape     = color.RGBA{255, 170, 90, 230}
 	uvCut       = color.RGBA{255, 110, 110, 255}
+	uvPleat     = color.RGBA{230, 230, 240, 90}
 	uvOverlap   = color.RGBA{255, 60, 60, 255}
 	uvStitch    = color.RGBA{120, 230, 140, 255}
 	uvTriWire   = color.RGBA{255, 255, 255, 40}
@@ -228,6 +229,8 @@ func (v *uvView) draw(e *editor) {
 	}
 	if e.panel == nil {
 		v.drawLaces(e)
+	} else {
+		v.drawPleats(e)
 	}
 	if e.tool == toolTrim {
 		if q, line, run, _ := e.selectedTrim(); q != nil {
@@ -452,6 +455,27 @@ func (v *uvView) drawPanelBackdrop(e *editor) {
 		v.line([2]float64{x, -l}, [2]float64{x, -l - tick/2}, 1, uvBorder, 0)
 	}
 	v.drapeFringe([2]float64{0, 0}, [2]float64{w, 0}, uvDrape, 1.5)
+}
+
+// drawPleats marks a panel's pleats' creases, faintly: about as many as
+// the drape will have (it counts them from its width on the body).
+func (v *uvView) drawPleats(e *editor) {
+	pl := e.drapes[e.panel.drape].Pleats
+	creases := clothing.PleatCreases(pl.Kind)
+	if creases == nil {
+		return
+	}
+	w, l := e.panel.size[0], e.panel.size[1]
+	n := max(1, int(math.Round(w/uvPerMeter/pl.Width)))
+	if w/float64(n)*v.scale < 3 {
+		return // too close together to show
+	}
+	for j := range n {
+		for _, f := range creases {
+			x := w * (float64(j) + f) / float64(n)
+			v.line([2]float64{x, 0}, [2]float64{x, -l}, 1, uvPleat, 4)
+		}
+	}
 }
 
 func (v *uvView) drawPiece(e *editor, p *edPiece) {

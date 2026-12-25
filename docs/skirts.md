@@ -209,6 +209,25 @@ and opening towards a flared hem. Settings: a count or width, a depth,
 and knife or box pleats. Where the mesh is too coarse to hold them they
 are shading only, as gathers are.
 
+As built (`Drape.Pleats`: kind, width, depth):
+- **Profile.** A pleat is a lift of the fine mesh along the cloth's
+  normal. A knife pleat ramps up across its width and drops at its fold;
+  a box pleat rises at both sides to a flat top. The profile is centred
+  on its mean, so the skirt keeps its girth. The count is the drape's top
+  width over the pleat width, rounded, so pleats tile the tube exactly.
+- **Down the drape.** The depth is pressed flat for the top 5 cm and
+  rises with the fit ramp, then opens to the hem: 60% of the depth just
+  below the fit, 100% at the hem.
+- **The mesh.** Without a panel, the fine columns sit at the profile's
+  points, and each fold's column is doubled so its normals are hard: the
+  creases are sharp. A panel is split (each triangle into four, at most
+  twice) until its triangles are a quarter of a pleat wide at the hem;
+  its folds are smooth-shaded. The UV view marks the creases, dashed.
+- **Placement.** Each fine vertex's taps on the particles are cached and
+  merged, and the lift's direction is the particles' normals blended with
+  the same taps: placing the 9072-vertex pleated skirt takes 0.7 ms
+  (9.6 ms before), a plain one 0.12 ms (2 ms).
+
 ### Later
 
 - Layering: drapes colliding with drapes, and drapes hung from drapes
@@ -515,3 +534,21 @@ fewer bend constraints are there if it needs to be cheaper.
     other's cloth; tapering a slit's trim to its tip would hide it.
     Lacing through a panel's eyelets isn't offered (the lacing tool
     takes the body's).
+- **Step 8, pleats: done.** As in "Pleats" above; format version 9
+  (`pleats` on a drape: `kind`, `width`, `depth`).
+  - The editor: the drape tool's settings have No, Knife and Box pleats,
+    a pleat width (1 to 20 cm) and a depth (up to 5 cm).
+  - `data/garments/pleatedskirt.garment`: a navy band, stitched, and a
+    dark green canvas drape, 48 cm, knife-pleated at 4 cm and 1.2 cm
+    deep: 23 pleats. Its creases are crisp standing, and they follow the
+    cloth walking and in a fall. A box-pleated variant (8 cm, 1.5 cm) was
+    tried and looks right too.
+  - Tests: the profiles' creases and means; splitting a piece keeps its
+    lines, cuts, trims and regions; a pleated drape's lift is in range,
+    centred, zero at the top, with one crease a pleat (two for box), and
+    each vertex is its lift off the surface; a pleated panel with a slit
+    and lace is split and keeps both.
+  - Left for later: a panel's pleats are soft-shaded and its mesh up to
+    16 times finer; its crease marks in the UV view are approximate where
+    the panel is split unevenly. Pleats aren't simulated, so they don't
+    swing open as real ones do.

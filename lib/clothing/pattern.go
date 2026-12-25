@@ -190,6 +190,8 @@ type Drape struct {
 	// its rest shape while the body is animated; it grows from 0 at the
 	// attach line.
 	Hold float64 `json:"hold"`
+	// Pleats fold the cloth into pleats down its length, or none.
+	Pleats Pleats `json:"pleats,omitzero"`
 	// Panel, if set, is the drape's cloth laid flat: a piece in the
 	// drape's panel space, where u in [0, 1] runs along the attach run
 	// (Dressing's drape rigs say where it starts) and v in [-1, 0] from
@@ -201,6 +203,38 @@ type Drape struct {
 	// drape is the whole rectangle in Material.
 	Panel *Piece `json:"-"`
 }
+
+// Pleats are a drape's pleats: of a kind (PleatKinds; "" for none), each
+// Width across at the top, in metres, standing out Depth at the hem. They
+// are simulated as flat cloth: their shape is in the render mesh, pressed
+// flat at the top where the drape hugs the body and opening out below.
+type Pleats struct {
+	Kind  string  `json:"kind"`
+	Width float64 `json:"width"`
+	Depth float64 `json:"depth"`
+}
+
+// Pleat kinds.
+const (
+	// A knife pleat is folded one way: each pleat's face lies over the
+	// next, a sharp crease at its edge.
+	KnifePleat = "knife"
+	// A box pleat is two knife pleats folded away from each other: a flat
+	// box between the creases, and the cloth folded in behind them.
+	BoxPleat = "box"
+)
+
+// PleatKinds lists the pleat kinds, in the editor's order.
+var PleatKinds = []string{KnifePleat, BoxPleat}
+
+// Pleat limits.
+const (
+	MinPleatWidth, MaxPleatWidth = 0.01, 0.2
+	MaxPleatDepth                = 0.05
+)
+
+// DefaultPleats are knife pleats 4 cm wide.
+var DefaultPleats = Pleats{Kind: KnifePleat, Width: 0.04, Depth: 0.012}
 
 // PanelRect is a drape panel's full extent: u from 0 to 1, v from -1 to
 // 0.
@@ -320,6 +354,16 @@ func (p *Pattern) Validate() error {
 		}
 		if !finite(d.Hold) || d.Hold < 0 || d.Hold > MaxDrapeHold {
 			errs = append(errs, fmt.Errorf("drape %d: hold %v", di, d.Hold))
+		}
+		if pl := d.Pleats; pl != (Pleats{}) {
+			switch {
+			case !slices.Contains(PleatKinds, pl.Kind):
+				errs = append(errs, fmt.Errorf("drape %d: pleat kind %q", di, pl.Kind))
+			case !finite(pl.Width) || pl.Width < MinPleatWidth || pl.Width > MaxPleatWidth:
+				errs = append(errs, fmt.Errorf("drape %d: pleat width %v", di, pl.Width))
+			case !finite(pl.Depth) || pl.Depth <= 0 || pl.Depth > MaxPleatDepth:
+				errs = append(errs, fmt.Errorf("drape %d: pleat depth %v", di, pl.Depth))
+			}
 		}
 	}
 	errs = append(errs, p.validateLaces()...)

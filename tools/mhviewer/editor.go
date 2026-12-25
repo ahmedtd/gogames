@@ -2360,10 +2360,10 @@ func (e *editor) statusLines(compile string) []string {
 		lines = append(lines,
 			"  Click a piece's edge, or a line inside it, to hang a drape from it: a skirt from a waistband, a peplum from a waist line; click draped edges to take it off, or right-click",
 			"  A click takes the edges running on from the one clicked, up to a corner; Ctrl+click takes the one edge",
-			"  The clicked edges stay selected: the Clothing tab sets their drape's length, flare, gather, material and simulation; Esc deselects",
+			"  The clicked edges stay selected: the Clothing tab sets their drape's length, flare, gather, pleats, material and simulation; Esc deselects",
 			"  The drape is sewn in under the edge, so a trim on the same edge hides the seam; edges that meet, on any pieces, make one drape, and a closed run makes a tube",
 			"  Wear the garment (W) to see it hang; simulated drapes swing with the body and fall with the ragdoll",
-			"  U opens the selected drape's panel: its cloth laid flat, for its hem, materials and slits")
+			"  U opens the selected drape's panel: its cloth laid flat, for its hem, materials, slits and trims (its pleats' creases marked)")
 		if q, line, run, k := e.selectedDrape(); q != nil {
 			what := "edges"
 			if line >= 0 {

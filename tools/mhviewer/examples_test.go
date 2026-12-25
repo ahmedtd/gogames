@@ -566,3 +566,78 @@ func TestExampleSkirt(t *testing.T) {
 		t.Errorf("%s differs from what the editor authors; run with -update", path)
 	}
 }
+
+// pleatedSkirt authors the example pleated skirt: a canvas waistband,
+// topstitched, and a knee-length skirt of knife pleats in dark green
+// canvas, a little flared, hung from it.
+func pleatedSkirt(t *testing.T, s *clothing.Surface, path string) *editor {
+	e, err := newEditor(s, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.name = "pleated skirt"
+	const lo, hi = 0.515, 0.55
+	e.scale = 1e6
+	e.mat = e.materialIndex(clothing.Material{Kind: clothing.Canvas, Color: [3]float64{0.04, 0.05, 0.1}})
+	drawPiece(t, e, band(s, lo, hi)...)
+	l, h := islandEdges(s, lo, 0.004)
+	bottom := [2]float64{(l + h) / 2, lo}
+	e.setTool(toolStitch)
+	click(e, bottom, false)
+	e.mat = e.materialIndex(clothing.Material{Kind: clothing.Canvas, Color: [3]float64{0.05, 0.16, 0.08}})
+	e.setTool(toolDrape)
+	click(e, bottom, false)
+	q, _, _, k := e.selectedDrape()
+	if q == nil {
+		t.Fatalf("no drape: %s", e.msg)
+	}
+	d := e.drapes[k]
+	d.Length, d.Flare, d.Pleats = 0.48, 1.3, clothing.DefaultPleats
+	e.setDrape(d)
+	return e
+}
+
+// TestExamplePleatedSkirt checks the example pleated skirt against its
+// file; -update rewrites it.
+func TestExamplePleatedSkirt(t *testing.T) {
+	s := femaleSurface(t)
+	path := filepath.Join(garmentsDir, "pleatedskirt"+clothing.GarmentExt)
+	e := pleatedSkirt(t, s, filepath.Join(t.TempDir(), "pleatedskirt.garment"))
+	p := e.pattern()
+	if err := p.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Drapes) != 1 || p.Drapes[0].Pleats != clothing.DefaultPleats {
+		t.Fatalf("drapes %+v (%s)", p.Drapes, e.msg)
+	}
+	g, err := clothing.Conform(p, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := g.Dress()
+	if len(d.Drapes) != 1 || !d.Drapes[0].Closed || d.Skipped > 0 {
+		t.Fatalf("%d drapes (%d skipped), want one round the hips", len(d.Drapes), d.Skipped)
+	}
+	r := d.Drapes[0]
+	t.Logf("%d pleats, %d fine vertices", r.PleatCount(), len(r.Fine.Grid))
+	if n := r.PleatCount(); n < 15 || r.Fine.Lift == nil {
+		t.Errorf("%d pleats", n)
+	}
+	var want bytes.Buffer
+	if err := clothing.WriteGarment(&want, p); err != nil {
+		t.Fatal(err)
+	}
+	if *update {
+		if err := os.WriteFile(path, want.Bytes(), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("%v (run with -update)", err)
+	}
+	if !bytes.Equal(got, want.Bytes()) {
+		t.Errorf("%s differs from what the editor authors; run with -update", path)
+	}
+}

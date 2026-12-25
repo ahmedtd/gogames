@@ -21,7 +21,7 @@ const panelSlitGap = 5e-4
 // returns how many decorations it skipped: off the panel, or of an
 // unknown kind.
 func (b *dresser) dressPanel(r *DrapeRig) ([]DressPart, int) {
-	pc := r.Settings.Panel
+	pc := r.panel
 	if pc == nil || len(pc.Stitched) == 0 && len(pc.Trimmed) == 0 && len(pc.Decor) == 0 {
 		return nil, 0
 	}

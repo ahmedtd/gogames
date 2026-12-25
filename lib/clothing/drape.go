@@ -153,6 +153,39 @@ type DrapeRig struct {
 	// Dressing's, their points on Fine's vertices: Place them on the
 	// fine mesh as placed (FineVerts) with its normals (FineNormals).
 	Parts []DressPart
+	// panel is the panel Fine was made from: the drape's, split finer
+	// for its pleats.
+	panel *Piece
+	// fineTaps are the particles each fine vertex is placed from, and
+	// their weights (gridTaps).
+	fineTaps *drapeTaps
+}
+
+// drapeTaps are the particles and weights fine vertices are placed
+// from: vertex i's are k and w from start[i] to start[i+1].
+type drapeTaps struct {
+	start []int32
+	k     []int32
+	w     []float64
+}
+
+// cacheTaps finds each fine vertex's taps.
+func (r *DrapeRig) cacheTaps() {
+	t := &drapeTaps{start: make([]int32, 1, len(r.Fine.Grid)+1)}
+	for _, g := range r.Fine.Grid {
+		r.gridTaps(g, func(k int, w float64) {
+			// Taps past an open edge come back to the same particles.
+			for j := t.start[len(t.start)-1]; j < int32(len(t.k)); j++ {
+				if t.k[j] == int32(k) {
+					t.w[j] += w
+					return
+				}
+			}
+			t.k, t.w = append(t.k, int32(k)), append(t.w, w)
+		})
+		t.start = append(t.start, int32(len(t.k)))
+	}
+	r.fineTaps = t
 }
 
 // DrapeSlit is a slit in a drape's grid: along column Col, from
@@ -223,6 +256,9 @@ type DrapeMesh struct {
 	// Rows and Cols are the size of the mesh made without a panel, a grid
 	// of its own (vertex a*Cols+b); 0 for a panel's mesh.
 	Rows, Cols int
+	// Lift is how far each vertex is moved along the cloth's normal from
+	// its place on the grid: the pleats (pleats.go), or nil for none.
+	Lift []float64
 }
 
 // DrapeRest is a rig hung on one body in the rest pose.
@@ -554,11 +590,14 @@ func (b *dresser) drapeRig(di uint16, set Drape, spec MaterialSpec, segs []Drape
 		Slack:   drapeSlack,
 	}
 	if set.Panel != nil {
-		r.Fine, r.Slits = r.panelMesh(set.Panel)
+		r.panel = r.pleatPanel(set.Panel)
+		r.Fine, r.Slits = r.panelMesh(r.panel)
 		r.addTwins()
 	} else {
 		r.Fine = r.fineMesh()
 	}
+	r.addPleats()
+	r.cacheTaps()
 	return r, true
 }
 
@@ -799,23 +838,27 @@ func topInfluences(acc map[int32]float64) []mh.Influence {
 func (r *DrapeRig) fineMesh() DrapeMesh {
 	cell := max(r.down(1), r.Width*max(1, r.Settings.Flare)/float64(r.span()))
 	k := max(1, int(math.Ceil(cell/drapeFineEdge)))
-	m := DrapeMesh{Rows: (r.Rows-1)*k + 1, Cols: r.span()*k + 1}
+	cols, hardSeam := r.fineColumns(k)
+	m := DrapeMesh{Rows: (r.Rows-1)*k + 1, Cols: len(cols)}
 	for a := range m.Rows {
-		for c := range m.Cols {
-			g := [2]float64{float64(a) / float64(k), float64(c) / float64(k)}
+		for _, col := range cols {
+			g := [2]float64{float64(a) / float64(k), col}
 			m.Grid = append(m.Grid, g)
 			m.UVs = append(m.UVs, r.panelAt(g[0], g[1]))
 		}
 	}
 	for a := range m.Rows - 1 {
 		for c := range m.Cols - 1 {
+			if cols[c+1] == cols[c] {
+				continue // a fold's two columns
+			}
 			v00 := int32(a*m.Cols + c)
 			v10, v01, v11 := v00+int32(m.Cols), v00+1, v00+int32(m.Cols)+1
 			m.Faces = append(m.Faces, [3]int32{v00, v10, v01}, [3]int32{v01, v10, v11})
 			m.Mats = append(m.Mats, r.Settings.Material, r.Settings.Material)
 		}
 	}
-	if r.Closed {
+	if r.Closed && !hardSeam {
 		for a := range m.Rows {
 			m.Seam = append(m.Seam, [2]int32{int32(a * m.Cols), int32(a*m.Cols + m.Cols - 1)})
 		}
@@ -948,6 +991,14 @@ func taps(k, n int, wrap bool) [2]struct {
 // on an open grid's edge, so the slit can open: the slit's column
 // itself is the left side's particle or the right side's twin.
 func (r *DrapeRig) GridPoint(x []mh.V3, at [2]float64) mh.V3 {
+	var p mh.V3
+	r.gridTaps(at, func(k int, w float64) { p = p.Add(x[k].Scale(w)) })
+	return p
+}
+
+// gridTaps calls tap with each particle GridPoint weighs at a fractional
+// row and column, and its weight.
+func (r *DrapeRig) gridTaps(at [2]float64, tap func(k int, w float64)) {
 	i0 := min(max(int(math.Floor(at[0])), 0), max(r.Rows-2, 0))
 	lo, hi, all := r.columns(at)
 	wrap := r.Closed && all
@@ -968,7 +1019,6 @@ func (r *DrapeRig) GridPoint(x []mh.V3, at [2]float64) mh.V3 {
 		j0 = min(max(j0, 0), max(n-2, 0))
 	}
 	wr, wc := catmullRom(at[0]-float64(i0)), catmullRom(col-float64(lo+j0))
-	var p mh.V3
 	for a := range 4 {
 		for _, ti := range taps(i0-1+a, r.Rows, false) {
 			if ti.w == 0 {
@@ -983,23 +1033,53 @@ func (r *DrapeRig) GridPoint(x []mh.V3, at [2]float64) mh.V3 {
 							// The left end of the range: a slit's right.
 							k = r.side(k, true)
 						}
-						p = p.Add(x[k].Scale(w))
+						tap(k, w)
 					}
 				}
 			}
 		}
 	}
-	return p
 }
 
 // FineVerts places the fine mesh on the particles x, into out (made if
-// nil).
+// nil), each vertex moved by its Lift along the cloth's normal there:
+// the particles' normals, blended as their places are.
 func (r *DrapeRig) FineVerts(x, out []mh.V3) []mh.V3 {
 	if out == nil {
 		out = make([]mh.V3, len(r.Fine.Grid))
 	}
-	for i, g := range r.Fine.Grid {
-		out[i] = r.GridPoint(x, g)
+	if r.fineTaps == nil {
+		r.cacheTaps()
+	}
+	t, lift := r.fineTaps, r.Fine.Lift
+	var pn []vec3.T
+	if lift != nil {
+		xs := make([]vec3.T, len(x))
+		for k, p := range x {
+			xs[k] = vec3.T(p)
+		}
+		pn = r.Normals(xs, nil)
+	}
+	for i := range r.Fine.Grid {
+		lo, hi := t.start[i], t.start[i+1]
+		ks, ws := t.k[lo:hi], t.w[lo:hi:hi]
+		var px, py, pz float64
+		for j, k := range ks {
+			q, w := &x[k], ws[j]
+			px, py, pz = px+q[0]*w, py+q[1]*w, pz+q[2]*w
+		}
+		if lift != nil && lift[i] != 0 {
+			var nx, ny, nz float64
+			for j, k := range ks {
+				n, w := &pn[k], ws[j]
+				nx, ny, nz = nx+n[0]*w, ny+n[1]*w, nz+n[2]*w
+			}
+			if l := math.Sqrt(nx*nx + ny*ny + nz*nz); l > 0 {
+				f := lift[i] / l
+				px, py, pz = px+nx*f, py+ny*f, pz+nz*f
+			}
+		}
+		out[i] = mh.V3{px, py, pz}
 	}
 	return out
 }
@@ -1012,10 +1092,13 @@ func (r *DrapeRig) FineNormals(verts, out []mh.V3) []mh.V3 {
 	}
 	clear(out)
 	for _, t := range r.Fine.Faces {
-		a, b, c := verts[t[0]], verts[t[1]], verts[t[2]]
-		fn := b.Sub(a).Cross(c.Sub(a))
+		a, b, c := &verts[t[0]], &verts[t[1]], &verts[t[2]]
+		ux, uy, uz := b[0]-a[0], b[1]-a[1], b[2]-a[2]
+		vx, vy, vz := c[0]-a[0], c[1]-a[1], c[2]-a[2]
+		nx, ny, nz := uy*vz-uz*vy, uz*vx-ux*vz, ux*vy-uy*vx
 		for _, v := range t {
-			out[v] = out[v].Add(fn)
+			o := &out[v]
+			o[0], o[1], o[2] = o[0]+nx, o[1]+ny, o[2]+nz
 		}
 	}
 	for _, e := range r.Fine.Seam {
@@ -1023,7 +1106,10 @@ func (r *DrapeRig) FineNormals(verts, out []mh.V3) []mh.V3 {
 		out[e[0]], out[e[1]] = s, s
 	}
 	for i := range out {
-		out[i] = out[i].Normalize()
+		o := &out[i]
+		if l := math.Sqrt(o[0]*o[0] + o[1]*o[1] + o[2]*o[2]); l > 0 {
+			o[0], o[1], o[2] = o[0]/l, o[1]/l, o[2]/l
+		}
 	}
 	return out
 }

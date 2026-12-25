@@ -208,6 +208,9 @@ func (e *editor) drapeName(d clothing.Drape) string {
 	if d.Gather > 0 && int(d.Gather) <= len(e.gathers) {
 		s += fmt.Sprintf(", gathered %.2f", e.gathers[d.Gather-1].Fullness)
 	}
+	if pl := d.Pleats; pl.Kind != "" {
+		s += fmt.Sprintf(", %s pleats %.0f cm", pl.Kind, 100*pl.Width)
+	}
 	if !d.Simulated {
 		s += ", skin-bound"
 	}
@@ -274,6 +277,41 @@ func (v *viewer) drapeSettings(ui *imui.Context) {
 		changed = true
 	}
 	ui.SetItemTooltip("How much longer the cloth is at the top than the edges it hangs from, gathered into them")
+	ui.BeginFlow()
+	for _, kind := range append([]string{""}, clothing.PleatKinds...) {
+		label := "No pleats"
+		if kind != "" {
+			label = capitalize(kind) + " pleats"
+		}
+		if ui.ToggleButton(label, d.Pleats.Kind == kind) && d.Pleats.Kind != kind {
+			switch {
+			case kind == "":
+				d.Pleats = clothing.Pleats{}
+			case d.Pleats.Kind == "":
+				d.Pleats = clothing.DefaultPleats
+				d.Pleats.Kind = kind
+			default:
+				d.Pleats.Kind = kind
+			}
+			changed = true
+		}
+	}
+	ui.EndFlow()
+	ui.SetItemTooltip("Knife pleats fold one way, each over the next; box pleats fold away from each other either side of a flat box. Pressed flat at the top, they open out down the cloth")
+	if d.Pleats.Kind != "" {
+		dp := clothing.DefaultPleats
+		changed = cm("Pleat width", &d.Pleats.Width, clothing.MinPleatWidth, clothing.MaxPleatWidth, dp.Width, "Each pleat's width at the top; a tube has a whole number of them round it") || changed
+		depth := d.Pleats.Depth * 1000
+		if ui.Slider("Pleat depth", &depth, 1, clothing.MaxPleatDepth*1000, imui.SliderOpts{
+			Default: dp.Depth * 1000, Snap: 0.02, Reset: dp.Depth * 1000,
+			Format: func(x float64) string { return fmt.Sprintf("%.0f mm", x) },
+			Bright: d.Pleats.Depth != dp.Depth,
+		}) {
+			d.Pleats.Depth = math.Round(depth) / 1000
+			changed = true
+		}
+		ui.SetItemTooltip("How far the pleats stand out at the hem")
+	}
 	names := make([]string, len(e.materials))
 	for i := range e.materials {
 		names[i] = e.materialName(uint16(i))

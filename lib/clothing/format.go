@@ -59,7 +59,7 @@ import (
 // its element size without padding, which the format does not allow.
 const (
 	GarmentFormat  = "gogames-garment"
-	GarmentVersion = 8
+	GarmentVersion = 9
 	GarmentExt     = ".garment"
 )
 
