@@ -754,6 +754,8 @@ if we find we want to tweak them often.
 As built:
 - **C** toggles construction mode on the `-edit` garment (default
   `untitled.garment`, made on the first Ctrl+S); `-construct` starts in it.
+  (Since folded into the panel's Garment mode, which loads and edits
+  several garments: docs/viewer-ui.md.)
   The window splits into the 3D body (left), the UV view (middle) and the
   slider panel (right), whose status lines become the editor's.
 - **UV view:** drawn on the CPU (`uvview.go`) into an image uploaded like

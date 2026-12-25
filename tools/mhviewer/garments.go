@@ -8,6 +8,7 @@ package main
 import (
 	"fmt"
 	"log"
+	"slices"
 	"sync"
 
 	"github.com/ahmedtd/gogames/lib/clothing"
@@ -29,6 +30,10 @@ type wardrobe struct {
 
 	surfaces []*clothing.Surface // by skin, in viewer.skins order
 	patterns []*clothing.Pattern
+	// paths are the garments' files (where they were loaded from, or
+	// will be saved); hidden marks garments taken off one by one.
+	paths  []string
+	hidden []bool
 	// bySkin[s][i] is garment i conformed to skin s, and parts[s][i] its
 	// meshes, one per material.
 	bySkin [][]*clothing.Garment
@@ -81,7 +86,7 @@ func loadWardrobe(paths []string, surfaces []*clothing.Surface) (*wardrobe, erro
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", path, err)
 		}
-		w.add(p, gs, parts)
+		w.add(path, p, gs, parts)
 	}
 	return w, nil
 }
@@ -112,12 +117,15 @@ func dressAll(gs []*clothing.Garment) [][]*garmentPart {
 	return parts
 }
 
-// add wears another garment, outermost, conformed and dressed (by
-// conform) on every skin, and returns its index. Call syncMeshes after.
-func (w *wardrobe) add(p *clothing.Pattern, gs []*clothing.Garment, parts [][]*garmentPart) int {
+// add wears another garment, from path, outermost, conformed and
+// dressed (by conform) on every skin, and returns its index. Call
+// syncMeshes after.
+func (w *wardrobe) add(path string, p *clothing.Pattern, gs []*clothing.Garment, parts [][]*garmentPart) int {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.patterns = append(w.patterns, p)
+	w.paths = append(w.paths, path)
+	w.hidden = append(w.hidden, false)
 	for s, g := range gs {
 		w.bySkin[s] = append(w.bySkin[s], g)
 		w.parts[s] = append(w.parts[s], parts[s])
@@ -139,11 +147,46 @@ func (w *wardrobe) set(i int, p *clothing.Pattern, gs []*clothing.Garment, parts
 	w.changed()
 }
 
+// remove takes garment i out. Call syncMeshes after.
+func (w *wardrobe) remove(i int) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.patterns = slices.Delete(w.patterns, i, i+1)
+	w.paths = slices.Delete(w.paths, i, i+1)
+	w.hidden = slices.Delete(w.hidden, i, i+1)
+	for s := range w.bySkin {
+		w.stale = append(w.stale, w.parts[s][i]...)
+		w.bySkin[s] = slices.Delete(w.bySkin[s], i, i+1)
+		w.parts[s] = slices.Delete(w.parts[s], i, i+1)
+	}
+	w.changed()
+}
+
+// setHidden takes garment i off, or puts it on again.
+func (w *wardrobe) setHidden(i int, hidden bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.hidden[i] = hidden
+	w.changed()
+}
+
+// emptyGarments is an empty pattern's garment on each surface.
+func (w *wardrobe) emptyGarments(p *clothing.Pattern) []*clothing.Garment {
+	var gs []*clothing.Garment
+	for _, s := range w.surfaces {
+		gs = append(gs, &clothing.Garment{Name: p.Name, Surface: s, Covered: make([]bool, len(s.Tris))})
+	}
+	return gs
+}
+
 // changed recomputes the covered skin and counts a change.
 func (w *wardrobe) changed() {
 	for s := range w.covered {
 		clear(w.covered[s])
-		for _, g := range w.bySkin[s] {
+		for i, g := range w.bySkin[s] {
+			if w.hidden[i] {
+				continue
+			}
 			for ti, c := range g.Covered {
 				w.covered[s][ti] = w.covered[s][ti] || c
 			}
@@ -342,10 +385,10 @@ func (w *wardrobe) upload(r *renderer, s, version int, packed [][]byte) (current
 // and draws skin s without the triangles they cover.
 func (w *wardrobe) show(r *renderer, s int, skinMesh *gpuMesh, skinTopo *topology) error {
 	for t := range w.parts {
-		for _, parts := range w.parts[t] {
+		for i, parts := range w.parts[t] {
 			for _, p := range parts {
 				if p.mesh != nil {
-					p.mesh.visible = w.worn && t == s && p.ready
+					p.mesh.visible = w.worn && !w.hidden[i] && t == s && p.ready
 				}
 			}
 		}

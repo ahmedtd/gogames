@@ -2243,33 +2243,20 @@ func polyBoundaryDist(poly [][2]float64, p [2]float64) float64 {
 	return d
 }
 
-// statusLines are the panel's info lines in construction mode: one key
-// per line (the panel wraps them).
+// statusLines are all the editor's help: the tool's, then the keys'.
 func (e *editor) statusLines(compile string) []string {
 	mod := ""
 	if e.modified {
 		mod = " (modified)"
 	}
-	tris := 0
-	for _, p := range e.pieces {
-		tris += len(p.pc.Tris)
-	}
-	sel := "none"
-	if p := e.piece(e.sel); p != nil {
-		sel = fmt.Sprintf("piece %d, %s, %d triangles", p.id, e.materialName(p.mat), len(p.pc.Tris))
-		if p.twin != 0 {
-			sel += fmt.Sprintf(", mirrored by piece %d", p.twin)
-		}
-	}
-	cm := func(uv float64) string { return fmt.Sprintf("%.1f cm", uv/uvPerMeter*100) }
-	brush := "disc of radius " + cm(e.brush)
-	if e.single {
-		brush = "single triangles"
-	}
-	lines := []string{
-		fmt.Sprintf("CONSTRUCTION: %s%s", filepath.Base(e.path), mod),
-		"  C  leave construction mode",
-	}
+	lines := []string{fmt.Sprintf("EDITING: %s%s", filepath.Base(e.path), mod)}
+	return append(append(lines, e.toolHelp()...), e.keyHelp(compile)...)
+}
+
+// toolHelp is the help for the editor's tool (and its drape panel, if
+// one is open): one instruction per line (the panel wraps them).
+func (e *editor) toolHelp() []string {
+	var lines []string
 	if st := e.panel; st != nil {
 		d := e.drapes[st.drape]
 		lines = append(lines,
@@ -2425,7 +2412,29 @@ func (e *editor) statusLines(compile string) []string {
 			"  Paint: "+e.paintLabel(),
 			fmt.Sprintf("  %d strokes", len(e.paint)))
 	}
-	lines = append(lines,
+	return lines
+}
+
+// keyHelp is the editor's keys, settings and the garment's state, with
+// compile the last conform's status.
+func (e *editor) keyHelp(compile string) []string {
+	tris := 0
+	for _, p := range e.pieces {
+		tris += len(p.pc.Tris)
+	}
+	sel := "none"
+	if p := e.piece(e.sel); p != nil {
+		sel = fmt.Sprintf("piece %d, %s, %d triangles", p.id, e.materialName(p.mat), len(p.pc.Tris))
+		if p.twin != 0 {
+			sel += fmt.Sprintf(", mirrored by piece %d", p.twin)
+		}
+	}
+	cm := func(uv float64) string { return fmt.Sprintf("%.1f cm", uv/uvPerMeter*100) }
+	brush := "disc of radius " + cm(e.brush)
+	if e.single {
+		brush = "single triangles"
+	}
+	lines := []string{
 		"Tools:",
 		"  N  draw a piece",
 		"  E  edit pieces",
@@ -2442,12 +2451,12 @@ func (e *editor) statusLines(compile string) []string {
 		"  U  the selected drape's panel, and back",
 		"  L  cut slits (in a drape's panel)",
 		"  Tab  next tool",
-		"Settings (also on the Clothing tab):",
-		"  M  material: "+e.materialName(e.mat),
-		"  , and .  triangle size: "+cm(e.edge),
-		"  [ and ]  brush size: "+brush,
-		"  T  relax brush paints single triangles: "+onOff(e.single),
-		"  X  mirror mode: "+onOff(e.mirror),
+		"Settings (also in the Garment mode):",
+		"  M  material: " + e.materialName(e.mat),
+		"  , and .  triangle size: " + cm(e.edge),
+		"  [ and ]  brush size: " + brush,
+		"  T  relax brush paints single triangles: " + onOff(e.single),
+		"  X  mirror mode: " + onOff(e.mirror),
 		"  Y  mirror the selected piece",
 		"Keys:",
 		"  Ctrl+Z  undo",
@@ -2458,9 +2467,9 @@ func (e *editor) statusLines(compile string) []string {
 		"  Wheel zooms, middle-drag pans, F fits the map",
 		"Garment:",
 		fmt.Sprintf("  %d pieces, %d triangles", len(e.pieces), tris),
-		"  Selected: "+sel,
-		"  "+compile,
-	)
+		"  Selected: " + sel,
+		"  " + compile,
+	}
 	if e.msg != "" {
 		lines = append(lines, "  "+e.msg)
 	}

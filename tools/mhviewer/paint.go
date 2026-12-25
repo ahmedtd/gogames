@@ -152,13 +152,13 @@ func (v *viewer) requestPaint() {
 	if v.wear.worn {
 		// The edited garment as it is now, not as last conformed.
 		for i, p := range v.wear.patterns {
+			if v.wear.hidden[i] {
+				continue
+			}
 			if i == v.con.slot && v.con.ed != nil {
 				p = v.con.ed.pattern()
 			}
 			j.patterns = append(j.patterns, p)
-		}
-		if v.con.ed != nil && v.con.slot < 0 {
-			j.patterns = append(j.patterns, v.con.ed.pattern())
 		}
 	}
 	v.painter.request(j)

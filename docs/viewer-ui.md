@@ -19,27 +19,35 @@ status line under them, and the mode's content below, scrolling.
   the 3D view does); the selected bone's joint angles are sliders, and it
   can be reset. Dragging bones in the 3D view (IK for hands and feet)
   works as before.
-- **View.** Turntable, eyes, garments worn, the Front, Side and Back
-  views, and a "More" node for anything without a better home.
+- **View.** Turntable, eyes, garments worn, and the Front, Side and Back
+  views.
 - **Garment.** A tree: "Loaded Garments" (Load... and New), each loaded
   garment (worn, unload), its pieces, and each piece's regions and
   drapes. Clicking a garment edits it: the UV view opens beside the 3D
   view, and the editor keeps its undo history while another is edited.
   Clicking a piece selects it; a region selects it for the material
-  tool; a drape selects it, and its panel can be opened. Below the tree:
-  the tool palette, the tool's settings, undo, redo, save and mirror
-  buttons, and the tool's help.
+  tool; a drape selects it, and its panel can be opened. A garment with
+  three pieces or fewer shows them open. Below the tree: the edited
+  garment's file and name, undo, redo, save, mirror and fit buttons, the
+  tool palette (on a drape's panel, only its tools), the current tool's
+  settings, and its help. The editor's messages are in the status line.
 
 Loading has no native dialog (no CGO): Load... opens a file browser in
-the panel, starting at `data/garments`, with a path field.
+the panel, starting in the first loaded garment's folder (or
+`data/garments`), with a path field. Garments load off the main
+goroutine. New starts an empty garment at the first free
+`untitled.garment` there; its file is written on the first save.
+Unload asks again for a garment with unsaved changes. A garment's
+changes conform even after another is picked for editing.
 
 Each mode's key help is in a collapsed "Keys" node.
 
 ## Flags
 
-`-mode` picks the starting mode (was `-tab`). `-edit` loads a garment (or
-starts a new one at that path) and edits it in Garment mode;
-`-construct` starts there.
+`-mode` picks the starting mode (was `-tab`). `-construct` starts in the
+Garment mode editing `-edit`: a worn garment (`-garment`) with that path,
+else the file loaded, else a new garment there; without `-edit`, a new
+untitled one. `-uvfocus` and `-panel` imply `-construct`.
 
 ## State
 
@@ -47,8 +55,10 @@ starts a new one at that path) and edits it in Garment mode;
 - [x] Mode buttons, BodyParams, Pose (with the skeleton tree), View.
   The skeleton tree draws a chain of single-child bones as rows at one
   level, stepping in only where the skeleton branches; the selected
-  bone's angle sliders sit above it, so they stay in sight. Garment mode
-  shows the old Clothing tab's content for now.
-- [ ] Garment mode: wardrobe paths, the tree, loading, per-garment
+  bone's angle sliders sit above it, so they stay in sight.
+- [x] Garment mode: wardrobe paths, the tree, loading, per-garment
   editors, the tool palette.
-- [ ] Flags and tests.
+- [x] Flags and tests: the tree, loading, Worn, Unload and New are
+  driven by clicks in `tools/mhviewer` tests.
+
+Nothing is left without a home, so there is no grab-bag panel yet.

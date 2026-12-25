@@ -16,9 +16,10 @@
 // buttocks swing after the body's motion; J turns that off and on, and H
 // hops in place to set them going (see jiggle.go). -garment wears
 // garments (lib/clothing .garment files, such as data/garments); W takes
-// them off and puts them on (see garments.go). C enters the clothing
-// construction mode, which edits the -edit garment on the body's UV map
-// (see editor.go and construct.go).
+// them off and puts them on (see garments.go). The panel's modes
+// (docs/viewer-ui.md) are BodyParams, Pose, View and Garment; C toggles
+// the Garment mode, which loads garments and edits them on the body's UV
+// map (see garmentmode.go, editor.go and construct.go).
 //
 // The default skin is the anatomically complete female replacement skin,
 // when it is present.
@@ -70,8 +71,8 @@ func main() {
 	flag.StringVar(&o.texture, "texture", "", "debug: a skin colour texture (PNG, MakeHuman UV layout) to draw the skin with")
 	flag.StringVar(&o.skin, "skin", "", "skin mesh: base, or a replacement skin's name in data/proxymeshes (default: "+clothing.DefaultSkin+" if present, else base)")
 	flag.StringVar(&o.garments, "garment", "", "garments to wear, as comma-separated .garment files, innermost first")
-	flag.StringVar(&o.edit, "edit", "untitled.garment", "the garment the construction mode (C) edits; created on first save")
-	flag.BoolVar(&o.construct, "construct", false, "start in construction mode")
+	flag.StringVar(&o.edit, "edit", "", "with -construct: the garment to edit, loaded if it is not worn already (created on first save); default a new untitled one")
+	flag.BoolVar(&o.construct, "construct", false, "start in the Garment mode, editing a garment (-edit)")
 	flag.StringVar(&o.uvFocus, "uvfocus", "", "construction mode: centre the UV view on u,v at a zoom (e.g. 0.38,0.64,3)")
 	flag.BoolVar(&o.panel, "panel", false, "construction mode: open the edited garment's first drape's panel")
 	flag.StringVar(&o.eyes, "eyes", "high-poly", "eye mesh: high-poly, low-poly or none")
@@ -104,14 +105,13 @@ type viewer struct {
 	vals     mh.Values
 	baseline mh.Values
 
-	eyes     *mh.Proxy
-	wear     *wardrobe // worn garments
-	con      construction
-	editPath string
-	posed    [][]mh.V3 // each skin as last drawn, for picking
-	eyeTex   *image.RGBA
-	skinTex  *image.RGBA // debug -texture, the first bake, or plain skin
-	baker    *baker      // nil without layer maps or with -texture
+	eyes    *mh.Proxy
+	wear    *wardrobe // worn garments
+	con     construction
+	posed   [][]mh.V3 // each skin as last drawn, for picking
+	eyeTex  *image.RGBA
+	skinTex *image.RGBA // debug -texture, the first bake, or plain skin
+	baker   *baker      // nil without layer maps or with -texture
 	// Body paint (paint.go): the painter, nil for a texture that is not
 	// square; the skin it paints on, the latest bake; and what it was
 	// last asked for.
@@ -163,6 +163,14 @@ type viewer struct {
 	showBones     bool
 	// skel is the Pose mode's skeleton tree (posemode.go).
 	skel skeletonState
+	// gar is each loaded garment's editing state, browse the Load...
+	// file browser, loads the garments being loaded (loading of them),
+	// regions the pieces' regions cached (garmentmode.go).
+	gar     []garmentEntry
+	browse  fileBrowser
+	loads   chan loadResult
+	loading int
+	regions map[*clothing.Piece]pieceRegions
 	// lastMode is the mode before the Garment mode (for C);
 	// bonesForPose is set when the Pose mode showed the bones.
 	lastMode     viewMode
@@ -301,7 +309,6 @@ func run(dataDir string, width, height int, o options) error {
 		skin:     skinIdx,
 		morph:    newMorpher(model, mods, eyes, proxies, wear),
 		wear:     wear,
-		editPath: o.edit,
 		panel:    newPanel(mods, append(extra, clothingSliders...)),
 		baseline: femalePreset(),
 		cam:      defaultCamera(1.65),
@@ -383,11 +390,20 @@ func run(dataDir string, width, height int, o options) error {
 		v.paintBase = v.skinTex
 	}
 	if o.construct || o.uvFocus != "" || o.panel {
-		if err := v.openEditor(o.edit); err != nil {
-			return err
-		}
-		v.con.on = true
 		v.panel.mode = modeGarment
+		switch i := slices.Index(v.wear.paths, o.edit); {
+		case i >= 0:
+			v.editGarment(i)
+		case o.edit != "":
+			if err := v.addGarmentAt(o.edit); err != nil {
+				return err
+			}
+		default:
+			v.newGarment(defaultGarmentDir)
+		}
+		if v.con.ed == nil {
+			return fmt.Errorf("-edit %q: couldn't open it", o.edit)
+		}
 		if o.uvFocus != "" {
 			var u, w, z float64
 			if _, err := fmt.Sscanf(o.uvFocus, "%g,%g,%g", &u, &w, &z); err != nil {
@@ -545,6 +561,9 @@ func (v *viewer) update(fbW, fbH int, dt float64, in *input.State) (bool, error)
 	if err := v.compileGarment(); err != nil {
 		return false, err
 	}
+	if err := v.takeLoads(); err != nil {
+		return false, err
+	}
 	v.dt = dt
 	if err := v.syncUV(fbW, fbH); err != nil {
 		return false, err
@@ -649,7 +668,7 @@ func (v *viewer) update(fbW, fbH int, dt float64, in *input.State) (bool, error)
 	if err := v.updateBones(); err != nil {
 		return false, err
 	}
-	if v.captureTo != "" && v.haveMesh && !v.pending && v.drapesReady() && !v.baking && (v.painter == nil || !v.painter.pending()) && v.pendingPreset < 0 && v.ragdollAt == 0 && v.hopAt == 0 &&
+	if v.captureTo != "" && v.haveMesh && !v.pending && v.drapesReady() && !v.baking && (v.painter == nil || !v.painter.pending()) && v.pendingPreset < 0 && v.ragdollAt == 0 && v.hopAt == 0 && v.loading == 0 &&
 		(v.con.ed == nil || (!v.con.compiling && !v.con.ed.changed && v.con.slot >= 0)) {
 		if err := v.saveCapture(fbW, fbH); err != nil {
 			log.Fatal(err)
@@ -663,7 +682,13 @@ func (v *viewer) update(fbW, fbH int, dt float64, in *input.State) (bool, error)
 // infoLines are the panel's status lines and the mode's key help.
 func (v *viewer) infoLines() (status, keys []string) {
 	if v.panel.mode == modeGarment && v.con.ed != nil {
-		return []string{v.con.status}, nil // the editor's help is in the mode
+		// The tool's help is in the mode; the keys under Keys.
+		e := v.con.ed
+		st := []string{v.con.status}
+		if e.msg != "" {
+			st = append(st, e.msg)
+		}
+		return st, e.keyHelp(v.con.status)
 	}
 	st := fmt.Sprintf("%d targets active, morph %.0f ms", v.targets, v.morphDur.Seconds()*1000)
 	if v.pending {

@@ -139,6 +139,9 @@ func (v *viewer) syncDrapes() error {
 	var sims []*drapeSim
 	if key.worn {
 		for i, g := range w.bySkin[key.skin] {
+			if w.hidden[i] {
+				continue
+			}
 			d := w.dressing(key.skin, i)
 			for ri := range d.Drapes {
 				sims = append(sims, &drapeSim{garment: i, g: g, d: d, rig: &d.Drapes[ri], skin: v.restSkins[key.skin]})

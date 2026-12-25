@@ -5,7 +5,6 @@ package main
 
 import (
 	"fmt"
-	"log"
 	"math"
 	"slices"
 	"strings"
@@ -25,8 +24,7 @@ type construction struct {
 	gpu  uvTarget
 	// uvID is the UV view's texture in the UI's renderer.
 	uvID imui.TextureID
-	// slot is the edited garment's index in the wardrobe, or -1 before
-	// its first conform.
+	// slot is the edited garment's index in the wardrobe, or -1.
 	slot int
 
 	compiling bool
@@ -49,25 +47,12 @@ type construction struct {
 }
 
 type compileResult struct {
+	ed    *editor // whose pattern this is
 	p     *clothing.Pattern
 	gs    []*clothing.Garment
 	parts [][]*garmentPart
 	err   error
 	dur   time.Duration
-}
-
-// openEditor starts the editor on path, conformed to the current skin's
-// surface.
-func (v *viewer) openEditor(path string) error {
-	ed, err := newEditor(v.wear.surfaces[v.skin], path)
-	if err != nil {
-		return err
-	}
-	v.con.ed = ed
-	v.con.slot = -1
-	v.con.results = make(chan compileResult, 1)
-	v.con.view.tex = v.skinTex
-	return nil
 }
 
 // layout returns the 3D viewport and the UV view's left edge and width (0
@@ -85,8 +70,8 @@ func (v *viewer) layout(fbW, fbH int) (vp viewport, uvX, uvW int) {
 // another goroutine, and installs the result when it is done.
 func (v *viewer) compileGarment() error {
 	c := &v.con
-	if c.ed == nil {
-		return nil
+	if c.results == nil {
+		c.results = make(chan compileResult, 1)
 	}
 	select {
 	case r := <-c.results:
@@ -95,11 +80,11 @@ func (v *viewer) compileGarment() error {
 			c.status = "conform failed: " + r.err.Error()
 			break
 		}
-		if c.slot < 0 {
-			c.slot = v.wear.add(r.p, r.gs, r.parts)
-		} else {
-			v.wear.set(c.slot, r.p, r.gs, r.parts)
+		slot := v.garmentOf(r.ed)
+		if slot < 0 {
+			break // unloaded meanwhile
 		}
+		v.wear.set(slot, r.p, r.gs, r.parts)
 		if err := v.wear.syncMeshes(v.gpu); err != nil {
 			return err
 		}
@@ -112,19 +97,30 @@ func (v *viewer) compileGarment() error {
 		v.requestMorph()
 	default:
 	}
-	if c.ed.changed && !c.compiling {
-		c.ed.changed = false
+	if c.compiling {
+		return nil
+	}
+	// The edited garment first; then any left changed by switching away.
+	ed := c.ed
+	if ed == nil || !ed.changed {
+		ed = nil
+		for _, g := range v.gar {
+			if g.ed != nil && g.ed.changed {
+				ed = g.ed
+				break
+			}
+		}
+	}
+	if ed != nil {
+		ed.changed = false
 		c.compiling = true
-		p := c.ed.pattern()
+		p := ed.pattern()
 		w := v.wear
 		go func() {
 			start := time.Now()
-			var r compileResult
-			r.p = p
+			r := compileResult{ed: ed, p: p}
 			if len(p.Pieces) == 0 {
-				for _, s := range w.surfaces {
-					r.gs = append(r.gs, &clothing.Garment{Name: p.Name, Surface: s, Covered: make([]bool, len(s.Tris))})
-				}
+				r.gs = w.emptyGarments(p)
 				r.parts = dressAll(r.gs)
 			} else {
 				r.gs, r.parts, r.err = w.conform(p)
@@ -327,59 +323,6 @@ func (c *construction) fitPanel() { c.view.fitPanel(c.ed.panel.size) }
 func (v *uvView) fitPanel(sz [2]float64) {
 	v.centre = [2]float64{sz[0] / 2, -sz[1] / 2}
 	v.scale = 0.85 * min(float64(v.w)/sz[0], float64(v.h)/sz[1])
-}
-
-// garmentMode is the Garment mode: the garment being edited and its
-// tools' settings.
-func (v *viewer) garmentMode(ui *imui.Context) {
-	v.clothingTab(ui)
-	if v.con.ed != nil {
-		ui.SeparatorText("Pieces and brushes")
-		for i := range clothingSliders {
-			v.panel.slider(ui, &clothingSliders[i], v.vals, v.baseline, 0)
-		}
-		if ui.TreeNode("Help##garment", imui.TreeOpts{}).Open {
-			for _, l := range v.con.ed.statusLines(v.con.status) {
-				c := ui.Style.Colors.TextDim
-				if strings.HasSuffix(l, ":") {
-					c = ui.Style.Colors.Text
-				}
-				ui.TextWrappedColored(c, l)
-			}
-			ui.TreePop()
-		}
-	}
-}
-
-// clothingTab is the edited garment's file, the material of the region
-// selected with the material tool, and the tools' settings.
-func (v *viewer) clothingTab(ui *imui.Context) {
-	e := v.con.ed
-	if e == nil {
-		ui.SeparatorText("Garment")
-		ui.TextWrappedColored(ui.Style.Colors.TextDim, "Open the construction mode (C)")
-		return
-	}
-	ui.SeparatorText("Garment")
-	ui.InputText("File", &e.path)
-	ui.SetItemTooltip("Where Save writes the garment; Enter keeps an edit, Escape drops it")
-	if ui.InputText("Name", &e.name) {
-		e.modified, e.redraw = true, true
-	}
-	if ui.Button("Save") {
-		if err := e.save(); err != nil {
-			e.msg = "save failed: " + err.Error()
-		}
-		e.redraw = true
-	}
-	ui.SetItemTooltip("Ctrl+S")
-	v.materialBar(ui)
-	v.trimSettings(ui)
-	v.gatherSettings(ui)
-	v.drapeSettings(ui)
-	v.decorSettings(ui)
-	v.laceSettings(ui)
-	v.paintSettings(ui)
 }
 
 // materialBar has buttons choosing the kind of material of the region
@@ -703,13 +646,7 @@ func (v *viewer) changeMode(from, to viewMode) {
 		v.setShowBones(false)
 		v.bonesForPose = false
 	}
-	if to == modeGarment {
-		if v.con.ed == nil {
-			if err := v.openEditor(v.editPath); err != nil {
-				log.Printf("garment mode: %v", err)
-				return
-			}
-		}
+	if to == modeGarment && v.con.ed != nil {
 		v.con.on = true
 		v.con.ed.redraw = true
 	}
