@@ -160,29 +160,38 @@ func TestDrapeRest(t *testing.T) {
 				t.Errorf("hem %.3f m round, narrower than the top's %.3f", hemW, topW)
 			}
 			// Clear of the skin: all but a few in creases (between the
-			// legs) by the clearance, and none touching.
+			// legs) by their row's clearance, and none touching. The
+			// fitted rows hug the body: within 1 cm of their clearance.
 			ds := newDrapeSkin(s, s.Rest)
 			worst, close, near := math.Inf(1), 0, 0
+			fit, loose := r.Fitted(), 0
 			for k := r.Cols; k < len(x); k++ {
 				if q, n, _, _, ok := ds.closest(x[k], 0.06); ok {
-					d := x[k].Sub(q).Dot(n)
+					d, c := x[k].Sub(q).Dot(n), r.Clearance(k/r.Cols)
 					worst = min(worst, d)
-					if d < r.Cloth.Radius-0.003 {
+					if d < c-0.003 {
 						close++
 					}
-					if d < r.Cloth.Radius+0.01 {
+					if d < c+0.01 {
 						near++
+					} else if k/r.Cols < fit {
+						loose++
 					}
+				} else if k/r.Cols < fit {
+					loose++
 				}
 			}
-			t.Logf("closest particle %.4f m off the skin, %d of %d short of the clearance, %d within 1 cm of it", worst, close, len(x)-r.Cols, near)
+			t.Logf("closest particle %.4f m off the skin, %d of %d short of the clearance, %d within 1 cm of it; %d fitted rows, %d loose", worst, close, len(x)-r.Cols, near, fit-1, loose)
 			// Skin-bound, it lies on the hips and the buttocks: the rows
 			// down to the thighs, but for the gap between them.
 			if !tc.d.Simulated && near < (len(x)-r.Cols)/3 {
 				t.Errorf("%d of %d particles near the body", near, len(x)-r.Cols)
 			}
-			if worst < min(0.003, r.Cloth.Radius/2) || close > (len(x)-r.Cols)/20 {
-				t.Errorf("a particle %.4f m off the skin, %d short of the clearance %.3f", worst, close, r.Cloth.Radius)
+			if worst < 0.002 || close > (len(x)-r.Cols)/20 {
+				t.Errorf("a particle %.4f m off the skin, %d short of their clearance", worst, close)
+			}
+			if fit < 2 || loose > (fit-1)*r.Cols/10 {
+				t.Errorf("%d fitted rows, %d particles of them loose", fit-1, loose)
 			}
 			// The rest pose skins to the rest shape.
 			id := make([]mh.Affine, 200)

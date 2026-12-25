@@ -383,8 +383,17 @@ fewer bend constraints are there if it needs to be cheaper.
     default female it is a 13 by 27 grid with 8296 fine vertices. It hangs
     A-line from the band standing, drapes over the legs on a fall, flips
     over the torso hung by the ankles and trails when dragged.
-  - Seen: the frill is mostly hidden under the drape's top, which stands
-    off the band; in a fall the band's inside shows its thread marks.
+  - **The fitted top.** At first every row below the attach line kept
+    the full 3 cm clearance: the top stood off the body like a shelf
+    under the waistband, and hid the frill. Now the top 10 cm
+    (`drapeFit`) hugs the body, as a skirt does from its waistband to the
+    high hip: the clearance grows smoothly from 4 mm at the attach line
+    to the particles' 3 cm (`DrapeRig.Clearance`), the rows above
+    `drapeFit` are placed on the skin at it (in hollows too) and pinned
+    there, skinned to the skin's bones (`Fitted`), and the cone's
+    widening (flare, gather) comes in below them. The holds grow from
+    the first free row. With 4.5 cm spacing that is two rows.
+  - Seen: in a fall the band's inside shows its thread marks.
   - Left for later: the gather's folds at the top (step 4); the fine mesh
     inside the clearance; each frame places the whole garment to find the
     targets, which could be cut to the attach points' bones.

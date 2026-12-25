@@ -57,6 +57,11 @@ const (
 	drapeDeep = 0.15
 	// drapeBones is the most bones a particle is skinned to.
 	drapeBones = 4
+	// drapeFit is how far down from its attach line, in meters, a drape
+	// hugs the body, as a skirt does below its waistband: over it the
+	// clearance grows from drapeTight to the particles' radius, and the
+	// rows above it are pinned to their skinned places.
+	drapeFit = 0.1
 )
 
 // DrapeSpec is how a material hangs as a drape's cloth (cloth.GridSpec).
@@ -463,6 +468,29 @@ func (b *dresser) drapeRig(di uint16, set Drape, spec MaterialSpec, segs []Drape
 	return r, true
 }
 
+// Clearance is how far off the skin row i rests: drapeTight at the
+// attach line, growing smoothly to the particles' radius drapeFit down.
+func (r *DrapeRig) Clearance(row int) float64 {
+	return drapeTight + (r.Cloth.Radius-drapeTight)*r.fitRamp(row)
+}
+
+// fitRamp grows smoothly from 0 at the attach line to 1 drapeFit down.
+func (r *DrapeRig) fitRamp(row int) float64 {
+	t := min(r.down(float64(row))/drapeFit, 1)
+	return t * t * (3 - 2*t)
+}
+
+// Fitted is how many rows, the attach row and those within drapeFit
+// below it, are pinned to their skinned places: the cloth hugs the body
+// there, and hangs free below.
+func (r *DrapeRig) Fitted() int {
+	n := 1
+	for n < r.Rows-1 && r.down(float64(n)) < drapeFit-1e-9 {
+		n++
+	}
+	return n
+}
+
 // span is how many column steps the panel's width spans.
 func (r *DrapeRig) span() int {
 	if r.Closed {
@@ -717,9 +745,12 @@ func (r *DrapeRig) NewCloth(x []mh.V3) *cloth.Cloth {
 		t := &c.Tethers[k]
 		t.Len = max(t.Len, r.down(float64(int(t.P)/r.Cols))*(1+r.Cloth.Slack))
 	}
+	fit := r.Fitted()
 	for k := range c.X {
-		if i := k / r.Cols; i > 0 {
-			c.MaxDist[k], c.Drive[k] = r.Settings.Hold*float64(i)/float64(r.Rows-1), drapeDrive
+		if i := k / r.Cols; i < fit {
+			c.W[k] = 0
+		} else {
+			c.MaxDist[k], c.Drive[k] = r.Settings.Hold*float64(i-fit+1)/float64(r.Rows-fit), drapeDrive
 		}
 	}
 	return c
@@ -728,15 +759,15 @@ func (r *DrapeRig) NewCloth(x []mh.V3) *cloth.Cloth {
 // Rest hangs the rig on a body in the rest pose: s's vertices at skin,
 // the attach points at top with normals topN (Top). The grid starts as a
 // cone down from the attach points, as wide at each row as the panel,
-// and settles under gravity, kept its clearance off the skin. Each
+// and settles under gravity, each row kept its Clearance off the skin;
+// the fitted rows stay where the cone put them. Each
 // particle is skinned as its attach point is, blending to the skin's
 // weights the closer it lies to the skin.
 func (r *DrapeRig) Rest(s *Surface, skin, top, topN []mh.V3) *DrapeRest {
-	clearance := r.Cloth.Radius
 	ds := newDrapeSkin(s, skin)
-	// out moves p clear of the skin within reach of it, and says which
-	// way.
-	out := func(p mh.V3, reach float64) (mh.V3, mh.V3, bool) {
+	// out moves p clearance off the skin within reach of it, and says
+	// which way.
+	out := func(p mh.V3, clearance, reach float64) (mh.V3, mh.V3, bool) {
 		q, n, _, _, ok := ds.closest(p, reach)
 		if !ok {
 			return p, n, false
@@ -746,9 +777,16 @@ func (r *DrapeRig) Rest(s *Surface, skin, top, topN []mh.V3) *DrapeRest {
 		}
 		return p, n, false
 	}
-	x := r.initial(top, topN, func(p mh.V3) mh.V3 {
+	fit := r.Fitted()
+	x := r.initial(top, topN, func(p mh.V3, row int) mh.V3 {
+		if row < fit {
+			// Fitted: on the skin at its clearance, in hollows too.
+			if q, n, _, _, ok := ds.closest(p, drapeDeep); ok {
+				return q.Add(n.Scale(r.Clearance(row)))
+			}
+		}
 		for range 3 {
-			p, _, _ = out(p, drapeDeep)
+			p, _, _ = out(p, r.Clearance(row), drapeDeep)
 		}
 		return p
 	})
@@ -761,8 +799,9 @@ func (r *DrapeRig) Rest(s *Surface, skin, top, topN []mh.V3) *DrapeRest {
 	for range int(math.Round(drapeSettle / drapeStep)) {
 		c.Step(drapeStep, cloth.Colliders{})
 		// The particles move a little a step: a short reach finds them.
-		for k := r.Cols; k < len(c.X); k++ {
-			p, n, moved := out(mh.V3(c.X[k]), clearance+drapeCell)
+		for k := fit * r.Cols; k < len(c.X); k++ {
+			clearance := r.Clearance(k / r.Cols)
+			p, n, moved := out(mh.V3(c.X[k]), clearance, clearance+drapeCell)
 			if moved {
 				c.X[k] = vec3.T(p)
 				if vn := mh.V3(c.V[k]).Dot(n); vn < 0 {
@@ -775,19 +814,21 @@ func (r *DrapeRig) Rest(s *Surface, skin, top, topN []mh.V3) *DrapeRest {
 	for k, p := range c.X {
 		rest.X[k] = mh.V3(p)
 	}
-	rest.Influences = r.bind(s, ds, rest.X, clearance)
+	rest.Influences = r.bind(s, ds, rest.X)
 	return rest
 }
 
 // initial is the rig's starting shape: down from each attach point, a
 // tube's rows pushed out along the body's normal there and an open
-// run's spread along it, so each row is about as wide as the panel;
-// each column is as long as the panel's, so a hem too wide for its
+// run's spread along it, so each row is about as wide as the panel (but
+// for the fitted top, which hugs the body: the widening comes in below
+// it); each column is as long as the panel's, so a hem too wide for its
 // length starts flat out, and folds. clear moves each point, row by
 // row, out of the body, so the columns follow its shape down.
-func (r *DrapeRig) initial(top, topN []mh.V3, clear func(mh.V3) mh.V3) []mh.V3 {
+func (r *DrapeRig) initial(top, topN []mh.V3, clear func(p mh.V3, row int) mh.V3) []mh.V3 {
 	x := make([]mh.V3, r.Rows*r.Cols)
 	copy(x, top)
+	fit := r.Fitted()
 	horiz := func(v mh.V3) mh.V3 {
 		v[1] = 0
 		if l := v.Len(); l > 1e-9 {
@@ -817,11 +858,13 @@ func (r *DrapeRig) initial(top, topN []mh.V3, clear func(mh.V3) mh.V3) []mh.V3 {
 				want = (float64(j)/float64(r.span()) - 0.5) * (w - r.Length)
 				dir = along
 			}
+			want *= r.fitRamp(i)
 			d := min(max(want-off, -0.9*dv), 0.9*dv)
 			off += d
-			q := clear(p.Add(dir.Scale(d)).Add(mh.V3{0, -math.Sqrt(dv*dv - d*d), 0}))
-			// Keep the column's length.
-			if l := q.Sub(p).Len(); l > 0 {
+			q := clear(p.Add(dir.Scale(d)).Add(mh.V3{0, -math.Sqrt(dv*dv - d*d), 0}), i)
+			// Keep the column's length (the fitted rows are pinned
+			// where they hug the body).
+			if l := q.Sub(p).Len(); l > 0 && i >= fit {
 				q = p.Add(q.Sub(p).Scale(dv / l))
 			}
 			p = q
@@ -833,9 +876,9 @@ func (r *DrapeRig) initial(top, topN []mh.V3, clear func(mh.V3) mh.V3) []mh.V3 {
 
 // bind skins each particle below the top: as its column's attach point,
 // blending to the skin's weights at the skin nearest it as it lies
-// closer than drapeBindFade past its clearance, then smoothed over the
-// grid.
-func (r *DrapeRig) bind(s *Surface, ds *drapeSkin, x []mh.V3, clearance float64) [][]mh.Influence {
+// closer than drapeBindFade past its row's clearance, then smoothed over
+// the grid.
+func (r *DrapeRig) bind(s *Surface, ds *drapeSkin, x []mh.V3) [][]mh.Influence {
 	n := len(x)
 	acc := make([]map[int32]float64, n)
 	for k := range n {
@@ -844,6 +887,7 @@ func (r *DrapeRig) bind(s *Surface, ds *drapeSkin, x []mh.V3, clearance float64)
 		ws := 0.0
 		var skinW map[int32]float64
 		if k >= r.Cols {
+			clearance := r.Clearance(k / r.Cols)
 			if q, _, tri, bary, ok := ds.closest(x[k], clearance+drapeBindFade); ok {
 				ws = min(max(1-(x[k].Sub(q).Len()-clearance)/drapeBindFade, 0), 1)
 				skinW = map[int32]float64{}
