@@ -44,19 +44,20 @@ func Grid(rows [][]vec3.T, closed bool, spec GridSpec) *Cloth {
 	nc := len(rows[0])
 	n := nr * nc
 	c := &Cloth{
-		X:        make([]vec3.T, n),
-		V:        make([]vec3.T, n),
-		W:        make([]float64, n),
-		Radius:   spec.Radius,
-		Target:   make([]vec3.T, n),
-		Normal:   make([]vec3.T, n),
-		MaxDist:  make([]float64, n),
-		Drive:    make([]float64, n),
-		Backstop: make([]float64, n),
-		Gravity:  vec3.T{0, -9.81, 0},
-		Damping:  2,
-		Friction: 0.5,
-		Substeps: 10,
+		X:          make([]vec3.T, n),
+		V:          make([]vec3.T, n),
+		W:          make([]float64, n),
+		Radius:     spec.Radius,
+		Target:     make([]vec3.T, n),
+		Normal:     make([]vec3.T, n),
+		MaxDist:    make([]float64, n),
+		Drive:      make([]float64, n),
+		Backstop:   make([]float64, n),
+		Gravity:    vec3.T{0, -9.81, 0},
+		Damping:    2,
+		Friction:   0.5,
+		Substeps:   10,
+		HoldReturn: 0.5,
 	}
 	at := func(i, j int) int32 { return int32(i*nc + j) }
 	free := (nr - 1) * nc

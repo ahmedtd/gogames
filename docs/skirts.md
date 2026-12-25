@@ -65,6 +65,13 @@ Per particle, each frame:
   gameplay state.
 - **Drive:** it is pulled towards its skinned position at a rate, so
   within the radius it settles on the authored shape instead of drifting.
+- **Giving way to the body.** A hold must never pull cloth into the
+  body: held near a rest shape a leg is passing through, the cloth was
+  pulled back into the leg every substep until the leg crossed it. So a
+  particle touching a collider, and every particle within two constraints
+  of it, is let go: no drive, and its max distance and backstop grow to
+  where the collider put it. Once clear, they close back at
+  `Cloth.HoldReturn` (0.5 m/s), so it eases back instead of snapping.
 - **Gravity against the drape.** The skinned shape already hangs under
   gravity. When the body turns from upright (hung by the ankles, lying
   down), the skinned shape points the wrong way; the drive fades with how
@@ -147,6 +154,15 @@ fewer bend constraints are there if it needs to be cheaper.
   `-hold ankles` (spawned upside down, hung by the ankles) and `-hold
   wrists` (dragged by the wrists). The skirt flips down over the torso
   when hung, trails when dragged, and drapes over the legs on a fall.
+  - Seen: a leg moved out with the posing tool tore through the skirt
+    (see "Giving way to the body"). `TestLegSpread` turns a leg out to
+    the side or kicks it forward, to 80 degrees over 8 s or a quarter
+    second, under a full and a narrow skirt, free and held: held, the old
+    solver tore in every case at 30 to 60 degrees; now none tear. The
+    same sweep on the real body's capsules (thigh in six directions to
+    120 degrees) tore in four directions held, and now in none. A tear
+    while dragging a ragdoll's leg, with the skirt free, isn't
+    reproduced yet: free skirts didn't tear in these sweeps.
   - Seen: the breasts poke through a flipped skirt, as the ragdoll has no
     colliders for them (its chest capsule fits the ribcage); spheres on
     the breast bones would fix it. The coarse grid draws faceted; the

@@ -27,6 +27,9 @@ import (
 	"github.com/ahmedtd/gogames/lib/vmath/vec3"
 )
 
+// releaseRings is how many constraints out from a contact holds let go.
+const releaseRings = 2
+
 // Constraint keeps two particles at a rest distance, with a compliance
 // (inverse stiffness, in meters per newton; 0 is rigid) when stretched
 // and another when squeezed: cloth buckles into folds a coarse grid
@@ -81,6 +84,20 @@ type Cloth struct {
 	Friction float64
 	// Substeps is how many substeps a Step takes.
 	Substeps int
+	// HoldReturn is how fast, in m/s, a hold that gave way closes in
+	// again. A particle touching a collider isn't held: its max distance
+	// and backstop grow to let it be where the collider put it, and its
+	// drive stops, so the hold never pulls it into the body; once it is
+	// clear, the hold closes back at this speed instead of snapping it
+	// back.
+	HoldReturn float64
+
+	// contact is whether each particle touched a collider last substep;
+	// free whether its holds are let go (it, or a particle it is joined
+	// to, touched one); give how far its holds have given way.
+	contact, free []bool
+	near          []bool
+	give          []float64
 
 	lastTarget   []vec3.T
 	lastCapsules []physics.Capsule
@@ -105,6 +122,12 @@ func (c *Cloth) Step(dt float64, col Colliders) {
 	h := dt / float64(subs)
 	if c.prev == nil {
 		c.prev = make([]vec3.T, n)
+	}
+	if c.contact == nil {
+		c.contact = make([]bool, n)
+		c.free = make([]bool, n)
+		c.near = make([]bool, n)
+		c.give = make([]float64, n)
 	}
 	if c.lastTarget == nil {
 		c.lastTarget = append([]vec3.T(nil), c.Target...)
@@ -150,7 +173,7 @@ func (c *Cloth) Step(dt float64, col Colliders) {
 			}
 			c.V[i] = vec3.MulVS(vec3.MulAdd(c.V[i], h, c.Gravity), damp)
 			c.X[i] = vec3.MulAdd(c.X[i], h, c.V[i])
-			if c.Drive != nil && c.Drive[i] > 0 {
+			if c.Drive != nil && c.Drive[i] > 0 && !c.free[i] {
 				c.X[i] = vec3.Lerp(c.X[i], tgt[i], 1-math.Exp(-c.Drive[i]*h))
 			}
 		}
@@ -194,22 +217,37 @@ func (c *Cloth) Step(dt float64, col Colliders) {
 			if c.W[i] == 0 {
 				continue
 			}
+			e := vec3.SubVV(c.X[i], tgt[i])
+			if c.free[i] {
+				// Give way to where the collider put it.
+				need := 0.0
+				if c.MaxDist != nil {
+					need = e.Norm() - c.MaxDist[i]
+				}
+				if c.Backstop != nil {
+					need = max(need, -vec3.IProd(e, c.Normal[i])-c.Backstop[i])
+				}
+				c.give[i] = max(c.give[i], need)
+				continue
+			}
+			c.give[i] = max(0, c.give[i]-c.HoldReturn*h)
 			if c.MaxDist != nil {
-				e := vec3.SubVV(c.X[i], tgt[i])
-				if l := e.Norm(); l > c.MaxDist[i] {
-					c.X[i] = vec3.MulAdd(tgt[i], c.MaxDist[i]/l, e)
+				if l, m := e.Norm(), c.MaxDist[i]+c.give[i]; l > m {
+					c.X[i] = vec3.MulAdd(tgt[i], m/l, e)
 				}
 			}
 			if c.Backstop != nil && !math.IsInf(c.Backstop[i], 1) {
 				nn := c.Normal[i]
-				if depth := vec3.IProd(vec3.SubVV(c.X[i], tgt[i]), nn); depth < -c.Backstop[i] {
-					c.X[i] = vec3.MulAdd(c.X[i], -c.Backstop[i]-depth, nn)
+				b := c.Backstop[i] + c.give[i]
+				if depth := vec3.IProd(vec3.SubVV(c.X[i], tgt[i]), nn); depth < -b {
+					c.X[i] = vec3.MulAdd(c.X[i], -b-depth, nn)
 				}
 			}
 		}
 
 		// Collisions last, so they win.
 		for i := range n {
+			c.contact[i] = false
 			if c.W[i] == 0 {
 				continue
 			}
@@ -234,6 +272,7 @@ func (c *Cloth) Step(dt float64, col Colliders) {
 					nd = vec3.T{0, 1, 0}
 				}
 				c.X[i] = vec3.MulAdd(q, r, nd)
+				c.contact[i] = true
 				// The collider's motion over the substep at the contact.
 				b := capsBefore[k]
 				moved := vec3.SubVV(q, vec3.Lerp(b.P0, b.P1, t))
@@ -246,6 +285,18 @@ func (c *Cloth) Step(dt float64, col Colliders) {
 				}
 				c.X[i] = vec3.MulAdd(c.X[i], -d, p.Normal)
 				c.friction(i, p.Normal, -d, vec3.T{})
+			}
+		}
+
+		// A hold lets go round a contact, so the cloth there can move
+		// away from the collider as a piece.
+		copy(c.free, c.contact)
+		for range releaseRings {
+			copy(c.near, c.free)
+			for _, k := range c.Constraints {
+				if c.near[k.A] || c.near[k.B] {
+					c.free[k.A], c.free[k.B] = true, true
+				}
 			}
 		}
 
