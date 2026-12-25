@@ -31,6 +31,9 @@ type ragdollState struct {
 	grab      *physics.Joint
 	grabPlane v3
 	paused    bool
+	// holds pin the body for -hold; held is how long they have.
+	holds []*physics.Joint
+	held  float64
 }
 
 // startRagdoll drops the body as a ragdoll from its current pose, with a
@@ -46,9 +49,20 @@ func (v *viewer) startRagdoll() error {
 	}
 	w := physics.NewWorld()
 	w.Planes = []physics.Plane{{Normal: vec3.T{0, 1, 0}, Offset: v.ground}}
-	rd.Spawn(w, s.Solve(v.joints, v.pose))
-	rd.Part("chest").Body.Vel = vec3.T{0, 0, -1.2}
+	g := s.Solve(v.joints, v.pose)
+	if v.hold == "ankles" {
+		g = v.flipped(g)
+	}
+	rd.Spawn(w, g)
+	if v.hold != "ankles" {
+		rd.Part("chest").Body.Vel = vec3.T{0, 0, -1.2}
+	}
 	v.rag = &ragdollState{rd: rd, world: w, xf: rd.Transforms()}
+	v.holdBody()
+	if v.skirt != nil && v.hold == "ankles" {
+		v.skirt.ragdoll = true
+		v.placeSkirt(true) // turned over: a jump
+	}
 	v.jig.hop = -1
 	v.grab, v.selected = nil, -1
 	v.floorMesh.visible = true
@@ -74,6 +88,7 @@ func (v *viewer) stepRagdoll(dt float64) {
 	r.acc = min(r.acc+dt, 4*ragdollStep)
 	stepped := false
 	for r.acc >= ragdollStep {
+		v.moveHolds(ragdollStep)
 		r.world.Step(ragdollStep)
 		r.acc -= ragdollStep
 		stepped = true
@@ -89,9 +104,13 @@ func (v *viewer) stepRagdoll(dt float64) {
 func (v *viewer) simulateRagdoll(secs float64) {
 	r := v.rag
 	for range int(math.Round(secs / ragdollStep)) {
+		v.moveHolds(ragdollStep)
 		r.world.Step(ragdollStep)
 		r.xf = r.rd.Transforms()
 		v.stepJiggle(ragdollStep)
+		if v.skirt != nil {
+			v.stepSkirtOnce()
+		}
 	}
 	r.paused = true
 	v.requestMorph()

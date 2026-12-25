@@ -28,8 +28,8 @@ the git history. The examples are `lacedbodice.garment` and
 ## Next
 
 - **Skirts.** A skirt hanging free of the legs needs drape, which the
-  skin-bound pipeline doesn't have: every garment point is a blend of
-  skin points plus a lift along the normal. This is its own design step.
+  skin-bound pipeline doesn't have. Designed and tracked in
+  [skirts.md](skirts.md).
 
 ## Open points
 

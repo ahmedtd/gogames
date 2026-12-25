@@ -107,6 +107,28 @@ func TestSpawnKeepsPose(t *testing.T) {
 	}
 }
 
+// TestCapsules: the posed capsules are where Spawn puts the parts.
+func TestCapsules(t *testing.T) {
+	f := load(t)
+	s := f.model.Skeleton
+	r, err := New(s, f.rest, f.joints, f.lim, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pose := mh.Pose{}
+	f.lim.SetAngles(pose, s.Bone("upperleg01.L"), 60, 0, 0)
+	f.lim.SetAngles(pose, s.Bone("lowerleg01.L"), 70, 0, 0)
+	g := s.Solve(f.joints, pose)
+	got := r.Capsules(g)
+	r.Spawn(physics.NewWorld(), g)
+	for i, p := range r.Parts {
+		want := p.Body.WorldCapsule()
+		if d := max(vec3.SubVV(want.P0, got[i].P0).Norm(), vec3.SubVV(want.P1, got[i].P1).Norm()); d > 1e-9 || want.Radius != got[i].Radius {
+			t.Errorf("%s: capsule %v, spawned at %v", p.Name, got[i], want)
+		}
+	}
+}
+
 func TestFall(t *testing.T) {
 	f := load(t)
 	s := f.model.Skeleton

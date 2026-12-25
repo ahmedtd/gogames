@@ -345,3 +345,20 @@ func (r *Ragdoll) Part(name string) *Part {
 	}
 	return nil
 }
+
+// Capsules are the parts' capsules in the pose g (bone transforms from
+// Skeleton.Solve), without simulating: each part rides its root bone, as
+// Spawn places it. Animated bodies collide cloth with these.
+func (r *Ragdoll) Capsules(g []mh.Affine) []physics.Capsule {
+	out := make([]physics.Capsule, len(r.Parts))
+	for i, p := range r.Parts {
+		root := g[p.Root]
+		c := p.Body.Capsule
+		out[i] = physics.Capsule{
+			P0:     vec3.T(root.Apply(mh.V3(vec3.AddVV(p.center, c.P0)))),
+			P1:     vec3.T(root.Apply(mh.V3(vec3.AddVV(p.center, c.P1)))),
+			Radius: c.Radius,
+		}
+	}
+	return out
+}
