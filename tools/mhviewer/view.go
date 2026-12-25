@@ -3,6 +3,7 @@ package main
 // The View tab, and the actions it shares with the keys.
 
 import (
+	"fmt"
 	"log"
 	"math"
 
@@ -147,6 +148,17 @@ func (v *viewer) viewTab(ui *imui.Context) {
 		ui.SetItemTooltip("H: hop in place, to set the soft tissue going")
 	}
 	ui.EndFlow()
+	if v.simulatedDrapes() {
+		d := &v.drapes
+		ui.Slider("Drape looseness", &d.loose, 0, 1, imui.SliderOpts{
+			Default: 0, Snap: 0.01, Reset: 0,
+			Format: func(x float64) string { return fmt.Sprintf("%.0f%%", 100*x) },
+			Bright: d.loose != 0,
+		})
+		ui.SetItemTooltip("Gameplay's say in how loosely the skirts are held, standing: 0 held near their shapes, 100% free. A ragdoll is free.")
+		ui.TextDisabled(fmt.Sprintf("held %.0f%% loose (turned %.0f%%, jolted %.0f%%)",
+			100*d.hold.Looseness(), 100*d.hold.Turned(), 100*d.hold.Jolted()))
+	}
 
 	ui.SeparatorText("Show")
 	ui.Checkbox("Turntable", &v.spin)

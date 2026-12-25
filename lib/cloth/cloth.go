@@ -89,7 +89,8 @@ type Cloth struct {
 	// and backstop grow to let it be where the collider put it, and its
 	// drive stops, so the hold never pulls it into the body; once it is
 	// clear, the hold closes back at this speed instead of snapping it
-	// back.
+	// back. A max distance the caller narrows (a drape held again after
+	// a fall) closes in at this speed too, from where each particle is.
 	HoldReturn float64
 
 	// contact is whether each particle touched a collider last substep;
@@ -98,6 +99,8 @@ type Cloth struct {
 	contact, free []bool
 	near          []bool
 	give          []float64
+	// lastMax is each particle's max distance last substep.
+	lastMax []float64
 
 	lastTarget   []vec3.T
 	lastCapsules []physics.Capsule
@@ -128,6 +131,9 @@ func (c *Cloth) Step(dt float64, col Colliders) {
 		c.free = make([]bool, n)
 		c.near = make([]bool, n)
 		c.give = make([]float64, n)
+	}
+	if c.MaxDist != nil && c.lastMax == nil {
+		c.lastMax = append([]float64(nil), c.MaxDist...)
 	}
 	if c.lastTarget == nil {
 		c.lastTarget = append([]vec3.T(nil), c.Target...)
@@ -218,6 +224,14 @@ func (c *Cloth) Step(dt float64, col Colliders) {
 				continue
 			}
 			e := vec3.SubVV(c.X[i], tgt[i])
+			if c.MaxDist != nil {
+				if m := c.MaxDist[i]; m < c.lastMax[i] {
+					// Narrowed: give way to where it is, as far as the
+					// hold let it be, and close in from there.
+					c.give[i] = max(c.give[i], min(e.Norm(), c.lastMax[i]+c.give[i])-m)
+				}
+				c.lastMax[i] = c.MaxDist[i]
+			}
 			if c.free[i] {
 				// Give way to where the collider put it.
 				need := 0.0

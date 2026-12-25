@@ -131,8 +131,12 @@ func (v *viewer) toggleJiggle() {
 // captures.
 func (v *viewer) simulateHop(secs float64) {
 	v.jig.hop = 0
-	for range int(math.Round(secs * 60)) {
-		v.stepJiggle(1.0 / 60)
+	for range int(math.Round(secs / ragdollStep)) {
+		v.stepJiggle(ragdollStep)
+		if len(v.drapes.sims) > 0 {
+			v.placeDrapes(ragdollStep)
+			v.stepDrapesOnce()
+		}
 	}
 	v.jig.held = true
 }

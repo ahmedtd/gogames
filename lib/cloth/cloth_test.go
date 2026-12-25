@@ -228,6 +228,42 @@ func TestHold(t *testing.T) {
 	}
 }
 
+// TestHoldNarrowed: a hold narrowed on cloth far from its targets (a
+// drape held again after a fall) closes in at HoldReturn, not at once.
+func TestHoldNarrowed(t *testing.T) {
+	c := Grid(cone(0, 0.15, 0.3, 0.5), true, DefaultGrid)
+	c.Gravity = vec3.T{}
+	off := vec3.T{0.3, 0, 0}
+	// Nothing pinned, so it stays where it is put until held.
+	for i := range c.X {
+		c.W[i] = c.W[len(c.W)-1]
+		c.X[i] = vec3.AddVV(c.X[i], off)
+	}
+	run(c, frame, Colliders{}, nil)
+	far := func() float64 {
+		d := 0.0
+		for i, x := range c.X {
+			d = max(d, vec3.SubVV(x, c.Target[i]).Norm())
+		}
+		return d
+	}
+	start := far()
+	for i := range c.MaxDist {
+		c.MaxDist[i] = 0.02
+	}
+	last := start
+	run(c, 1, Colliders{}, func() {
+		d := far()
+		if d < last-c.HoldReturn*frame-1e-6 {
+			t.Fatalf("the hold closed %.4f m in a frame, from %.3f m", last-d, last)
+		}
+		last = d
+	})
+	if last > 0.02+1e-9 {
+		t.Errorf("after a second the cloth is %.3f m from its targets (started %.3f)", last, start)
+	}
+}
+
 // TestDeterministic: the same inputs give the same result.
 func TestDeterministic(t *testing.T) {
 	var out [2][]vec3.T

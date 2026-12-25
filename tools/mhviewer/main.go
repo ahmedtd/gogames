@@ -608,7 +608,7 @@ func (v *viewer) update(fbW, fbH int, dt float64, in *input.State) (bool, error)
 		v.simulateRagdoll(v.ragdollAt)
 		v.ragdollAt = 0
 	}
-	if v.hopAt > 0 && v.joints != nil && v.pendingPreset < 0 && !v.pending {
+	if v.hopAt > 0 && v.joints != nil && v.pendingPreset < 0 && !v.pending && v.drapesReady() {
 		v.simulateHop(v.hopAt)
 		v.hopAt = 0
 	}

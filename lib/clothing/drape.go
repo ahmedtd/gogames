@@ -1152,10 +1152,10 @@ func (r *DrapeRig) NewCloth(x []mh.V3) *cloth.Cloth {
 	}
 	fit := r.Fitted()
 	for k := range c.X {
-		if i := r.grid(k) / r.Cols; i < fit {
+		if r.grid(k)/r.Cols < fit {
 			c.W[k] = 0
 		} else {
-			c.MaxDist[k], c.Drive[k] = r.Settings.Hold*float64(i-fit+1)/float64(r.Rows-fit), drapeDrive
+			c.MaxDist[k], c.Drive[k], _ = r.hold(k)
 		}
 	}
 	return c

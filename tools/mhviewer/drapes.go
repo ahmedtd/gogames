@@ -6,9 +6,11 @@ package main
 // every frame placed on the posed garment: a skin-bound drape where its
 // skinning puts it, a simulated one stepped by lib/cloth towards that,
 // against the body's ragdoll capsules, spheres round the soft tissue and
-// the floor. Standing, a simulated drape is held near its skinned shape;
-// as a ragdoll it is free. -hold ankles or -hold wrists, with -ragdoll,
-// hangs the body by its ankles or drags it by its wrists.
+// the floor. A simulated drape is held near its skinned shape as loosely
+// as the body's state says (clothing.DrapeHold): held standing, loosened
+// by a hop, free as a ragdoll; the View tab's looseness is gameplay's
+// say. -hold ankles or -hold wrists, with -ragdoll, hangs the body by its
+// ankles or drags it by its wrists.
 
 import (
 	"encoding/binary"
@@ -53,10 +55,8 @@ type drapeSim struct {
 	rest    *clothing.DrapeRest
 	skin    []mh.V3 // the skin at rest, for fitting the garment
 	rel     *clothing.Relaxation
-	// c is the simulated cloth, or nil for a skin-bound drape; maxDist
-	// and drive are its holds, standing.
-	c              *cloth.Cloth
-	maxDist, drive []float64
+	// c is the simulated cloth, or nil for a skin-bound drape.
+	c *cloth.Cloth
 	// x are the particles as drawn; tg their targets this frame.
 	x, tg       []mh.V3
 	fine, fineN []mh.V3
@@ -96,6 +96,10 @@ type drapeState struct {
 	// drapes on their targets next frame.
 	ragdoll, jump bool
 	acc           float64
+	// hold says how loosely the drapes are held; loose is the View
+	// tab's say in it, standing.
+	hold  clothing.DrapeHold
+	loose float64
 }
 
 // drapeKeyNow is what the worn drapes should be built for.
@@ -191,8 +195,6 @@ func (v *viewer) takeDrapes(b drapeBuild) error {
 		r := sim.rig
 		if r.Settings.Simulated {
 			sim.c = r.NewCloth(sim.rest.X)
-			sim.maxDist = append([]float64(nil), sim.c.MaxDist...)
-			sim.drive = append([]float64(nil), sim.c.Drive...)
 		}
 		mats := map[uint16]bool{}
 		for _, m := range r.Fine.Mats {
@@ -246,13 +248,24 @@ func (v *viewer) drapePose() []mh.Affine {
 }
 
 // placeDrapes sets each drape's targets from the body's pose: its top on
-// the garment as posed, the rest skinned from its rest shape.
-func (v *viewer) placeDrapes() {
+// the garment as posed, the rest skinned from its rest shape; and its
+// holds, as loose as the body's state over the last dt seconds says.
+func (v *viewer) placeDrapes(dt float64) {
 	s := &v.drapes
 	if len(s.sims) == 0 {
 		return
 	}
 	xf := v.drapePose()
+	s.hold.Loose = s.loose
+	if v.rag != nil {
+		s.hold.Loose = 1
+	}
+	if s.jump {
+		s.hold.Reset()
+	}
+	sk := v.model.Skeleton
+	root := sk.Bone("root")
+	s.hold.Step(dt, xf[root], v.joints[sk.Bones[root].HeadJoint])
 	var verts, normals []mh.V3
 	var last *clothing.Dressing
 	for _, sim := range s.sims {
@@ -273,19 +286,24 @@ func (v *viewer) placeDrapes() {
 			c.Target[k] = vec3.T(p)
 		}
 		sim.rig.Normals(c.Target, c.Normal)
-		free := v.rag != nil
-		for k := range c.X {
-			if free && k >= sim.rig.Cols {
-				c.MaxDist[k], c.Drive[k] = math.Inf(1), 0
-			} else {
-				c.MaxDist[k], c.Drive[k] = sim.maxDist[k], sim.drive[k]
-			}
-			if s.jump {
+		sim.rig.Hold(c, s.hold.Looseness())
+		if s.jump {
+			for k := range c.X {
 				c.X[k], c.V[k] = c.Target[k], vec3.T{}
 			}
 		}
 	}
 	s.jump = false
+}
+
+// simulatedDrapes reports whether any worn drape is simulated.
+func (v *viewer) simulatedDrapes() bool {
+	for _, sim := range v.drapes.sims {
+		if sim.c != nil {
+			return true
+		}
+	}
+	return false
 }
 
 // stepDrapes advances the simulated drapes by dt in fixed steps of the
@@ -300,10 +318,10 @@ func (v *viewer) stepDrapes(dt float64) {
 		s.ragdoll = v.rag != nil
 		s.jump = s.jump || !s.ragdoll
 	}
-	if v.rag != nil && v.rag.paused && !s.jump {
-		return
+	if (v.rag != nil && v.rag.paused || v.jig.held) && !s.jump {
+		return // held for a capture
 	}
-	v.placeDrapes()
+	v.placeDrapes(dt)
 	s.acc = min(s.acc+dt, 4*ragdollStep)
 	for s.acc >= ragdollStep {
 		v.stepDrapesOnce()

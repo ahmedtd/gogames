@@ -77,6 +77,32 @@ Per particle, each frame:
   down), the skinned shape points the wrong way; the drive fades with how
   far the pelvis has turned, as `lib/jiggle` does, so gravity takes over.
 
+### Gameplay scaling (as built)
+
+`clothing.DrapeHold` follows a body and gives a looseness, 0 (held as
+authored) to 1 (free); `DrapeRig.Hold` sets a drape's cloth's holds from
+it each frame. One serves all a body's drapes. The looseness is the
+greatest of:
+- **Gameplay's say** (`DrapeHold.Loose`): 1 for a ragdoll, a grab, a
+  hang; anything between for a stumble or a hit.
+- **The turn from upright:** the pelvis's up against the world's, none
+  up to 25 degrees, free by 80 (lying down, hung upside down).
+- **A jolt:** the pelvis's acceleration, from 4 m/s² (a walk is under
+  it) to free at 12 (a landing, a fall), or its spin, from 2.5 to 7
+  radians a second (a turn on the spot flares a skirt). Its velocity
+  and spin are smoothed over 50 ms, so a frame's jitter isn't a jolt;
+  after a Reset (the body jumped) its velocity is measured before it
+  counts.
+
+It comes loose at once (30 ms) and tightens over a while (0.6 s), so a
+drape shaken loose swings before it settles back. Each row's own
+looseness l is the looseness at the hem and its fourth power at the first
+free row, so a jolt shakes the hem loose and leaves the top on the hips;
+its max distance grows as 1/(1-l) and its drive fades as 1-l; at 1 every
+row is free. A narrowed hold never snaps the cloth in: `lib/cloth` gives
+way to where each particle is and closes in at `HoldReturn` (0.5 m/s), as
+after a contact.
+
 ## Authoring: drapes
 
 A skirt is one kind of *drape*: cloth hanging from a run of a garment's
@@ -265,7 +291,7 @@ fewer bend constraints are there if it needs to be cheaper.
 7. **Trims, stitches and decorations on drapes.**
 8. **Pleats.**
 9. **Gameplay scaling.** The hold's scale and the drive's fade from the
-   body's state.
+   body's state (done).
 
 ## Limits (expected)
 
@@ -552,3 +578,22 @@ fewer bend constraints are there if it needs to be cheaper.
     16 times finer; its crease marks in the UV view are approximate where
     the panel is split unevenly. Pleats aren't simulated, so they don't
     swing open as real ones do.
+- **Step 9, gameplay scaling: done.** As in "Gameplay scaling" above.
+  - The viewer: a body's drapes follow its root bone; a ragdoll is
+    gameplay's 1, standing the View tab's "Drape looseness" (0 by
+    default), with a readout of the looseness and its turn and jolt
+    parts. A hop (H, `-hop`) now steps the drapes: each landing loosens
+    them to about 40 to 60%, and the hem swings; a fall and a hang are
+    free as before (turned and gameplay both 1).
+  - Tests: standing, leaning 20 degrees, walking (1.3 m/s, a 2 cm bob, a
+    15 degree sway) and turning slowly are held; bent 50 degrees is
+    about 30% loose; lying and hung are free; falling is about 80% loose,
+    spinning at 8 rad/s free. Let go by gameplay it is free at once,
+    still 70% loose 0.1 s after, and held 3 s later; a Reset and a jump
+    elsewhere isn't a jolt. The rig's holds scale as above, the hem by
+    the looseness, the rows above less. A hold narrowed on cloth 30 cm
+    off its targets closes in no faster than `HoldReturn`.
+  - Left for later: at a hop's landing the skirt's top rides over the
+    band's frill (it did before, held as authored); the thresholds are
+    first guesses, untuned against real animations, which the viewer
+    doesn't have (only poses, the hop and the ragdoll).
