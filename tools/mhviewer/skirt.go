@@ -19,8 +19,8 @@ import (
 
 // The skirt's grid, and its shape at rest.
 const (
-	skirtCols = 16
-	skirtRows = 7 // the waistband and 6 below
+	skirtCols = 24
+	skirtRows = 9 // the waistband and 8 below
 	// skirtWaist is the waistband's height above the hip joints;
 	// skirtLength how far the skirt runs down from it, and skirtFlare how
 	// much wider the hem is than the waist.
@@ -32,7 +32,23 @@ const (
 	// back (per second).
 	skirtHold  = 0.1
 	skirtDrive = 3
+	// skirtSoftWeight is the least weight a soft-tissue bone has on the
+	// skin its sphere is fitted to.
+	skirtSoftWeight = 0.3
+	// skirtGluteScale shrinks the buttocks' spheres: fitted whole, they
+	// stand out past the skin round the buttocks' sides and push the
+	// skirt out there.
+	skirtGluteScale = 0.85
 )
+
+// skirtSpec is the skirt's cloth: the default light cotton. Its particles
+// stay 3 cm: smaller, the cloth follows the body's capsules closely enough
+// to show where they fall short of the skin.
+var skirtSpec = func() cloth.GridSpec {
+	s := cloth.DefaultGrid
+	s.Radius = 0.03
+	return s
+}()
 
 var skirtMaterial = material{tint: [4]float32{0.45, 0.02, 0.025, 1}, wrap: 0.3, spec: 0.05, shininess: 10}
 
@@ -41,6 +57,9 @@ type skirtState struct {
 	rd     *ragdoll.Ragdoll // for the animated body's capsules
 	gen    int              // the rest skin it was built for
 	pelvis int              // the bone it rides
+	// soft are spheres round the breasts and buttocks, which the
+	// ragdoll's capsules leave out: each rides its bone.
+	soft []softSphere
 	// rest and restN are the particles' rest shape and normals.
 	rest, restN []vec3.T
 	ragdoll     bool // simulated with a ragdoll last step
@@ -94,7 +113,7 @@ func (v *viewer) buildSkirt() {
 		}
 		return best
 	}
-	spec := cloth.DefaultGrid
+	spec := skirtSpec
 	rows := make([][]vec3.T, skirtRows)
 	top := make([]float64, skirtCols)
 	for j := range skirtCols {
@@ -115,6 +134,7 @@ func (v *viewer) buildSkirt() {
 	}
 	c := cloth.Grid(rows, true, spec)
 	k := &skirtState{c: c, rd: rd, gen: v.restGen, pelvis: rd.Part("pelvis").Root}
+	k.soft = v.softSpheres()
 	k.rest = append([]vec3.T(nil), c.X...)
 	k.restN = append([]vec3.T(nil), c.Normal...)
 	v.skirt = k
@@ -158,18 +178,102 @@ func (v *viewer) placeSkirt(jump bool) {
 	}
 }
 
-// skirtColliders are the body's capsules, simulated or animated, and the
-// floor.
+// skirtColliders are the body's capsules, posed as it is (animated or
+// simulated), and the floor.
 func (v *viewer) skirtColliders() cloth.Colliders {
-	col := cloth.Colliders{Planes: []physics.Plane{{Normal: vec3.T{0, 1, 0}, Offset: v.ground}}}
-	if v.rag != nil {
-		for _, p := range v.rag.rd.Parts {
-			col.Capsules = append(col.Capsules, p.Body.WorldCapsule())
-		}
-	} else {
-		col.Capsules = v.skirt.rd.Capsules(v.skirtPose())
+	g := v.skirtPose()
+	caps := v.skirt.rd.Capsules(g)
+	for _, sp := range v.skirt.soft {
+		p := vec3.T(g[sp.bone].Apply(mh.V3(sp.center)))
+		caps = append(caps, physics.Capsule{P0: p, P1: p, Radius: sp.radius})
 	}
-	return col
+	return cloth.Colliders{
+		Capsules: caps,
+		Planes:   []physics.Plane{{Normal: vec3.T{0, 1, 0}, Offset: v.ground}},
+	}
+}
+
+// softSphere is a sphere round the skin a soft-tissue bone moves, at
+// rest.
+type softSphere struct {
+	bone   int
+	center vec3.T
+	radius float64
+}
+
+// softSpheres fits a sphere to each breast and buttock, by least squares
+// to the skin the bone moves (its weight at least skirtSoftWeight): that
+// skin is a cap of the tissue's round.
+func (v *viewer) softSpheres() []softSphere {
+	s := v.model.Skeleton
+	var out []softSphere
+	for _, t := range []struct {
+		name  string
+		scale float64
+	}{{"breast.L", 1}, {"breast.R", 1}, {"glute.L", skirtGluteScale}, {"glute.R", skirtGluteScale}} {
+		b := s.Bone(t.name)
+		if b < 0 {
+			continue
+		}
+		var pts []vec3.T
+		for vi, ws := range s.Weights[:min(len(s.Weights), v.model.BodyVerts)] {
+			for _, w := range ws {
+				if int(w.Bone) == b && w.Weight >= skirtSoftWeight {
+					pts = append(pts, vec3.T(v.rest[vi]))
+				}
+			}
+		}
+		if c, r, ok := fitSphere(pts); ok && r < 0.2 {
+			out = append(out, softSphere{bone: b, center: c, radius: r * t.scale})
+		}
+	}
+	return out
+}
+
+// fitSphere is the least-squares sphere through pts: |p|^2 = 2 c.p + k,
+// with r^2 = k + |c|^2.
+func fitSphere(pts []vec3.T) (vec3.T, float64, bool) {
+	if len(pts) < 4 {
+		return vec3.T{}, 0, false
+	}
+	// Normal equations for x = (cx, cy, cz, k), rows (2p, 1), right side |p|^2.
+	var a [4][5]float64
+	for _, p := range pts {
+		row := [4]float64{2 * p[0], 2 * p[1], 2 * p[2], 1}
+		rhs := p.NormSquared()
+		for i := range 4 {
+			for j := range 4 {
+				a[i][j] += row[i] * row[j]
+			}
+			a[i][4] += row[i] * rhs
+		}
+	}
+	for col := range 4 {
+		piv := col
+		for r := col + 1; r < 4; r++ {
+			if math.Abs(a[r][col]) > math.Abs(a[piv][col]) {
+				piv = r
+			}
+		}
+		a[col], a[piv] = a[piv], a[col]
+		if math.Abs(a[col][col]) < 1e-15 {
+			return vec3.T{}, 0, false
+		}
+		for r := range 4 {
+			if r != col {
+				f := a[r][col] / a[col][col]
+				for j := col; j < 5; j++ {
+					a[r][j] -= f * a[col][j]
+				}
+			}
+		}
+	}
+	c := vec3.T{a[0][4] / a[0][0], a[1][4] / a[1][1], a[2][4] / a[2][2]}
+	r2 := a[3][4]/a[3][3] + c.NormSquared()
+	if r2 <= 0 {
+		return vec3.T{}, 0, false
+	}
+	return c, math.Sqrt(r2), true
 }
 
 // stepSkirt advances the skirt by dt in fixed steps of the ragdoll's.

@@ -163,9 +163,30 @@ fewer bend constraints are there if it needs to be cheaper.
     120 degrees) tore in four directions held, and now in none. A tear
     while dragging a ragdoll's leg, with the skirt free, isn't
     reproduced yet: free skirts didn't tear in these sweeps.
-  - Seen: the breasts poke through a flipped skirt, as the ragdoll has no
-    colliders for them (its chest capsule fits the ribcage); spheres on
-    the breast bones would fix it. The coarse grid draws faceted; the
+  - **Grid 24 by 9** (was 16 by 7): the waistband and 8 rows, hem
+    particles about 8.5 cm apart. A hung skirt now folds, and a walking
+    hem moves like cloth; standing looks the same. A frame costs about
+    0.8 ms on one core (16 by 7: 0.33 ms), more than the particles alone
+    explain: the holds' release passes over every constraint twice a
+    substep, which can be trimmed.
+  - **Particles stay 3 cm.** At 2.2 cm, the cloth followed the body's
+    capsules closely enough to show where they fall short of the skin:
+    hips and buttocks showed through in a kneeling fall.
+  - **Soft-tissue spheres.** The ragdoll's capsules leave out the breasts
+    and buttocks, and its capsules round only 60% of the skin. Wider
+    capsules (95%) were worse: the shallow pelvis's capsule bulged past
+    the belly and the fallen skirt rode up. A backstop on the hip rows,
+    riding the pelvis, didn't help either: fallen and kneeling, the
+    buttocks move with the thighs. A sphere riding each breast and
+    buttock bone does: fitted by least squares to the skin the bone
+    moves (its weight at least 0.3), as that skin is a cap of the
+    tissue's round (breasts 5 cm, buttocks 10 cm on the default female).
+    Fitted whole, the buttocks' spheres stand out past the skin at their
+    sides and push the skirt out there, so they are shrunk to 0.85 of
+    that (at 0.8 the skin shows through a fall again).
+    The fall no longer shows skin through the cloth. Hung upside down,
+    the skirt drapes on the arms where they stick out past it.
+  - The grid draws faceted; the
     garment binding (step 3) puts a fine mesh on it. Standing, the cone
     holds its flare like a stiff petticoat; a softer squeeze or a rest
     shape draped offline would hang better.
