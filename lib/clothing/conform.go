@@ -44,13 +44,16 @@ type Garment struct {
 
 	// Stitches are the pattern's stitched edges; Decor its decorations;
 	// Trimmed its trimmed edges, in Trims; Gathered its gathered edges,
-	// in Gathers; Laces its lacings. Dress draws them.
+	// in Gathers; Draped its draped edges, in Drapes; Laces its lacings.
+	// Dress draws them.
 	Stitches []Stitch
 	Decor    []Decoration
 	Trims    []Trim
 	Trimmed  []TrimSeg
 	Gathers  []Gather
 	Gathered []GatherSeg
+	Drapes   []Drape
+	Draped   []DrapeSeg
 	Laces    []Lacing
 
 	// Stats describe the cut.
@@ -399,11 +402,13 @@ func Conform(p *Pattern, s *Surface) (*Garment, error) {
 	}
 	g.Trims = slices.Clone(p.Trims)
 	g.Gathers = slices.Clone(p.Gathers)
+	g.Drapes = slices.Clone(p.Drapes)
 	g.Laces = slices.Clone(p.Laces)
 	for _, pc := range p.Pieces {
 		g.Decor = append(g.Decor, pc.Decor...)
 		g.Trimmed = append(g.Trimmed, pieceTrims(&pc)...)
 		g.Gathered = append(g.Gathered, pieceGathers(&pc)...)
+		g.Draped = append(g.Draped, pieceDrapes(&pc)...)
 	}
 	seen := map[[2]int32]bool{}
 	for _, t := range f.tris {

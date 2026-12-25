@@ -32,6 +32,8 @@ type MaterialSpec struct {
 	// Gather is how the material folds where it is gathered; a zero
 	// Pitch can't be gathered.
 	Gather GatherSpec
+	// Drape is how it hangs as a drape's cloth.
+	Drape DrapeSpec
 }
 
 // GatherSpec is how a material folds when gathered: folds about Pitch
@@ -69,7 +71,8 @@ var materials = map[string]MaterialSpec{
 		Relax:  RelaxSpec{Tension: 0.8, Bend: 0.04, MaxStretch: 1.25, MaxLift: 0.04, Offset: 0.0015, Bridge: 0.02, Loft: 12},
 		Stitch: StitchSpec{Width: 0.0006, Length: 0.002, Gap: 0.001, Inset: 0.003, Tone: 0.8},
 		Ridge:  RidgeSpec{Height: 0.0005, Width: 0.002},
-		Gather: GatherSpec{Pitch: 0.012, Vary: 0.4}},
+		Gather: GatherSpec{Pitch: 0.012, Vary: 0.4},
+		Drape:  DrapeSpec{Density: 0.45, Shear: 1e-3, Bend: 0.5, Squeeze: 0.2}},
 	// Body paint pieces are a satin red; strokes have their own colour.
 	BodyPaint: {Name: BodyPaint, Color: [3]float64{0.42, 0.025, 0.03}, Gloss: 0.4},
 	// Nylon is a taut membrane with no stiffness: a flat sheet across
@@ -78,14 +81,16 @@ var materials = map[string]MaterialSpec{
 	Nylon: {Name: Nylon, Geometry: true, Sheer: 0.5, Color: [3]float64{0.02, 0.02, 0.025},
 		Relax:  RelaxSpec{Tension: 1, MaxStretch: 1.05, MaxLift: 0.05, Offset: 0.0015},
 		Stitch: StitchSpec{Color: [3]float64{0.1, 0.1, 0.11}, Width: 0.0008, Length: 0.003, Gap: 0.0015, Inset: 0.003},
-		Ridge:  RidgeSpec{Height: 0.0005, Width: 0.002}},
+		Ridge:  RidgeSpec{Height: 0.0005, Width: 0.002},
+		Drape:  DrapeSpec{Density: 0.25, Shear: 2e-3, Bend: 1, Squeeze: 0.4}},
 	// Leather hardly stretches and resists bending: a smooth curved
 	// plate. Its saddle stitching is a contrasting waxed thread.
 	Leather: {Name: Leather, Geometry: true, Opaque: true, Color: [3]float64{0.16, 0.07, 0.03},
 		Relax:     RelaxSpec{Tension: 0.5, Bend: 0.15, MaxStretch: 1.01, MaxLift: 0.04, Offset: 0.002, Bridge: 0.01},
 		Thickness: 0.0025,
 		Stitch:    StitchSpec{Color: [3]float64{0.62, 0.5, 0.32}, Width: 0.0012, Length: 0.004, Gap: 0.002, Inset: 0.004},
-		Ridge:     RidgeSpec{Height: 0.001, Width: 0.003}},
+		Ridge:     RidgeSpec{Height: 0.001, Width: 0.003},
+		Drape:     DrapeSpec{Density: 1, Shear: 2e-4, Bend: 0.05, Squeeze: 0.03}},
 	// Canvas is a heavy woven cotton, as in a dirndl's bodice and skirt:
 	// it hardly stretches and is fairly stiff, though less than leather,
 	// and is matte. Its stitches are thread dyed a shade darker.
@@ -93,7 +98,8 @@ var materials = map[string]MaterialSpec{
 		Relax:     RelaxSpec{Tension: 0.6, Bend: 0.08, MaxStretch: 1.02, MaxLift: 0.04, Offset: 0.0015, Bridge: 0.008},
 		Thickness: 0.0012,
 		Stitch:    StitchSpec{Width: 0.0007, Length: 0.0025, Gap: 0.0012, Inset: 0.003, Tone: 0.6},
-		Ridge:     RidgeSpec{Height: 0.0008, Width: 0.0025}},
+		Ridge:     RidgeSpec{Height: 0.0008, Width: 0.0025},
+		Drape:     DrapeSpec{Density: 0.7, Shear: 5e-4, Bend: 0.15, Squeeze: 0.08}},
 }
 
 // MaterialKind returns the spec of a material kind, in its usual colour.

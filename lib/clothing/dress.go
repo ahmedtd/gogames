@@ -60,11 +60,15 @@ type DressPart struct {
 // Dressing is everything drawn for a garment: each geometry material
 // (extruded if it is thick, with its seam ridges), then the thread of each
 // material's stitches, then each trim, then the decorations by kind and
-// the eyelets' holes, then each lacing.
+// the eyelets' holes, then each lacing. Drapes are drawn on their own
+// (DrapeRig).
 type Dressing struct {
 	Parts []DressPart
+	// Drapes are the garment's drapes, one rig for each run of edges.
+	Drapes []DrapeRig
 	// Skipped counts decorations that are not on the garment or are of an
-	// unknown kind, and lacing spans with an end off the garment.
+	// unknown kind, lacing spans with an end off the garment, and drape
+	// runs too short or of a material that can't be draped.
 	Skipped int
 	// Lift is how far gathers move each garment vertex out (Displace),
 	// or nil.
@@ -330,6 +334,14 @@ func (g *Garment) Dress() *Dressing {
 			if len(p.Faces) > 0 {
 				d.Parts = append(d.Parts, p)
 			}
+		}
+	}
+	if len(g.Draped) > 0 {
+		b.restPose(d)
+		for di := range g.Drapes {
+			rigs, skipped := b.drapes(uint16(di))
+			d.Drapes = append(d.Drapes, rigs...)
+			d.Skipped += skipped
 		}
 	}
 	return d

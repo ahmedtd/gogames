@@ -299,3 +299,64 @@ fewer bend constraints are there if it needs to be cheaper.
     materials and gathers remapped. There is no tool to set them yet (step
     5).
   - Format version 6: the drapes in the metadata, `piece.i.draped` [d, 3].
+- **Step 4, compiling drapes: done in `lib/clothing` (drape.go); not yet
+  in the viewer.**
+  - `Conform` keeps draped edges as UV segments (`Garment.Draped`,
+    `DrapeSeg`), marked border or line.
+  - `Dress` joins each drape's segments into runs (`Dressing.Drapes`, a
+    `DrapeRig` each): chains that meet in UV, followed over the garment
+    in 2 mm steps, and joined where their ends meet on the body (within 2
+    cm), which carries a run across the UV seam at the spine; a run whose
+    ends meet is closed. Too short a run, or a material with no
+    `DrapeSpec`, counts in `Dressing.Skipped`. The rig is the same on
+    every body:
+    - the grid: columns from the run's length and the spacing (at the
+      mean of the top's and the hem's widths), rows from the length;
+    - the attach points (`Point`s, row 0) evenly along the run: on a
+      border sewn 1 cm in under the piece, on a line on top of the cloth;
+      the grid faces the way the body does there;
+    - the panel: a fan, its columns straight out from a centre, its
+      width from the run's length times the gather's fullness at the top
+      to the flare times that at the hem; the cloth's rest lengths come
+      from it;
+    - the fine mesh: each grid cell split to about 1.25 cm, bound to the
+      grid by a fractional row and column and placed by Catmull-Rom
+      through the particles (`FineVerts`, `FineNormals`), so it is smooth
+      where the grid is coarse; its UVs are its panel place, in metres.
+  - `DrapeRig.Rest` (or `Dressing.RestDrapes`) hangs it on one body in
+    the rest pose, in about 0.3 s: a starting shape down from the attach
+    points, row by row, each row pushed out of the body (looking up to 15
+    cm in), then 2 s of `lib/cloth` under gravity, kept its clearance off
+    the skin (3 cm simulated, 4 mm skin-bound). The skin is found as its
+    nearest vertex, then the closest point on that vertex's triangles.
+    - **Ease from the body.** A panel widening evenly from the waist is
+      narrower than the hips plus the clearance: rigid rings squeezed
+      and slid up the body to the waist, and the hem rose above it. Real
+      skirts are cut to the hips with darts and ease; here the cloth's
+      rest lengths are the panel's, or the rest shape's where those are
+      longer (`NewCloth`). The texture (panel UVs) doesn't see the ease.
+    - Each particle is skinned as its attach point is, blending to the
+      nearest skin's bone weights as it lies within 5 cm of its
+      clearance, smoothed over the grid in three passes (so neighbours on
+      either thigh don't pull apart), at most four bones.
+    - `Targets` skins it by a pose: the targets a simulated drape is held
+      near, or a skin-bound drape's place. `NewCloth` makes the runtime
+      cloth with the hold growing down the rows and the drive at 3/s.
+  - Material `DrapeSpec`s (starting values, untuned): cotton 0.45 kg/m²
+    (as the prototype), nylon 0.25 and softer, canvas 0.7 and leather 1
+    and stiffer.
+  - Tests: a waistband with its lower edge draped is one closed run round
+    the waist, about a metre, facing out, the panel as wide as the run at
+    the top and 1.6 times it at the hem. Hung at rest (simulated,
+    skin-bound, gathered): it hangs from the waist, at least 60% of its
+    length, wider at the hem, nothing touching the skin and all but a
+    few particles (in creases) at their clearance; a skin-bound one lies
+    close to the hips; the rest pose skins to the rest shape, a moved
+    body moves it; the fine mesh passes through the particles, its seam
+    closed, its normals out. An apron (the band's front half) is open; a
+    peplum on a line across the band hangs from the line.
+  - Left for later: the gather's folds shaded into the top of the fine
+    mesh, as gathered pieces have; a closed rig's seam has duplicate fine
+    vertices for its UVs, smoothed in `FineNormals`; the fine mesh
+    doesn't yet sit inside the clearance, and isn't two-sided (seen from
+    inside when hung).
