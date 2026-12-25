@@ -171,6 +171,10 @@ type Context struct {
 	windows []*window
 	scrolls map[ID]*scrollState
 	tabs    map[ID]int
+	// treeOpen is each tree node's open state; treeIndent the indents
+	// of the open nodes being drawn.
+	treeOpen   map[ID]bool
+	treeIndent []float32
 
 	last  Item // the last item laid out
 	items []Item
@@ -178,7 +182,7 @@ type Context struct {
 
 // New makes a context drawing text with fc.
 func New(fc FontConfig) (*Context, error) {
-	c := &Context{Style: DefaultStyle(), fontCfg: fc, scrolls: map[ID]*scrollState{}, tabs: map[ID]int{}}
+	c := &Context{Style: DefaultStyle(), fontCfg: fc, scrolls: map[ID]*scrollState{}, tabs: map[ID]int{}, treeOpen: map[ID]bool{}}
 	c.dl = &c.lists[0]
 	for i := range c.keyHeld {
 		c.keyHeld[i] = -1
@@ -234,6 +238,7 @@ func (c *Context) NewFrame(in Input, w, h float32) {
 		panic("imui: NewFrame before EndFrame")
 	}
 	c.inFrame = true
+	c.treeIndent = c.treeIndent[:0]
 	c.prevDown = c.in.Down
 	c.in = in
 	for i := range c.in.Down {

@@ -60,7 +60,7 @@ func main() {
 	height := flag.Int("height", 900, "window height")
 	var o options
 	flag.StringVar(&o.set, "set", "", "initial modifier values, as id=value,id=value (ids as in the slider JSON, e.g. macrodetails/Age)")
-	flag.StringVar(&o.tab, "tab", "", "initial panel tab")
+	flag.StringVar(&o.mode, "mode", "", "initial panel mode: bodyparams, pose, view or garment")
 	flag.Float64Var(&o.yaw, "yaw", 0, "initial camera yaw in degrees (90 shows the body's left side)")
 	flag.Float64Var(&o.pitch, "pitch", 0, "initial camera pitch in degrees, looking down (0: nearly level)")
 	flag.BoolVar(&o.male, "male", false, "start from the male preset")
@@ -161,12 +161,18 @@ type viewer struct {
 	useLimits     bool
 	ground        float64
 	showBones     bool
-	shown         []int
-	limbs         map[string]mh.Limb
-	grab          *boneGrab
-	selected      int // bone, or -1
-	boneMesh      *gpuMesh
-	selMesh       *gpuMesh
+	// skel is the Pose mode's skeleton tree (posemode.go).
+	skel skeletonState
+	// lastMode is the mode before the Garment mode (for C);
+	// bonesForPose is set when the Pose mode showed the bones.
+	lastMode     viewMode
+	bonesForPose bool
+	shown        []int
+	limbs        map[string]mh.Limb
+	grab         *boneGrab
+	selected     int // bone, or -1
+	boneMesh     *gpuMesh
+	selMesh      *gpuMesh
 
 	// The ragdoll (see ragdoll.go); rest is the rest body it is fitted to.
 	rest []mh.V3
@@ -196,7 +202,7 @@ type viewer struct {
 }
 
 type options struct {
-	set, tab, capture, eyes, skin, texture, pose    string
+	set, mode, capture, eyes, skin, texture, pose   string
 	garments, edit, uvFocus                         string
 	yaw, pitch, uiScale, dist, lookAt, ragdoll, hop float64
 	male, bones, noJiggle, construct, panel         bool
@@ -325,17 +331,23 @@ func run(dataDir string, width, height int, o options) error {
 	if v.ui, err = newUI(); err != nil {
 		return err
 	}
-	v.panel.addTop("Clothing", v.clothingTab)
-	v.panel.addTop("View", v.viewTab)
+	v.panel.bodyTop = v.bodyTop
+	v.panel.modeUI[modePose] = v.poseMode
+	v.panel.modeUI[modeView] = v.viewMode
+	v.panel.modeUI[modeGarment] = v.garmentMode
+	v.panel.onMode = v.changeMode
 	if err := parseSettings(v.panel, v.vals, o.set); err != nil {
 		return err
 	}
-	if o.tab != "" {
-		i := slices.Index(v.panel.tabs, o.tab)
-		if i < 0 {
-			return fmt.Errorf("no tab %q; tabs are %q", o.tab, v.panel.tabs)
+	if o.mode != "" {
+		m, ok := modeByName(o.mode)
+		if !ok {
+			return fmt.Errorf("no mode %q; modes are %q", o.mode, modeNames)
 		}
-		v.panel.tab = i
+		v.panel.mode = m
+		if m == modePose && !o.bones {
+			v.showBones = true
+		}
 	}
 	v.yaw0 = o.yaw * math.Pi / 180
 	v.pitch0 = o.pitch * math.Pi / 180
@@ -375,6 +387,7 @@ func run(dataDir string, width, height int, o options) error {
 			return err
 		}
 		v.con.on = true
+		v.panel.mode = modeGarment
 		if o.uvFocus != "" {
 			var u, w, z float64
 			if _, err := fmt.Sscanf(o.uvFocus, "%g,%g,%g", &u, &w, &z); err != nil {
@@ -411,6 +424,9 @@ func run(dataDir string, width, height int, o options) error {
 }
 
 func (v *viewer) requestMorph() {
+	if v.morph == nil {
+		return // a viewer without a body (tests)
+	}
 	v.morph.request(v.vals, v.pose, v.boneTransforms())
 	v.morphTime = time.Now()
 	v.pending = true
@@ -502,7 +518,8 @@ func (v *viewer) buildUI(fbW, fbH int, in *input.State) {
 	}
 	pw := float32(v.panelW)
 	before := copyValues(v.vals)
-	if v.panel.draw(v.ui, imui.Rect{X0: float32(fbW) - pw, Y0: 0, X1: float32(fbW), Y1: float32(fbH)}, v.infoLines(), v.vals, v.baseline) &&
+	status, keys := v.infoLines()
+	if v.panel.draw(v.ui, imui.Rect{X0: float32(fbW) - pw, Y0: 0, X1: float32(fbW), Y1: float32(fbH)}, status, keys, v.vals, v.baseline) &&
 		bodyChanged(before, v.vals) {
 		v.requestMorph()
 	}
@@ -529,7 +546,6 @@ func (v *viewer) update(fbW, fbH int, dt float64, in *input.State) (bool, error)
 		return false, err
 	}
 	v.dt = dt
-	v.syncMaterialTab()
 	if err := v.syncUV(fbW, fbH); err != nil {
 		return false, err
 	}
@@ -644,41 +660,48 @@ func (v *viewer) update(fbW, fbH int, dt float64, in *input.State) (bool, error)
 	return true, nil
 }
 
-func (v *viewer) infoLines() []string {
-	if v.con.on && v.con.ed != nil {
-		return v.con.ed.statusLines(v.con.status)
+// infoLines are the panel's status lines and the mode's key help.
+func (v *viewer) infoLines() (status, keys []string) {
+	if v.panel.mode == modeGarment && v.con.ed != nil {
+		return []string{v.con.status}, nil // the editor's help is in the mode
 	}
-	status := fmt.Sprintf("%d targets active, morph %.0f ms", v.targets, v.morphDur.Seconds()*1000)
+	st := fmt.Sprintf("%d targets active, morph %.0f ms", v.targets, v.morphDur.Seconds()*1000)
 	if v.pending {
-		status = "morphing..."
+		st = "morphing..."
 	}
 	if v.morphErr != nil {
-		status = "error: " + v.morphErr.Error()
+		st = "error: " + v.morphErr.Error()
 	}
 	if l, t := v.morph.loaded.Load(), v.morph.total.Load(); t > 0 && l < t {
-		status += fmt.Sprintf(", loading %d/%d", l, t)
+		st += fmt.Sprintf(", loading %d/%d", l, t)
 	}
 	preset := "female"
 	if v.baseline["macrodetails/Gender"] == 1 {
 		preset = "male"
 	}
-	lines := []string{
+	status = []string{
 		fmt.Sprintf("Height %.1f cm  %s preset  UI x%.2g", 100*v.bodyHeight, preset, v.ui.Scale()),
-		status,
-		"L-drag orbit  R-drag up/down  wheel zoom",
-		"R reset  F/M preset  1/3/7 views",
-		"Space spin  E eyes  K skin  J jiggle " + onOff(!v.jig.off) + "  H hop",
-		"B bones  P pose  O rest pose  L limits  G ragdoll",
-		v.skinLine(),
+		st,
 		v.poseLine(),
 	}
-	if w := v.wear; len(w.patterns) > 0 {
-		lines = append(lines, fmt.Sprintf("W garments %s: %s (%d skin tris hidden)",
-			onOff(w.worn), strings.Join(w.names(), ", "), w.coveredCount(v.skin)))
-	} else {
-		lines = append(lines, "W garments (none)  C construction mode")
+	keys = []string{
+		"View:",
+		"  L-drag orbit  R-drag up/down  wheel zoom",
+		"  1/3/7 front, side and back  Space turntable  E eyes",
+		"Body:",
+		"  R reset sliders  F/M female or male preset  K next skin",
+		"Pose:",
+		"  B bones  P next pose  O rest pose  L joint limits",
+		"  J soft tissue " + onOff(!v.jig.off) + "  H hop  G ragdoll",
+		"Garments:",
+		"  W garments on and off  C the Garment mode",
+		v.skinLine(),
 	}
-	return lines
+	if w := v.wear; len(w.patterns) > 0 {
+		keys = append(keys, fmt.Sprintf("garments %s: %s (%d skin tris hidden)",
+			onOff(w.worn), strings.Join(w.names(), ", "), w.coveredCount(v.skin)))
+	}
+	return status, keys
 }
 
 func (v *viewer) poseLine() string {
@@ -797,7 +820,7 @@ func (v *viewer) handleInput(in *input.State, scale float32, fbW, fbH int, dt fl
 	}
 	switch {
 	case kb.JustPressed(input.KeyC):
-		v.toggleConstruct()
+		v.toggleGarmentMode()
 	case kb.JustPressed(input.KeyR):
 		v.resetSliders()
 	case kb.JustPressed(input.KeyF):

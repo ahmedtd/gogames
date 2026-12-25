@@ -42,28 +42,68 @@ type row struct {
 	mod    *mh.Modifier // nil for a header
 }
 
-// panel is the slider panel at the window's right: tabs of sliders in
-// sections, under the viewer's status lines.
+// viewMode is the panel's top-level mode, chosen by the buttons at its
+// top (docs/viewer-ui.md).
+type viewMode int
+
+const (
+	modeBody viewMode = iota
+	modePose
+	modeView
+	modeGarment
+	numModes
+)
+
+var modeNames = [numModes]string{"BodyParams", "Pose", "View", "Garment"}
+
+// modeByName finds a mode by its name, any case; "body" is BodyParams.
+func modeByName(s string) (viewMode, bool) {
+	for m, n := range modeNames {
+		if strings.EqualFold(s, n) {
+			return viewMode(m), true
+		}
+	}
+	if strings.EqualFold(s, "body") {
+		return modeBody, true
+	}
+	return 0, false
+}
+
+// panel is the tool panel at the window's right: the mode buttons, a
+// status line, and the mode's content.
 //
-// Sliders are MakeHuman modifiers, plus extra sliders the viewer adds
-// (shaped as modifiers too) whose values sit in the same Values under
-// their own IDs. A tab can also have other widgets above its sliders
-// (addTop).
+// BodyParams is a tree of the sliders, in groups and sections. Sliders
+// are MakeHuman modifiers, plus extra sliders the viewer adds (shaped as
+// modifiers too) whose values sit in the same Values under their own
+// IDs. The other modes draw what the viewer gives them (modeUI).
 type panel struct {
 	mods  *mh.Modifiers
 	extra []mh.Modifier
-	tabs  []string
-	tab   int
-	rows  map[string][]row
-	top   map[string]func(*imui.Context)
+	// groups are the sliders' groups (a modifier's Tab), in order, and
+	// rows each group's sections and sliders.
+	groups []string
+	rows   map[string][]row
+	// groupTop draws widgets at the top of a group, above its sliders;
+	// bodyTop at the top of BodyParams.
+	groupTop map[string]func(*imui.Context)
+	bodyTop  func(*imui.Context)
+
+	mode   viewMode
+	modeUI [numModes]func(*imui.Context)
+	// onMode is called when a mode button changes the mode.
+	onMode func(from, to viewMode)
 }
 
+// bodyGroup reports whether a slider group is shown in BodyParams: the
+// clothing settings are the Garment mode's.
+func bodyGroup(g string) bool { return g != "Clothing" }
+
 func newPanel(mods *mh.Modifiers, extra []mh.Modifier) *panel {
-	p := &panel{mods: mods, extra: extra, rows: map[string][]row{}, top: map[string]func(*imui.Context){}}
+	p := &panel{mods: mods, extra: extra, rows: map[string][]row{}, groupTop: map[string]func(*imui.Context){}}
 	lastSection := map[string]string{}
 	for _, m := range p.all() {
 		if _, ok := p.rows[m.Tab]; !ok {
-			p.tabs = append(p.tabs, m.Tab)
+			p.groups = append(p.groups, m.Tab)
 		}
 		if lastSection[m.Tab] != m.Section || len(p.rows[m.Tab]) == 0 {
 			p.rows[m.Tab] = append(p.rows[m.Tab], row{header: capitalize(m.Section)})
@@ -72,15 +112,6 @@ func newPanel(mods *mh.Modifiers, extra []mh.Modifier) *panel {
 		p.rows[m.Tab] = append(p.rows[m.Tab], row{mod: m})
 	}
 	return p
-}
-
-// addTop draws f at the top of a tab, above its sliders.
-func (p *panel) addTop(tab string, f func(*imui.Context)) {
-	if _, ok := p.rows[tab]; !ok {
-		p.tabs = append(p.tabs, tab)
-		p.rows[tab] = nil
-	}
-	p.top[tab] = f
 }
 
 // all returns every slider: the modifiers, then the extras.
@@ -111,6 +142,10 @@ func capitalize(s string) string {
 	return strings.ToUpper(s[:1]) + s[1:]
 }
 
+// treeDepth is how deep, in tree levels, BodyParams' sliders sit; the
+// panel is widened for it.
+const treeDepth = 2
+
 // panelGeom is the panel's columns at ui's scale, in pixels.
 type panelGeom struct{ label, value, width float32 }
 
@@ -121,7 +156,7 @@ func geom(ui *imui.Context) panelGeom {
 	return panelGeom{
 		label: label,
 		value: value,
-		width: 2*ui.Px(ui.Style.WindowPadding) + label + 2*gap + ui.Px(120) + value,
+		width: 2*ui.Px(ui.Style.WindowPadding) + label + 2*gap + ui.Px(120) + value + treeDepth*ui.FrameHeight(),
 	}
 }
 
@@ -137,71 +172,141 @@ func baseValue(m *mh.Modifier, baseline mh.Values) float64 {
 	return m.Default
 }
 
-// draw lays out the panel in r, with the info lines above the sliders,
-// and reports whether a slider changed vals.
-func (p *panel) draw(ui *imui.Context, r imui.Rect, info []string, vals, baseline mh.Values) bool {
+func isModified(m *mh.Modifier, vals, baseline mh.Values) bool {
+	return math.Abs(vals.Value(m)-baseValue(m, baseline)) > 1e-6
+}
+
+// draw lays out the panel in r, with the status lines under the mode
+// buttons and the mode's key help in a node of its own, and reports
+// whether a slider changed vals.
+func (p *panel) draw(ui *imui.Context, r imui.Rect, status, keys []string, vals, baseline mh.Values) bool {
 	g := geom(ui)
-	isModified := func(d *mh.Modifier) bool { return math.Abs(vals.Value(d)-baseValue(d, baseline)) > 1e-6 }
 	ui.Begin("panel", r, 0)
 	defer ui.End()
 	ui.SetLabelWidth(g.label)
 
-	// Tabs, marked when a slider in them is off its baseline.
-	modified := map[string]bool{}
-	for _, d := range p.all() {
-		if isModified(d) {
-			modified[d.Tab] = true
+	ui.BeginFlow()
+	for m := range numModes {
+		if ui.ToggleButton(modeNames[m]+"##mode", m == p.mode) && m != p.mode {
+			from := p.mode
+			p.mode = m
+			if p.onMode != nil {
+				p.onMode(from, m)
+			}
 		}
 	}
-	tabs := make([]imui.Tab, len(p.tabs))
-	for i, t := range p.tabs {
-		tabs[i] = imui.Tab{Label: t, Marked: modified[t]}
-	}
-	ui.TabBar("tabs", tabs, &p.tab)
+	ui.EndFlow()
 	ui.Spacing()
-
-	// The status lines scroll on their own when they are long, leaving
-	// most of the panel to the tab.
-	dim, bright := ui.Style.Colors.TextDim, ui.Style.Colors.Text
-	ui.BeginChildFit("info", float32(math.Round(float64(r.H()*2/5))))
-	for i, l := range info {
-		c := dim
-		if i == 0 || strings.HasSuffix(l, ":") {
-			c = bright // the first line, and headings
-		}
-		ui.TextWrappedColored(c, l)
+	dim := ui.Style.Colors.TextDim
+	for _, l := range status {
+		ui.TextWrappedColored(dim, l)
 	}
-	ui.EndChild()
 
-	tab := p.tabs[p.tab]
-	ui.BeginChild("list/"+tab, 0)
+	ui.BeginChild("list/"+modeNames[p.mode], 0)
 	defer ui.EndChild()
-	if f := p.top[tab]; f != nil {
+	changed := false
+	if p.mode == modeBody {
+		changed = p.bodyTree(ui, vals, baseline)
+	} else if f := p.modeUI[p.mode]; f != nil {
 		f(ui)
 	}
+	if len(keys) > 0 {
+		ui.Spacing()
+		if ui.TreeNode("Keys##"+modeNames[p.mode], imui.TreeOpts{}).Open {
+			for _, l := range keys {
+				c := dim
+				if strings.HasSuffix(l, ":") {
+					c = ui.Style.Colors.Text
+				}
+				ui.TextWrappedColored(c, l)
+			}
+			ui.TreePop()
+		}
+	}
+	return changed
+}
+
+// bodyTree is BodyParams: its top widgets, then a node per slider group,
+// each with a node per section (unless it has one) holding its sliders.
+func (p *panel) bodyTree(ui *imui.Context, vals, baseline mh.Values) bool {
+	if p.bodyTop != nil {
+		p.bodyTop(ui)
+	}
 	changed := false
-	for _, row := range p.rows[tab] {
-		if row.mod == nil {
-			ui.SeparatorText(row.header)
+	for _, grp := range p.groups {
+		if !bodyGroup(grp) {
 			continue
 		}
-		m := row.mod
-		x := vals.Value(m)
-		o := imui.SliderOpts{
-			Default:    m.Default,
-			Snap:       0.02, // so sliders return to neutral easily
-			Reset:      baseValue(m, baseline),
-			Format:     func(v float64) string { return formatValue(m, v) },
-			Bright:     isModified(m),
-			LabelWidth: g.label,
-			ValueWidth: g.value,
+		rows := p.rows[grp]
+		// Its sections: the header rows' indices.
+		var heads []int
+		marked := false
+		for i, r := range rows {
+			if r.mod == nil {
+				heads = append(heads, i)
+			} else if isModified(r.mod, vals, baseline) {
+				marked = true
+			}
 		}
-		if ui.Slider(m.Label+"##"+m.ID, &x, m.Min, m.Max, o) {
-			p.set(vals, m, x)
-			changed = true
+		if !ui.TreeNode(grp+"##group", imui.TreeOpts{Marked: marked, DefaultOpen: grp == p.groups[0]}).Open {
+			continue
 		}
-		ui.SetItemTooltip(m.ID + "\nRight-click resets it.")
+		if f := p.groupTop[grp]; f != nil {
+			f(ui)
+		}
+		if len(heads) <= 1 {
+			for _, r := range rows {
+				if r.mod != nil && p.slider(ui, r.mod, vals, baseline, 1) {
+					changed = true
+				}
+			}
+			ui.TreePop()
+			continue
+		}
+		for h, start := range heads {
+			end := len(rows)
+			if h+1 < len(heads) {
+				end = heads[h+1]
+			}
+			sec := rows[start+1 : end]
+			mk := false
+			for _, r := range sec {
+				mk = mk || isModified(r.mod, vals, baseline)
+			}
+			if ui.TreeNode(rows[start].header+"##"+grp, imui.TreeOpts{Marked: mk}).Open {
+				for _, r := range sec {
+					if p.slider(ui, r.mod, vals, baseline, 2) {
+						changed = true
+					}
+				}
+				ui.TreePop()
+			}
+		}
+		ui.TreePop()
 	}
+	return changed
+}
+
+// slider draws modifier m's slider, depth tree levels in, and reports
+// whether it changed vals.
+func (p *panel) slider(ui *imui.Context, m *mh.Modifier, vals, baseline mh.Values, depth int) bool {
+	g := geom(ui)
+	x := vals.Value(m)
+	o := imui.SliderOpts{
+		Default:    m.Default,
+		Snap:       0.02, // so sliders return to neutral easily
+		Reset:      baseValue(m, baseline),
+		Format:     func(v float64) string { return formatValue(m, v) },
+		Bright:     isModified(m, vals, baseline),
+		LabelWidth: g.label - float32(max(0, depth-treeDepth))*ui.FrameHeight(),
+		ValueWidth: g.value,
+	}
+	changed := false
+	if ui.Slider(m.Label+"##"+m.ID, &x, m.Min, m.Max, o) {
+		p.set(vals, m, x)
+		changed = true
+	}
+	ui.SetItemTooltip(m.ID + "\nRight-click resets it.")
 	return changed
 }
 

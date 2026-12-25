@@ -77,10 +77,8 @@ func (v *viewer) toggleRagdoll() {
 	}
 }
 
-// viewTab is the View tab: the body's preset, skin and pose, and what is
-// shown.
-func (v *viewer) viewTab(ui *imui.Context) {
-	ui.SeparatorText("Body")
+// bodyTop is the top of BodyParams: the preset, the skin and Reset.
+func (v *viewer) bodyTop(ui *imui.Context) {
 	preset := 0
 	if v.male() {
 		preset = 1
@@ -102,8 +100,13 @@ func (v *viewer) viewTab(ui *imui.Context) {
 		v.resetSliders()
 	}
 	ui.SetItemTooltip("R: every slider back to the preset")
+	ui.Spacing()
+}
 
-	ui.SeparatorText("Pose")
+// poseMode is the Pose mode: the preset pose, the joints, the bones, the
+// soft tissue, the hop and the ragdoll, the drapes' hold, then the
+// skeleton (posemode.go).
+func (v *viewer) poseMode(ui *imui.Context) {
 	names := make([]string, len(poses))
 	for i, p := range poses {
 		names[i] = p.name
@@ -122,32 +125,24 @@ func (v *viewer) viewTab(ui *imui.Context) {
 	if ui.Checkbox("Show bones", &bones) {
 		v.setShowBones(bones)
 	}
-	ui.SetItemTooltip("B: drag a bone to pose it")
+	ui.SetItemTooltip("B: drag a bone in the view to pose it; a hand or foot moves its whole limb")
 	jiggle := !v.jig.off
 	if ui.Checkbox("Soft tissue swings", &jiggle) {
 		v.toggleJiggle()
 	}
 	ui.SetItemTooltip("J: the breasts and buttocks swing after the body's motion")
-	ui.BeginFlow()
-	label := "Drop as ragdoll"
-	if v.rag != nil {
-		label = "Stand up"
-	}
-	if ui.Button(label + "##ragdoll") {
+	rag := v.rag != nil
+	if ui.Checkbox("Ragdoll", &rag) {
 		v.toggleRagdoll()
 	}
-	ui.SetItemTooltip("G: drop the body from its pose; drag a part to pull it")
+	ui.SetItemTooltip("G: drop the body from its pose, and drag a part to pull it; off stands it up")
 	if v.rag == nil {
-		label = "Hop"
-		if v.jig.hop >= 0 {
-			label = "Stop hopping"
-		}
-		if ui.Button(label + "##hop") {
+		hop := v.jig.hop >= 0
+		if ui.Checkbox("Hop", &hop) {
 			v.toggleHop()
 		}
-		ui.SetItemTooltip("H: hop in place, to set the soft tissue going")
+		ui.SetItemTooltip("H: hop in place, to set the soft tissue and the skirts going")
 	}
-	ui.EndFlow()
 	if v.simulatedDrapes() {
 		d := &v.drapes
 		ui.Slider("Drape looseness", &d.loose, 0, 1, imui.SliderOpts{
@@ -159,8 +154,11 @@ func (v *viewer) viewTab(ui *imui.Context) {
 		ui.TextDisabled(fmt.Sprintf("held %.0f%% loose (turned %.0f%%, jolted %.0f%%)",
 			100*d.hold.Looseness(), 100*d.hold.Turned(), 100*d.hold.Jolted()))
 	}
+	v.skeletonTree(ui)
+}
 
-	ui.SeparatorText("Show")
+// viewMode is the View mode: what is shown, and from where.
+func (v *viewer) viewMode(ui *imui.Context) {
 	ui.Checkbox("Turntable", &v.spin)
 	ui.SetItemTooltip("Space: turn the body slowly")
 	if v.eyeMesh != nil {
@@ -174,11 +172,6 @@ func (v *viewer) viewTab(ui *imui.Context) {
 		}
 		ui.SetItemTooltip("W puts the garments on and takes them off")
 	}
-	con := v.con.on
-	if ui.Checkbox("Construction mode", &con) {
-		v.toggleConstruct()
-	}
-	ui.SetItemTooltip("C: edit the garment on the body's UV map")
 	ui.BeginFlow()
 	for i, n := range []string{"Front", "Side", "Back"} {
 		if ui.Button(n) {

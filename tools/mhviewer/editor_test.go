@@ -17,6 +17,7 @@ var (
 	edSurfOnce sync.Once
 	edSurf     *clothing.Surface
 	edBones    *clothing.Bones
+	edModel    *mh.Model
 	edSurfSkip string
 	edSurfErr  error
 )
@@ -45,6 +46,7 @@ func femaleSurface(t *testing.T) *clothing.Surface {
 			edSurfErr = err
 			return
 		}
+		edModel = m
 		edSurf, edSurfErr = clothing.ProxySurface(m, p)
 		edBones = clothing.BodyBones(m.Skeleton, m.Skeleton.JointPositions(m.Base.Verts))
 	})

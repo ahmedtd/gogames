@@ -42,8 +42,6 @@ type construction struct {
 	// fromBody is set while the pointer drives the editor from the 3D
 	// view (shift held).
 	fromBody bool
-	// lastTool is the editor's tool as last synced (syncMaterialTab).
-	lastTool edTool
 	// bodyView is the UV view of the body, kept while a drape's panel is
 	// shown.
 	bodyView [2]float64
@@ -331,24 +329,30 @@ func (v *uvView) fitPanel(sz [2]float64) {
 	v.scale = 0.85 * min(float64(v.w)/sz[0], float64(v.h)/sz[1])
 }
 
-// syncMaterialTab shows the Clothing tab, with its material buttons,
-// when the material tool is picked.
-func (v *viewer) syncMaterialTab() {
-	e := v.con.ed
-	if e == nil {
-		return
-	}
-	if e.tool == toolMaterial && v.con.lastTool != toolMaterial {
-		if i := slices.Index(v.panel.tabs, "Clothing"); i >= 0 {
-			v.panel.tab = i
+// garmentMode is the Garment mode: the garment being edited and its
+// tools' settings.
+func (v *viewer) garmentMode(ui *imui.Context) {
+	v.clothingTab(ui)
+	if v.con.ed != nil {
+		ui.SeparatorText("Pieces and brushes")
+		for i := range clothingSliders {
+			v.panel.slider(ui, &clothingSliders[i], v.vals, v.baseline, 0)
+		}
+		if ui.TreeNode("Help##garment", imui.TreeOpts{}).Open {
+			for _, l := range v.con.ed.statusLines(v.con.status) {
+				c := ui.Style.Colors.TextDim
+				if strings.HasSuffix(l, ":") {
+					c = ui.Style.Colors.Text
+				}
+				ui.TextWrappedColored(c, l)
+			}
+			ui.TreePop()
 		}
 	}
-	v.con.lastTool = e.tool
 }
 
-// clothingTab is the top of the Clothing tab: the garment's file, the
-// material of the region selected with the material tool, and the
-// paint.
+// clothingTab is the edited garment's file, the material of the region
+// selected with the material tool, and the tools' settings.
 func (v *viewer) clothingTab(ui *imui.Context) {
 	e := v.con.ed
 	if e == nil {
@@ -674,16 +678,44 @@ func rayTri(o, d, a, b, c v3) (t, u, w float64, ok bool) {
 	return t, u, w, true
 }
 
-// toggleConstruct enters or leaves construction mode.
-func (v *viewer) toggleConstruct() {
-	if v.con.ed == nil {
-		if err := v.openEditor(v.editPath); err != nil {
-			log.Printf("construction mode: %v", err)
-			return
-		}
+// toggleGarmentMode enters the Garment mode (C), or goes back to the
+// mode before it.
+func (v *viewer) toggleGarmentMode() {
+	from, to := v.panel.mode, modeGarment
+	if from == modeGarment {
+		to = v.lastMode
 	}
-	v.con.on = !v.con.on
-	v.con.ed.redraw = true
+	v.panel.mode = to
+	v.changeMode(from, to)
+}
+
+// changeMode follows the panel's mode changing from from to to: the
+// Pose mode shows the bones, and the Garment mode the garment's UV view.
+func (v *viewer) changeMode(from, to viewMode) {
+	if from != modeGarment {
+		v.lastMode = from
+	}
+	if to == modePose && !v.showBones {
+		v.setShowBones(true)
+		v.bonesForPose = true
+	}
+	if from == modePose && v.bonesForPose {
+		v.setShowBones(false)
+		v.bonesForPose = false
+	}
+	if to == modeGarment {
+		if v.con.ed == nil {
+			if err := v.openEditor(v.editPath); err != nil {
+				log.Printf("garment mode: %v", err)
+				return
+			}
+		}
+		v.con.on = true
+		v.con.ed.redraw = true
+	}
+	if from == modeGarment {
+		v.con.on = false
+	}
 }
 
 // constructSkin follows a skin change.

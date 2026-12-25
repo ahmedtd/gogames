@@ -95,7 +95,7 @@ func TestMaterialRegions(t *testing.T) {
 // display.
 func panelFrame(v *viewer, in imui.Input) {
 	v.ui.NewFrame(in, 1000, 800)
-	v.panel.draw(v.ui, imui.Rect{X0: 600, Y0: 0, X1: 1000, Y1: 800}, []string{"status"}, v.vals, v.baseline)
+	v.panel.draw(v.ui, imui.Rect{X0: 600, Y0: 0, X1: 1000, Y1: 800}, []string{"status"}, nil, v.vals, v.baseline)
 	v.ui.EndFrame()
 }
 
@@ -114,7 +114,7 @@ func clickItem(t *testing.T, v *viewer, label string) {
 	panelFrame(v, in)
 }
 
-// TestPanelMaterials: the Clothing tab's buttons set the selected
+// TestPanelMaterials: the Garment mode's buttons set the selected
 // region's material, its sliders the editor's values, and its fields
 // the file and paint.
 func TestPanelMaterials(t *testing.T) {
@@ -131,8 +131,8 @@ func TestPanelMaterials(t *testing.T) {
 	}
 	v := &viewer{panel: newPanel(&mh.Modifiers{}, clothingSliders), ui: ui, vals: mh.Values{}, baseline: mh.Values{}}
 	v.con.ed = e
-	v.panel.addTop("Clothing", v.clothingTab)
-	v.panel.tab = slices.Index(v.panel.tabs, "Clothing")
+	v.panel.modeUI[modeGarment] = v.garmentMode
+	v.panel.mode = modeGarment
 
 	panelFrame(v, imui.Input{})
 	if _, ok := v.ui.FindItem("Leather"); ok {
