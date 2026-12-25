@@ -1,6 +1,6 @@
 package main
 
-// Worn drapes (lib/clothing's DrapeRig, docs/skirts.md): each worn
+// Worn drapes (lib/clothing's DrapeRig, docs/drapes.md): each worn
 // garment's skirts and other drapes on the shown skin. Each is hung at
 // rest on the body's shape off the main goroutine (DrapeRig.Rest), then
 // every frame placed on the posed garment: a skin-bound drape where its

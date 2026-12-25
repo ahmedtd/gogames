@@ -1,6 +1,6 @@
 package main
 
-// A drape's panel (docs/skirts.md): its cloth laid flat, edited in the UV
+// A drape's panel (docs/drapes.md): its cloth laid flat, edited in the UV
 // view in place of the body's map. U, with a drape selected in the drape
 // tool, opens it, and U again goes back to the body. The panel is a piece
 // of its own: the edit tool moves its outline's points to shape the hem

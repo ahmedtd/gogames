@@ -6,7 +6,7 @@ lace trim, eyelets and lacing, gathered cotton with loft, frill trim) are
 done. They are described in [parametric-clothing.md](parametric-clothing.md)
 (Materials, Relaxation, and Thickness, stitches and decorations) and in
 the git history. The examples are `lacedbodice.garment` and
-`dirndltop.garment`.
+`dirndltop.garment`. Skirts and other drapes are in [drapes.md](drapes.md).
 
 ## Decisions (agreed)
 
@@ -24,12 +24,6 @@ the git history. The examples are `lacedbodice.garment` and
   cloth is rounded and near a gathered edge, a tenth across flat skin. The
   drape over the bust looks right; leave it unless a garment shows a
   problem.
-
-## Next
-
-- **Skirts.** A skirt hanging free of the legs needs drape, which the
-  skin-bound pipeline doesn't have. Designed and tracked in
-  [skirts.md](skirts.md).
 
 ## Open points
 

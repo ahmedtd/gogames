@@ -1,6 +1,6 @@
 package clothing
 
-// Gameplay scaling of a drape's hold (docs/skirts.md, "Gameplay
+// Gameplay scaling of a drape's hold (docs/drapes.md, "Gameplay
 // scaling"). A simulated drape is held near its skinned shape: its rest
 // drape, posed. That suits a calm body, but the rest drape hangs under
 // gravity as the body stands, so the hold must let go as the body turns

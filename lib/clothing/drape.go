@@ -1,6 +1,6 @@
 package clothing
 
-// Compiling drapes (docs/skirts.md). Conform keeps a pattern's draped
+// Compiling drapes (docs/drapes.md). Conform keeps a pattern's draped
 // edges as UV segments (Garment.Draped). Dress joins each drape's into
 // runs and makes a rig for each (DrapeRig): the grid's size, the points
 // on the garment its first row is pinned to, the flat panel its rest

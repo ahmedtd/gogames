@@ -163,7 +163,7 @@ type DrapedEdge struct {
 }
 
 // Drape is cloth hanging from a run of a garment's edges: a skirt, a
-// peplum, an apron (docs/skirts.md). Its edges are listed by the pieces
+// peplum, an apron (docs/drapes.md). Its edges are listed by the pieces
 // in Piece.Draped and may be on several pieces; together they make one
 // run, closed (a tube) or open (a panel), which compiling the garment
 // finds. It is sewn under the edges, as trims are, so a trim may share

@@ -1,6 +1,6 @@
 package clothing
 
-// A drape panel's stitches, trims and decorations (docs/skirts.md). They
+// A drape panel's stitches, trims and decorations (docs/drapes.md). They
 // are made as a piece's are (Dress), on a garment of the rig's fine mesh
 // laid out flat: its surface the panel in metres, as the cloth is before
 // it hangs, so lengths along it are the cloth's own. The parts' points

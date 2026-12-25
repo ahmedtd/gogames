@@ -1,7 +1,7 @@
 package main
 
 // The drape tool: cloth hanging from a run of edges, such as a skirt
-// from a waistband (docs/skirts.md). A click hangs the tool's drape from
+// from a waistband (docs/drapes.md). A click hangs the tool's drape from
 // the edges running on from the one clicked up to a corner, as the
 // stitch tool takes them (Ctrl+click: the one edge): a piece's outline,
 // or a line drawn inside it (a peplum below a bodice's waist). It selects

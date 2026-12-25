@@ -133,7 +133,7 @@ type Pattern struct {
     Trims  []Trim          // trim styles: kind ("lace"), colour, width
     Laces  []Lacing        // cords and ribbons through eyelets, in order
     Gathers []Gather       // gather styles: fullness, how far folds run
-    Drapes  []Drape        // cloth hanging from runs of edges (docs/skirts.md)
+    Drapes  []Drape        // cloth hanging from runs of edges (docs/drapes.md)
 }
 
 type Piece struct {

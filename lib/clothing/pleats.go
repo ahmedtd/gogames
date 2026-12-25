@@ -1,6 +1,6 @@
 package clothing
 
-// Pleats on drapes (docs/skirts.md). The cloth is simulated flat; the
+// Pleats on drapes (docs/drapes.md). The cloth is simulated flat; the
 // pleats are in its render mesh, each fine vertex moved along the
 // cloth's normal by the pleats' profile across the drape (DrapeMesh.Lift).
 // They are pressed flat at the top, where the drape hugs the body, and
