@@ -53,6 +53,9 @@ type Line struct {
 	// Cut marks segments the cloth is cut along (Piece.Cut): slits, in a
 	// drape's panel. It may be nil.
 	Cut []bool
+	// Trim gives each cut segment's trim, on both its sides: 0 for none,
+	// k for the pattern's trim k-1. It may be nil.
+	Trim []uint16
 }
 
 // DrapeAt returns segment i's drape: 0 for none, k for the pattern's
@@ -69,30 +72,41 @@ func (l Line) CutAt(i int) bool {
 	return i < len(l.Cut) && l.Cut[i]
 }
 
+// TrimAt returns segment i's trim: 0 for none, k for the pattern's trim
+// k-1.
+func (l Line) TrimAt(i int) uint16 {
+	if i < len(l.Trim) {
+		return l.Trim[i]
+	}
+	return 0
+}
+
 // BareAt reports whether segment i is stitched with no thread on a side
 // (0 left, 1 right).
 func (l Line) BareAt(i, side int) bool {
 	return i < len(l.Bare) && l.Bare[i][side] && l.Stitched[i]
 }
 
-// Clone returns a deep copy, with Bare, Drape and Cut made full length.
+// Clone returns a deep copy, with Bare, Drape, Cut and Trim made full
+// length.
 func (l Line) Clone() Line {
 	n := len(l.Stitched)
-	c := Line{Pts: slices.Clone(l.Pts), Stitched: slices.Clone(l.Stitched), Bare: make([][2]bool, n), Drape: make([]uint16, n), Cut: make([]bool, n)}
+	c := Line{Pts: slices.Clone(l.Pts), Stitched: slices.Clone(l.Stitched), Bare: make([][2]bool, n), Drape: make([]uint16, n), Cut: make([]bool, n), Trim: make([]uint16, n)}
 	copy(c.Bare, l.Bare)
 	copy(c.Drape, l.Drape)
 	copy(c.Cut, l.Cut)
+	copy(c.Trim, l.Trim)
 	return c
 }
 
 // Reversed returns the line traced from its other end.
 func (l Line) Reversed() Line {
 	n := len(l.Stitched)
-	r := Line{Pts: slices.Clone(l.Pts), Stitched: make([]bool, n), Bare: make([][2]bool, n), Drape: make([]uint16, n), Cut: make([]bool, n)}
+	r := Line{Pts: slices.Clone(l.Pts), Stitched: make([]bool, n), Bare: make([][2]bool, n), Drape: make([]uint16, n), Cut: make([]bool, n), Trim: make([]uint16, n)}
 	slices.Reverse(r.Pts)
 	for i := range n {
 		k := n - 1 - i
-		r.Stitched[i], r.Bare[i], r.Drape[i], r.Cut[i] = l.Stitched[k], [2]bool{l.BareAt(k, 1), l.BareAt(k, 0)}, l.DrapeAt(k), l.CutAt(k)
+		r.Stitched[i], r.Bare[i], r.Drape[i], r.Cut[i], r.Trim[i] = l.Stitched[k], [2]bool{l.BareAt(k, 1), l.BareAt(k, 0)}, l.DrapeAt(k), l.CutAt(k), l.TrimAt(k)
 	}
 	return r
 }
@@ -388,6 +402,7 @@ func (o Outline) Mesh(old *Piece, mat uint16) (*Piece, error) {
 		bare     [2]bool
 		drape    uint16
 		cut      bool
+		trim     uint16
 	}
 	var lineEdges []lineEdge
 	if len(o.Lines) > 0 {
@@ -419,7 +434,7 @@ func (o Outline) Mesh(old *Piece, mat uint16) (*Piece, error) {
 					if err != nil {
 						return nil, err
 					}
-					lineEdges = append(lineEdges, lineEdge{[2]int32{prev, v}, l.Stitched[i], [2]bool{l.BareAt(i, 0), l.BareAt(i, 1)}, l.DrapeAt(i), l.CutAt(i)})
+					lineEdges = append(lineEdges, lineEdge{[2]int32{prev, v}, l.Stitched[i], [2]bool{l.BareAt(i, 0), l.BareAt(i, 1)}, l.DrapeAt(i), l.CutAt(i), l.TrimAt(i)})
 					prev = v
 				}
 			}
@@ -509,6 +524,10 @@ func (o Outline) Mesh(old *Piece, mat uint16) (*Piece, error) {
 		}
 		if le.cut {
 			pc.Cut = append(pc.Cut, le.e)
+			if le.trim > 0 {
+				// Both sides of the slit.
+				pc.Trimmed = append(pc.Trimmed, TrimmedEdge{Edge: le.e, Trim: le.trim - 1}, TrimmedEdge{Edge: [2]int32{le.e[1], le.e[0]}, Trim: le.trim - 1})
+			}
 		}
 		if le.stitched {
 			pc.Stitched = append(pc.Stitched, le.e)
@@ -603,14 +622,14 @@ func PieceOutline(pc *Piece) (Outline, error) {
 	if len(o.Poly) != len(next) {
 		return Outline{}, errors.New("the piece has holes or several parts")
 	}
-	o.Lines = pieceLines(pc, next, stitched, drape)
+	o.Lines = pieceLines(pc, next, stitched, drape, trim)
 	return o, nil
 }
 
 // pieceLines chains a piece's line edges into lines, each from an end (a
 // border vertex, or a point where lines meet or stop) to the next; a loop
 // with no end starts anywhere on it.
-func pieceLines(pc *Piece, border map[int32]int32, stitched map[[2]int32]bool, drape map[[2]int32]uint16) []Line {
+func pieceLines(pc *Piece, border map[int32]int32, stitched map[[2]int32]bool, drape, trim map[[2]int32]uint16) []Line {
 	if len(pc.Lines) == 0 {
 		return nil
 	}
@@ -642,6 +661,7 @@ func pieceLines(pc *Piece, border map[int32]int32, stitched map[[2]int32]bool, d
 			l.Bare = append(l.Bare, [2]bool{bare[[2]int32{from, to}], bare[[2]int32{to, from}]})
 			l.Drape = append(l.Drape, drape[k])
 			l.Cut = append(l.Cut, cut[k])
+			l.Trim = append(l.Trim, trim[k])
 			if isEnd(to) {
 				return l
 			}

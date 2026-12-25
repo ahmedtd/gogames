@@ -229,25 +229,9 @@ func (p *DressPart) Place(verts, normals []mh.V3) []mh.V3 {
 // Dress builds the garment's meshes. Lengths along the surface (stitch
 // spacing, insets, decoration sizes) are measured on the unmorphed skin.
 func (g *Garment) Dress() *Dressing {
-	d := &Dressing{g: g, adj: make([][]int32, len(g.Embed))}
-	seen := map[[2]int32]bool{}
-	for _, t := range g.Tris {
-		for k := range 3 {
-			a, c := t[k], t[(k+1)%3]
-			if e := edgeKey(a, c); !seen[e] {
-				seen[e] = true
-				d.adj[a] = append(d.adj[a], c)
-				d.adj[c] = append(d.adj[c], a)
-			}
-		}
-	}
-	if len(g.Tris) == 0 {
+	d, b := g.newDresser()
+	if b == nil {
 		return d
-	}
-	b := &dresser{g: g, grid: newUVGrid(g.UVs, g.TriUVs)}
-	b.specs = make([]MaterialSpec, len(g.Materials))
-	for i, mat := range g.Materials {
-		b.specs[i], _ = mat.Spec()
 	}
 	if b.field = b.gathers(); b.field != nil {
 		d.Lift = b.gatherLift(b.field, d.adj)
@@ -263,17 +247,73 @@ func (g *Garment) Dress() *Dressing {
 			d.Parts = append(d.Parts, p)
 		}
 	}
+	b.details(d, func(mi int32) *DressPart {
+		if cloth[mi] < 0 {
+			return nil
+		}
+		return &d.Parts[cloth[mi]]
+	})
+	if len(g.Laces) > 0 {
+		b.restPose(d)
+		for _, l := range g.Laces {
+			if _, ok := LacingKind(l.Kind); !ok {
+				continue
+			}
+			p := DressPart{Kind: l.Kind, Color: l.Color}
+			d.Skipped += b.lace(l, &p)
+			if len(p.Faces) > 0 {
+				d.Parts = append(d.Parts, p)
+			}
+		}
+	}
+	if len(g.Draped) > 0 {
+		b.restPose(d)
+		for di := range g.Drapes {
+			rigs, skipped := b.drapes(uint16(di))
+			d.Drapes = append(d.Drapes, rigs...)
+			d.Skipped += skipped
+		}
+	}
+	return d
+}
+
+// newDresser starts the garment's dressing, and a dresser for it: nil
+// for a garment with no triangles.
+func (g *Garment) newDresser() (*Dressing, *dresser) {
+	d := &Dressing{g: g, adj: make([][]int32, len(g.Embed))}
+	seen := map[[2]int32]bool{}
+	for _, t := range g.Tris {
+		for k := range 3 {
+			a, c := t[k], t[(k+1)%3]
+			if e := edgeKey(a, c); !seen[e] {
+				seen[e] = true
+				d.adj[a] = append(d.adj[a], c)
+				d.adj[c] = append(d.adj[c], a)
+			}
+		}
+	}
+	if len(g.Tris) == 0 {
+		return d, nil
+	}
+	b := &dresser{g: g, grid: newUVGrid(g.UVs, g.TriUVs)}
+	b.specs = make([]MaterialSpec, len(g.Materials))
+	for i, mat := range g.Materials {
+		b.specs[i], _ = mat.Spec()
+	}
+	return d, b
+}
+
+// details adds the thread of each material's stitches, each trim, then
+// the decorations by kind and the eyelets' holes to d. clothPart is
+// material mi's cloth part, for its seam ridges, or nil.
+func (b *dresser) details(d *Dressing, clothPart func(mi int32) *DressPart) {
+	g := b.g
 	threads := make([]DressPart, len(g.Materials))
 	for mi, sp := range b.specs {
 		threads[mi] = DressPart{Kind: Thread, Color: sp.Stitch.Color}
 	}
 	for _, l := range stitchLines(g.Stitches) {
-		b.stitch(l, threads, func(mi int32) *DressPart {
-			if cloth[mi] < 0 {
-				return nil
-			}
-			return &d.Parts[cloth[mi]]
-		})
+		b.stitch(l, threads, clothPart)
 	}
 	for _, t := range threads {
 		if len(t.Faces) > 0 {
@@ -323,28 +363,6 @@ func (g *Garment) Dress() *Dressing {
 			d.Skipped++
 		}
 	}
-	if len(g.Laces) > 0 {
-		b.restPose(d)
-		for _, l := range g.Laces {
-			if _, ok := LacingKind(l.Kind); !ok {
-				continue
-			}
-			p := DressPart{Kind: l.Kind, Color: l.Color}
-			d.Skipped += b.lace(l, &p)
-			if len(p.Faces) > 0 {
-				d.Parts = append(d.Parts, p)
-			}
-		}
-	}
-	if len(g.Draped) > 0 {
-		b.restPose(d)
-		for di := range g.Drapes {
-			rigs, skipped := b.drapes(uint16(di))
-			d.Drapes = append(d.Drapes, rigs...)
-			d.Skipped += skipped
-		}
-	}
-	return d
 }
 
 // dresser holds what Dress needs to place things on the garment.
@@ -357,6 +375,9 @@ type dresser struct {
 	rest, restN []mh.V3
 	// field is the gathers' folds, or nil.
 	field *gatherField
+	// sheet is set for a drape panel's dresser (dressPanel): the
+	// garment is its cloth laid flat, nothing under it.
+	sheet bool
 }
 
 // partUV is the UV a part of material mi has at body UV uv: the body UV,

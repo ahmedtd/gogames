@@ -479,8 +479,8 @@ func skirt(t *testing.T, s *clothing.Surface, path string) *editor {
 	e.trim = clothing.DefaultTrim(clothing.Frill)
 	e.setTool(toolTrim)
 	click(e, bottom, false)
-	// The drape's panel: a band round the hem in cream, and a slit up
-	// the left side.
+	// The drape's panel: a band round the hem in cream, topstitched, a
+	// slit up the left side, and lace on the hem and up the slit's sides.
 	e.setTool(toolDrape)
 	e.togglePanel()
 	if e.panel == nil {
@@ -499,6 +499,12 @@ func skirt(t *testing.T, s *clothing.Surface, path string) *editor {
 	e.setTool(toolSlit)
 	click(e, [2]float64{0.75 * w, -l}, false)
 	click(e, [2]float64{0.75 * w, -0.55 * l}, false)
+	e.setTool(toolStitch)
+	click(e, [2]float64{0.25 * w, -0.88 * l}, false)
+	e.trim = clothing.DefaultTrim(clothing.Lace)
+	e.setTool(toolTrim)
+	click(e, [2]float64{0.25 * w, -l}, false)
+	click(e, [2]float64{0.75 * w, -0.7 * l}, false)
 	e.togglePanel()
 	return e
 }
@@ -513,7 +519,7 @@ func TestExampleSkirt(t *testing.T) {
 	if err := p.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	if len(p.Pieces) != 1 || len(p.Drapes) != 1 || len(p.Trims) != 1 {
+	if len(p.Pieces) != 1 || len(p.Drapes) != 1 || len(p.Trims) != 2 {
 		t.Fatalf("%d pieces, drapes %v, trims %v (%s)", len(p.Pieces), p.Drapes, p.Trims, e.msg)
 	}
 	g, err := clothing.Conform(p, s)
@@ -526,6 +532,14 @@ func TestExampleSkirt(t *testing.T) {
 	}
 	if r := d.Drapes[0]; len(r.Slits) != 1 || len(slices.Compact(slices.Sorted(slices.Values(r.Fine.Mats)))) != 2 {
 		t.Errorf("%d slits, face materials %v; want a slit and a hem band", len(r.Slits), slices.Compact(slices.Sorted(slices.Values(r.Fine.Mats))))
+	}
+	drapeParts := map[string]int{}
+	for _, dp := range d.Drapes[0].Parts {
+		drapeParts[dp.Kind]++
+	}
+	// The band's thread on each side, in each side's cloth's shade.
+	if want := map[string]int{clothing.Thread: 2, clothing.Lace: 1}; !maps.Equal(drapeParts, want) {
+		t.Errorf("drape parts %v, want %v", drapeParts, want)
 	}
 	parts := map[string]int{}
 	for _, dp := range d.Parts {

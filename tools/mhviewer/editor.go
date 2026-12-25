@@ -451,6 +451,13 @@ func (e *editor) pattern() *clothing.Pattern {
 		}
 		return uint16(remap[m])
 	}
+	trim := func(t uint16) uint16 {
+		if trimRemap[t] < 0 {
+			trimRemap[t] = len(p.Trims)
+			p.Trims = append(p.Trims, e.trims[t])
+		}
+		return uint16(trimRemap[t])
+	}
 	gather := func(g uint16) uint16 {
 		if gatherRemap[g] < 0 {
 			gatherRemap[g] = len(p.Gathers)
@@ -471,11 +478,7 @@ func (e *editor) pattern() *clothing.Pattern {
 			pc.TriMat[ti] = material(m)
 		}
 		for k, te := range pc.Trimmed {
-			if trimRemap[te.Trim] < 0 {
-				trimRemap[te.Trim] = len(p.Trims)
-				p.Trims = append(p.Trims, e.trims[te.Trim])
-			}
-			pc.Trimmed[k].Trim = uint16(trimRemap[te.Trim])
+			pc.Trimmed[k].Trim = trim(te.Trim)
 		}
 		for k, ge := range pc.Gathered {
 			pc.Gathered[k].Gather = gather(ge.Gather)
@@ -484,7 +487,7 @@ func (e *editor) pattern() *clothing.Pattern {
 			if drapeRemap[de.Drape] < 0 {
 				d := e.drapes[de.Drape]
 				d.Material = material(d.Material)
-				d.Panel = panelPattern(d.Panel, material)
+				d.Panel = panelPattern(d.Panel, material, trim)
 				if d.Gather > 0 {
 					d.Gather = gather(d.Gather-1) + 1
 				}
@@ -698,7 +701,7 @@ func (e *editor) syncTwin(p *edPiece) error {
 
 func (e *editor) setTool(t edTool) {
 	if e.panel != nil && !slices.Contains(panelTools, t) {
-		e.msg = "on a drape's panel: the edit (E), material (A) and slit (L) tools; U goes back to the body"
+		e.msg = "on a drape's panel: the edit, material, slit, stitch, trim and decoration tools; U goes back to the body"
 		e.redraw = true
 		return
 	}
@@ -2275,7 +2278,8 @@ func (e *editor) statusLines(compile string) []string {
 			"  On a tube (a skirt), the ticks along the top are its back centre at both ends, its right side, its front and its left side",
 			"  Shape the hem by moving the outline's points, and add points (Ctrl+click an edge twice) for a dipped or ragged hem; the cloth past it is cut away",
 			"  Draw lines across it (Ctrl+click in the edit tool) to make regions for the material tool (A)",
-			"  Cut slits up from the hem with the slit tool (L)")
+			"  Cut slits up from the hem with the slit tool (L)",
+			"  Stitch (S), trim (B) and decorate (D) it as a piece: topstitch a band, lace the hem or a slit's sides, rivet it")
 	}
 	lines = append(lines, "Tool: "+toolNames[e.tool]+":")
 	switch e.tool {
@@ -2329,8 +2333,18 @@ func (e *editor) statusLines(compile string) []string {
 			"  A click takes the edges running on from the one clicked, up to a corner; Ctrl+click takes the one edge",
 			"  The clicked edges stay selected: the Clothing tab's settings change their trim; Esc deselects",
 			"  Lace stands past the edge, flat, as the cloth would go on; a frill is gathered cloth, waving and flaring at its free edge")
-		if q, run, k := e.selectedTrim(); q != nil {
-			lines = append(lines, fmt.Sprintf("  Selected: %d edges of piece %d, %s", len(run), q.id, trimName(e.trims[k])))
+		if e.panel != nil {
+			lines = append(lines, "  On a drape's panel: its hem and edges, and its slits (both sides)")
+		}
+		if q, line, run, k := e.selectedTrim(); q != nil {
+			what := fmt.Sprintf("%d edges of piece %d", len(run), q.id)
+			switch {
+			case q.id == panelID && line >= 0:
+				what = fmt.Sprintf("%d segments of a slit", len(run))
+			case q.id == panelID:
+				what = fmt.Sprintf("%d edges of the panel", len(run))
+			}
+			lines = append(lines, fmt.Sprintf("  Selected: %s, %s", what, trimName(e.trims[k])))
 		}
 	case toolGather:
 		lines = append(lines,

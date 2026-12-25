@@ -178,9 +178,9 @@ func TestDrapePanelEditor(t *testing.T) {
 	if math.Abs(w-0.16) > 1e-6 || math.Abs(l-clothing.DefaultDrape.Length*uvPerMeter) > 1e-6 {
 		t.Errorf("panel %.3f by %.3f", w, l)
 	}
-	e.setTool(toolStitch)
+	e.setTool(toolGather)
 	if e.tool != toolEdit {
-		t.Error("the stitch tool works on a panel")
+		t.Error("the gather tool works on a panel")
 	}
 
 	// A hem band.
@@ -214,6 +214,26 @@ func TestDrapePanelEditor(t *testing.T) {
 	}
 	e.redoEdit()
 
+	// Lace on the hem and up the slit, the band's line stitched, a rivet.
+	e.setTool(toolTrim)
+	click(e, [2]float64{w / 4, -l}, false)
+	click(e, [2]float64{w / 2, -0.92 * l}, false)
+	if q, line, run, _ := e.selectedTrim(); q == nil || line < 0 || len(run) == 0 {
+		t.Fatalf("slit not trimmed: %s", e.msg)
+	}
+	e.setTool(toolStitch)
+	click(e, [2]float64{w / 4, -0.8 * l}, false)
+	e.setTool(toolDecor)
+	click(e, [2]float64{w / 4, -0.4 * l}, false)
+	pn = e.drapes[e.panel.drape].Panel
+	t.Logf("panel: %d trimmed, %d stitched, %d decorations", len(pn.Trimmed), len(pn.Stitched), len(pn.Decor))
+	if len(pn.Trimmed) <= 2*len(pn.Cut) || len(pn.Stitched) == 0 || len(pn.Decor) != 1 {
+		t.Fatalf("panel: %d trimmed for %d cut edges, %d stitched, %d decorations", len(pn.Trimmed), len(pn.Cut), len(pn.Stitched), len(pn.Decor))
+	}
+	if uv := pn.Decor[0].UV; math.Abs(uv[0]-0.25) > 1e-6 || math.Abs(uv[1]+0.4) > 1e-6 {
+		t.Errorf("rivet at %.4f in the panel's space", uv)
+	}
+
 	e.togglePanel()
 	if e.panel != nil || len(e.pieces) != 1 || e.pieces[0].id != body.id || e.tool != toolDrape {
 		t.Fatal("not back on the body")
@@ -239,4 +259,36 @@ func TestDrapePanelEditor(t *testing.T) {
 	}
 	r := dr.Drapes[0]
 	t.Logf("rig %d by %d, slit at column %d from row %.2f", r.Rows, r.Cols, r.Slits[0].Col, r.Slits[0].Top)
+	kinds := map[string]int{}
+	for _, part := range r.Parts {
+		kinds[part.Kind]++
+	}
+	// Thread in each side's material's: the band's, and above it.
+	if kinds[clothing.Thread] != 2 || kinds[clothing.Lace] != 1 || kinds[clothing.Metal] != 1 {
+		t.Errorf("drape parts %v", kinds)
+	}
+	// Read back, the panel is the same, and opens again as it was.
+	back, err := clothing.ReadGarment(&b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bp := back.Drapes[0].Panel; len(bp.Decor) != 1 || len(bp.Trimmed) != len(pat.Drapes[0].Panel.Trimmed) {
+		t.Errorf("read back %d decorations, %d trimmed", len(bp.Decor), len(bp.Trimmed))
+	}
+	e.togglePanel()
+	if e.panel == nil {
+		t.Fatalf("panel not open again: %s", e.msg)
+	}
+	o := e.pieces[0].out
+	trimmed := 0
+	for _, ln := range o.Lines {
+		for i := range len(ln.Pts) - 1 {
+			if ln.CutAt(i) && ln.TrimAt(i) > 0 {
+				trimmed++
+			}
+		}
+	}
+	if trimmed == 0 || len(e.pieces[0].pc.Decor) != 1 {
+		t.Errorf("reopened: %d trimmed slit segments, %d decorations", trimmed, len(e.pieces[0].pc.Decor))
+	}
 }

@@ -60,8 +60,17 @@ type drapeSim struct {
 	// x are the particles as drawn; tg their targets this frame.
 	x, tg       []mh.V3
 	fine, fineN []mh.V3
-	// meshes draw the fine mesh, one for each of its materials.
+	// meshes draw the fine mesh, one for each of its materials; parts
+	// the panel's stitches, trims and decorations on it.
 	meshes []*gpuMesh
+	parts  []drapePart
+}
+
+// drapePart is one of a drape's parts (DrapeRig.Parts) and its mesh.
+type drapePart struct {
+	dress *clothing.DressPart
+	topo  *topology
+	mesh  *gpuMesh
 }
 
 // drapeBuild is a build of the worn drapes, from the goroutine that
@@ -165,6 +174,9 @@ func (v *viewer) takeDrapes(b drapeBuild) error {
 		for _, m := range sim.meshes {
 			v.gpu.removeMesh(m)
 		}
+		for _, p := range sim.parts {
+			v.gpu.removeMesh(p.mesh)
+		}
 	}
 	s.sims, s.key, s.built = b.sims, b.key, true
 	if len(s.sims) > 0 && s.gen != v.restGen {
@@ -202,6 +214,22 @@ func (v *viewer) takeDrapes(b drapeBuild) error {
 			}
 			mesh.visible = false
 			sim.meshes = append(sim.meshes, mesh)
+		}
+		for pi := range r.Parts {
+			dp := &r.Parts[pi]
+			faces := make([][]int32, len(dp.Faces))
+			faceUVs := make([][]int32, len(dp.Faces))
+			for k := range dp.Faces {
+				faces[k], faceUVs[k] = dp.Faces[k][:], dp.FaceUVs[k][:]
+			}
+			topo := uvTopology(faces, faceUVs, dp.UVs)
+			label := fmt.Sprintf("drape %d of garment %d, %s", i, sim.garment, dp.Kind)
+			mesh, err := v.gpu.addMesh(label, len(topo.src), topo.indices, garmentMaterial(dp))
+			if err != nil {
+				return err
+			}
+			mesh.visible = false
+			sim.parts = append(sim.parts, drapePart{dress: dp, topo: topo, mesh: mesh})
 		}
 		log.Printf("drape on %s: %d by %d grid, %d fine vertices", sim.g.Name, r.Rows, r.Cols, len(r.Fine.Grid))
 	}
@@ -332,6 +360,13 @@ func (v *viewer) updateDrapes() error {
 				return err
 			}
 			m.visible = v.wear.worn
+		}
+		for _, p := range sim.parts {
+			pts := p.dress.Place(sim.fine, sim.fineN)
+			if err := v.gpu.uploadVertices(p.mesh, p.topo.pack(pts, v.ground)); err != nil {
+				return err
+			}
+			p.mesh.visible = v.wear.worn
 		}
 	}
 	return nil

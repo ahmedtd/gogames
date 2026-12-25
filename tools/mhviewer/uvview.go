@@ -230,9 +230,14 @@ func (v *uvView) draw(e *editor) {
 		v.drawLaces(e)
 	}
 	if e.tool == toolTrim {
-		if q, run, _ := e.selectedTrim(); q != nil {
-			poly := q.out.Poly
+		if q, line, run, _ := e.selectedTrim(); q != nil {
 			for _, k := range run {
+				if line >= 0 {
+					pts := q.out.Lines[line].Pts
+					v.line(pts[k], pts[k+1], 3, uvSelected, 0)
+					continue
+				}
+				poly := q.out.Poly
 				v.line(poly[k], poly[(k+1)%len(poly)], 3, uvSelected, 0)
 			}
 		}
@@ -505,9 +510,14 @@ func (v *uvView) drawPiece(e *editor, p *edPiece) {
 			a, b := ln.Pts[i], ln.Pts[i+1]
 			if ln.CutAt(i) {
 				v.line(a, b, width+0.5, uvCut, 0)
-				continue
+				if k := ln.TrimAt(i); k > 0 && int(k) <= len(e.trims) {
+					// A slit's trim is on both its sides.
+					v.trimBand(a, b, trimUI(e.trims[k-1]), 3)
+					v.trimBand(b, a, trimUI(e.trims[k-1]), 3)
+				}
+			} else {
+				v.line(a, b, width-0.5, col, 0)
 			}
-			v.line(a, b, width-0.5, col, 0)
 			if ln.DrapeAt(i) > 0 {
 				v.drapeFringe(a, b, uvDrape, 1.5)
 			}

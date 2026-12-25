@@ -36,7 +36,8 @@ import (
 //	piece.i.bare      I32  [b, 2]  (optional: stitched edges with no
 //	                               thread on their left side)
 //	piece.i.lines     I32  [l, 2]  (optional: interior line edges)
-//	piece.i.trimmed   I32  [t, 3]  (optional: trimmed border edges, as
+//	piece.i.trimmed   I32  [t, 3]  (optional: trimmed border edges, and
+//	                               each side of a trimmed cut edge, as
 //	                               two vertices and an index into the
 //	                               metadata's trims)
 //	piece.i.gathered  I32  [g, 3]  (optional: gathered border edges, as
@@ -49,14 +50,16 @@ import (
 //	piece.i.cut       I32  [c, 2]  (optional: line edges cut through;
 //	                               drape panels only)
 //	drape.d.*                      (optional: drape d's panel, a piece
-//	                               as above, in its panel space)
+//	                               as above, in its panel space; its
+//	                               decorations are the metadata's
+//	                               panels[d])
 //	paint.j.points    F64  [p, 2]
 //
 // Tensors are stored largest element first, so every tensor is aligned to
 // its element size without padding, which the format does not allow.
 const (
 	GarmentFormat  = "gogames-garment"
-	GarmentVersion = 7
+	GarmentVersion = 8
 	GarmentExt     = ".garment"
 )
 
@@ -80,16 +83,18 @@ var dtypeSize = map[string]int{"F64": 8, "F32": 4, "I32": 4, "U16": 2, "U8": 1, 
 
 // garmentMeta is the JSON document in the "garment" metadata entry.
 type garmentMeta struct {
-	Name      string       `json:"name"`
-	Skin      string       `json:"skin,omitempty"`
-	Materials []Material   `json:"materials"`
-	Trims     []Trim       `json:"trims,omitempty"`
-	Gathers   []Gather     `json:"gathers,omitempty"`
-	Drapes    []Drape      `json:"drapes,omitempty"`
-	Laces     []Lacing     `json:"laces,omitempty"`
-	Pieces    []pieceMeta  `json:"pieces"`
-	Paint     []strokeMeta `json:"paint,omitempty"`
-	Guides    []Guide      `json:"guides,omitempty"`
+	Name      string      `json:"name"`
+	Skin      string      `json:"skin,omitempty"`
+	Materials []Material  `json:"materials"`
+	Trims     []Trim      `json:"trims,omitempty"`
+	Gathers   []Gather    `json:"gathers,omitempty"`
+	Drapes    []Drape     `json:"drapes,omitempty"`
+	Laces     []Lacing    `json:"laces,omitempty"`
+	Pieces    []pieceMeta `json:"pieces"`
+	// Panels are the drapes' panels', by drape, if any drape has one.
+	Panels []pieceMeta  `json:"panels,omitempty"`
+	Paint  []strokeMeta `json:"paint,omitempty"`
+	Guides []Guide      `json:"guides,omitempty"`
 }
 
 type pieceMeta struct {
@@ -143,6 +148,10 @@ func WriteGarment(w io.Writer, p *Pattern) error {
 	}
 	for d, dr := range p.Drapes {
 		if dr.Panel != nil {
+			if meta.Panels == nil {
+				meta.Panels = make([]pieceMeta, len(p.Drapes))
+			}
+			meta.Panels[d] = pieceMeta{Name: dr.Panel.Name, Decor: dr.Panel.Decor}
 			ts = append(ts, pieceTensors("drape."+strconv.Itoa(d)+".", dr.Panel)...)
 		}
 	}
@@ -210,6 +219,9 @@ func ReadGarment(r io.Reader) (*Pattern, error) {
 		pc, err := readPiece(pre, ts, get)
 		if err != nil {
 			return nil, err
+		}
+		if d < len(gm.Panels) {
+			pc.Name, pc.Decor = gm.Panels[d].Name, gm.Panels[d].Decor
 		}
 		p.Drapes[d].Panel = pc
 	}

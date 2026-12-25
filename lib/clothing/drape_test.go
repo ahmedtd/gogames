@@ -521,3 +521,139 @@ func TestDrapePanel(t *testing.T) {
 		t.Errorf("slit opens %.4f m, parted 10 cm", least)
 	}
 }
+
+// A panel's stitches, trims and decorations ride on the drape's fine
+// mesh: lace along its hem and both sides of its slit, thread either
+// side of its band's line, a rivet where it was put. Each side of the
+// slit's lace follows its own side when the slit opens.
+func TestDrapePanelDetails(t *testing.T) {
+	_, ss := testSurfaces(t)
+	s := ss["female"]
+	p := waistSkirt(s, DefaultDrape)
+	p.Materials = append(p.Materials, Material{Kind: Cotton, Color: [3]float64{0.8, 0.1, 0.1}})
+	p.Trims = []Trim{DefaultTrim(Lace), {Kind: Lace, Color: [3]float64{0.1, 0.1, 0.1}, Width: 0.02}}
+	o := Outline{
+		Poly:     [][2]float64{{0, -1}, {0.5, -1}, {1, -1}, {1, -0.8}, {1, 0}, {0, 0}, {0, -0.8}},
+		Stitched: make([]bool, 7),
+		Trim:     []uint16{1, 1, 0, 0, 0, 0, 0},
+		Edge:     0.02,
+		Lines: []Line{
+			{Pts: [][2]float64{{0, -0.8}, {0.5, -0.8}, {1, -0.8}}, Stitched: []bool{true, true}},
+			{Pts: [][2]float64{{0.5, -1}, {0.5, -0.8}, {0.5, -0.6}}, Stitched: []bool{false, false}, Cut: []bool{true, true}, Trim: []uint16{2, 2}},
+		},
+	}
+	pc, err := o.Mesh(nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pc.Decor = []Decoration{{Kind: Rivet, UV: [2]float64{0.25, -0.5}, Size: 0.01}}
+	p.Drapes[0].Panel = pc
+	if err := p.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	g, err := Conform(p, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dr := g.Dress()
+	if len(dr.Drapes) != 1 || dr.Skipped != 0 {
+		t.Fatalf("%d rigs, %d skipped", len(dr.Drapes), dr.Skipped)
+	}
+	r := &dr.Drapes[0]
+	kinds := map[string]int{}
+	for _, part := range r.Parts {
+		kinds[part.Kind]++
+		for _, q := range part.Points {
+			for k, v := range q.V {
+				if q.W[k] != 0 && int(v) >= len(r.Fine.Grid) {
+					t.Fatalf("%s point on vertex %d of %d", part.Kind, v, len(r.Fine.Grid))
+				}
+			}
+		}
+	}
+	t.Logf("parts %v", kinds)
+	if kinds[Thread] != 1 || kinds[Lace] != 2 || kinds[Metal] != 1 {
+		t.Fatalf("parts %v, want a thread, two laces and a metal", kinds)
+	}
+	// Where each part is on the grid.
+	at := func(q Point) [2]float64 {
+		var a [2]float64
+		for k, v := range q.V {
+			a[0] += q.W[k] * r.Fine.Grid[v][0]
+			a[1] += q.W[k] * r.Fine.Grid[v][1]
+		}
+		return a
+	}
+	band := 0.8 * float64(r.Rows-1)
+	sl := r.Slits[0]
+	for _, part := range r.Parts {
+		switch {
+		case part.Kind == Thread:
+			above, below := 0, 0
+			for _, q := range part.Points {
+				a := at(q)
+				if math.Abs(a[0]-band) > 0.25 {
+					t.Fatalf("thread at row %.2f, the band's line at %.2f", a[0], band)
+				}
+				if a[0] < band {
+					above++
+				} else {
+					below++
+				}
+			}
+			if above == 0 || below == 0 {
+				t.Errorf("thread on one side of the line: %d above, %d below", above, below)
+			}
+		case part.Kind == Metal:
+			a := at(part.Points[0])
+			if want := [2]float64{0.5 * float64(r.Rows-1), 0.25 * float64(r.span())}; math.Abs(a[0]-want[0]) > 0.01 || math.Abs(a[1]-want[1]) > 0.01 {
+				t.Errorf("rivet at %.2f, want %.2f", a, want)
+			}
+		case part.Color == p.Trims[0].Color:
+			// The hem's: on the bottom row.
+			for _, q := range part.Points {
+				if a := at(q); a[0] < float64(r.Rows-1)-0.5 {
+					t.Fatalf("hem lace at row %.2f of %d", a[0], r.Rows)
+				}
+			}
+		default:
+			// The slit's: by its column, below its top.
+			for _, q := range part.Points {
+				if a := at(q); math.Abs(a[1]-float64(sl.Col)) > 0.5 || a[0] < sl.Top-0.5 {
+					t.Fatalf("slit lace at %.2f, the slit at column %d from row %.2f", a, sl.Col, sl.Top)
+				}
+			}
+		}
+	}
+
+	// On the body, parted as TestDrapePanel parts it: no trim's face
+	// spans the slit.
+	rest := dr.RestDrapes(s.Rest, nil)[0]
+	parted := append([]mh.V3(nil), rest.X...)
+	for k := range parted {
+		g := r.grid(k)
+		if i, d := g/r.Cols, r.dcol(sl.Col, g%r.Cols); float64(i) > sl.Top && (d > 0 && d < r.Cols/4 || k != g) {
+			parted[k] = parted[k].Add(mh.V3{0, 0, 0.1})
+		}
+	}
+	for _, x := range [][]mh.V3{rest.X, parted} {
+		fine := r.FineVerts(x, nil)
+		normals := r.FineNormals(fine, nil)
+		for _, part := range r.Parts {
+			if part.Kind == Thread || part.Kind == Metal {
+				continue
+			}
+			pts := part.Place(fine, normals)
+			worst := 0.0
+			for _, f := range part.Faces {
+				for k := range 3 {
+					worst = max(worst, pts[f[k]].Sub(pts[f[(k+1)%3]]).Len())
+				}
+			}
+			t.Logf("%s %v: widest face %.4f m", part.Kind, part.Color, worst)
+			if worst > 0.04 {
+				t.Errorf("a %s face %.3f m across", part.Kind, worst)
+			}
+		}
+	}
+}

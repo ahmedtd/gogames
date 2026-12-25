@@ -249,3 +249,36 @@ func TestTrimSewnUnder(t *testing.T) {
 		}
 	}
 }
+
+// Trimmed segments join into lines where one ends as the next starts,
+// round a loop too, but not round a turn back as sharp as a slit's tip.
+func TestTrimLines(t *testing.T) {
+	seg := func(a, b [2]float64) TrimSeg { return TrimSeg{UV: [2][2]float64{a, b}} }
+	// Up a slit's left side, over its tip and down its right side, then
+	// on along the hem: listed out of order.
+	segs := []TrimSeg{
+		seg([2]float64{0.5, -0.5}, [2]float64{0.5001, -0.8}),
+		seg([2]float64{0.5, -1}, [2]float64{0.5, -0.8}),
+		seg([2]float64{0.5001, -0.8}, [2]float64{0.5001, -1}),
+		seg([2]float64{0.5, -0.8}, [2]float64{0.5, -0.5}),
+		seg([2]float64{0.5001, -1}, [2]float64{0.7, -1}),
+	}
+	lines := trimLines(segs)
+	if len(lines) != 2 || len(lines[0])+len(lines[1]) != 7 {
+		t.Fatalf("lines %v, want up to the tip and down from it", lines)
+	}
+	for _, l := range lines {
+		if l[0] != [2]float64{0.5, -1} && l[0] != [2]float64{0.5, -0.5} {
+			t.Errorf("a line starts at %v", l[0])
+		}
+	}
+	// A square loop, its corners 90 degrees: one line, closed.
+	sq := [][2]float64{{0, 0}, {1, 0}, {1, 1}, {0, 1}}
+	segs = nil
+	for i := range sq {
+		segs = append(segs, seg(sq[(i+1)%4], sq[(i+2)%4]))
+	}
+	if lines := trimLines(segs); len(lines) != 1 || len(lines[0]) != 5 || lines[0][0] != lines[0][4] {
+		t.Errorf("square: lines %v", lines)
+	}
+}

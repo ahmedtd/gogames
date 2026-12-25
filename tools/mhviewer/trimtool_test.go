@@ -36,7 +36,7 @@ func TestTrimTool(t *testing.T) {
 	if n := trimmed(e, tw, 0); n != 1 {
 		t.Errorf("the twin has %d edges trimmed, want its mirror image's one", n)
 	}
-	if q, run, _ := e.selectedTrim(); q == nil || len(run) != 1 {
+	if q, _, run, _ := e.selectedTrim(); q == nil || len(run) != 1 {
 		t.Errorf("the trimmed edge is not selected")
 	}
 
@@ -64,7 +64,7 @@ func TestTrimTool(t *testing.T) {
 	if len(e.undo) != nu+1 {
 		t.Errorf("%d undo steps for one drag", len(e.undo)-nu)
 	}
-	_, _, k := e.selectedTrim()
+	_, _, _, k := e.selectedTrim()
 	if got := e.trims[k].Color; got != [3]float64{0.1, 0.3, 0.6} {
 		t.Errorf("selected trim colour %v", got)
 	}
@@ -74,7 +74,7 @@ func TestTrimTool(t *testing.T) {
 	wide := e.trim
 	wide.Width = 0.04
 	e.setTrim(wide)
-	if _, _, k := e.selectedTrim(); e.trims[k].Width != 0.04 {
+	if _, _, _, k := e.selectedTrim(); e.trims[k].Width != 0.04 {
 		t.Errorf("width %v, want 0.04", e.trims[k].Width)
 	}
 

@@ -421,7 +421,7 @@ func (v *viewer) trimSettings(ui *imui.Context) {
 	}
 	ui.PushID("trim")
 	t := e.trim
-	if q, _, k := e.selectedTrim(); q != nil {
+	if q, _, _, k := e.selectedTrim(); q != nil {
 		t = e.trims[k]
 	}
 	ui.BeginFlow()

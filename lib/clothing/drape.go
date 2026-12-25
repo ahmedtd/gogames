@@ -149,6 +149,10 @@ type DrapeRig struct {
 	Twins []int32
 	// twin maps a doubled particle to its copy.
 	twin map[int32]int32
+	// Parts are the panel's stitches, trims and decorations, as a
+	// Dressing's, their points on Fine's vertices: Place them on the
+	// fine mesh as placed (FineVerts) with its normals (FineNormals).
+	Parts []DressPart
 }
 
 // DrapeSlit is a slit in a drape's grid: along column Col, from
@@ -262,6 +266,9 @@ func (b *dresser) drapes(di uint16) ([]DrapeRig, int) {
 	skipped := 0
 	for _, run := range b.drapeRuns(segs) {
 		if r, ok := b.drapeRig(di, set, spec, segs, run.pts, run.closed); ok {
+			var sk int
+			r.Parts, sk = b.dressPanel(&r)
+			skipped += sk
 			rigs = append(rigs, r)
 		} else {
 			skipped++

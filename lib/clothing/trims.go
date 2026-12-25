@@ -68,6 +68,9 @@ const (
 	// cloth.
 	trimLift  = 0.002
 	trimUnder = 0.0004
+	// trimSink is how far inside a drape's cloth its trims' parts past
+	// the edge lie.
+	trimSink = 0.003
 	// trimTuck is as much of a trim's sewn-on width, in meters, as is laid
 	// under the cloth: the rest is hidden there anyway, and a longer chord
 	// would show through where the cloth curves.
@@ -103,15 +106,29 @@ func (b *dresser) clearTrim(pt *Point, uv [2]float64) {
 	}
 }
 
+// trimTurn is the sharpest turn, in radians, a trim's line goes round:
+// past it, at a slit's tip or a sharp corner, the line ends, and the
+// trim on each side of it ends there, where wrapped round it would fold
+// over itself.
+const trimTurn = 2 * math.Pi / 3
+
 // trimLines joins trimmed segments of one trim into polylines, each with
 // the cloth on its left: a segment continues one that ends where it
-// starts.
+// starts, unless it turns back sharper than trimTurn.
 func trimLines(segs []TrimSeg) [][][2]float64 {
 	from := map[[2]float64][]int{}
 	to := map[[2]float64]int{}
+	into := map[[2]float64]int{} // a segment ending there
 	for i, s := range segs {
 		from[s.UV[0]] = append(from[s.UV[0]], i)
 		to[s.UV[1]]++
+		into[s.UV[1]] = i
+	}
+	// starts reports whether segment i starts a line: where lines meet,
+	// or past a sharp turn.
+	starts := func(i int) bool {
+		a := segs[i].UV[0]
+		return len(from[a]) != 1 || to[a] != 1 || segTurn(segs[into[a]].UV, segs[i].UV) > trimTurn
 	}
 	used := make([]bool, len(segs))
 	var lines [][][2]float64
@@ -128,8 +145,8 @@ func trimLines(segs []TrimSeg) [][][2]float64 {
 					break
 				}
 			}
-			// Where several meet, the line ends.
-			if next < 0 || len(from[end]) != 1 || to[end] != 1 {
+			// Where several meet, or it turns back, the line ends.
+			if next < 0 || starts(next) {
 				break
 			}
 			i = next
@@ -138,13 +155,21 @@ func trimLines(segs []TrimSeg) [][][2]float64 {
 	}
 	// Open lines from their starts, then loops anywhere.
 	for pass := range 2 {
-		for i, s := range segs {
-			if !used[i] && (pass == 1 || len(from[s.UV[0]]) != 1 || to[s.UV[0]] != 1) {
+		for i := range segs {
+			if !used[i] && (pass == 1 || starts(i)) {
 				walk(i)
 			}
 		}
 	}
 	return lines
+}
+
+// segTurn is the turn from segment a to segment b, which starts where a
+// ends, in radians.
+func segTurn(a, b [2][2]float64) float64 {
+	d1 := [2]float64{a[1][0] - a[0][0], a[1][1] - a[0][1]}
+	d2 := [2]float64{b[1][0] - b[0][0], b[1][1] - b[0][1]}
+	return math.Abs(math.Atan2(d1[0]*d2[1]-d1[1]*d2[0], d1[0]*d2[0]+d1[1]*d2[1]))
 }
 
 // measure subdivides l into steps of at most arcStep in UV and gives each
@@ -232,13 +257,19 @@ func (b *dresser) trim(pts [][2]float64, tr Trim, spec TrimSpec, p *DressPart, s
 		return pt.V[k]
 	}
 	// The frames, every frameStep along the line: from a garment vertex
-	// on the hem behind to one ahead.
+	// on the hem behind to one ahead, reaching further where the hem's
+	// edges are longer (a drape's flared hem) and both are the same.
 	nf := max(1, int(math.Ceil(total/trimStep)))
 	frameStep := total / float64(nf)
 	frames := make([][2]int32, nf+1)
 	for j := range frames {
 		fs := frameStep * float64(j)
-		frames[j] = [2]int32{hemVertex(max(fs-trimFrame, 0)), hemVertex(min(fs+trimFrame, total))}
+		for reach := trimFrame; ; reach *= 2 {
+			frames[j] = [2]int32{hemVertex(max(fs-reach, 0)), hemVertex(min(fs+reach, total))}
+			if frames[j][0] != frames[j][1] || reach > total {
+				break
+			}
+		}
 	}
 	good := func(f [2]int32) bool { return f[0] >= 0 && f[1] >= 0 && f[0] != f[1] }
 	var prev []int32
@@ -253,6 +284,13 @@ func (b *dresser) trim(pts [][2]float64, tr Trim, spec TrimSpec, p *DressPart, s
 		in := across(s)
 		u := s / repeat
 		lift := trimLift
+		if b.sheet {
+			// A drape's trim, sewn to its inside, goes on inside it past
+			// the edge too: deep enough, where the cloth curves away
+			// from the strip's flat run, that where a slit's sides meet
+			// it is under the other side.
+			lift = -trimSink
+		}
 		tuck := min(over, trimTuck)
 		innerUV := [2]float64{q[0] + in[0]*tuck, q[1] + in[1]*tuck}
 		inner, _ := b.place(innerUV, ti)
@@ -341,7 +379,7 @@ func (b *dresser) trim(pts [][2]float64, tr Trim, spec TrimSpec, p *DressPart, s
 		// The points past the edge clear what lies under them at rest,
 		// the skin or other cloth, by trimLift: lying flat out from the
 		// edge, they can dip into a body that curves up.
-		for k := 2; k < len(row); k++ {
+		for k := 2; k < len(row) && !b.sheet; k++ {
 			f := float64(k-1) / float64(len(row)-2)
 			b.clearTrim(&row[k], [2]float64{q[0] - in[0]*f*(tr.Width-over), q[1] - in[1]*f*(tr.Width-over)})
 		}

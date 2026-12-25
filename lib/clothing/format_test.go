@@ -11,16 +11,20 @@ import (
 )
 
 // samplePanel is a drape panel in both materials, with a slit up from
-// the middle of its hem.
+// the middle of its hem: lace on half the hem and both sides of the slit,
+// the other half stitched, and a rivet.
 func samplePanel() *Piece {
 	return &Piece{
+		Name:     "panel",
 		UV:       [][2]float64{{0, -1}, {0.5, -1}, {1, -1}, {1, 0}, {0, 0}, {0.5, -0.5}},
 		Tris:     [][3]int32{{0, 1, 5}, {1, 2, 5}, {2, 3, 5}, {3, 4, 5}, {4, 0, 5}},
 		TriMat:   []uint16{0, 1, 1, 0, 0},
 		Relax:    make([]bool, 5),
-		Stitched: [][2]int32{},
+		Stitched: [][2]int32{{0, 1}},
 		Lines:    [][2]int32{{1, 5}},
 		Cut:      [][2]int32{{1, 5}},
+		Trimmed:  []TrimmedEdge{{Edge: [2]int32{1, 2}}, {Edge: [2]int32{1, 5}, Trim: 1}, {Edge: [2]int32{5, 1}, Trim: 1}},
+		Decor:    []Decoration{{Kind: "rivet", UV: [2]float64{0.75, -0.5}, Size: 0.006}},
 	}
 }
 
@@ -183,16 +187,24 @@ func TestGarmentRejects(t *testing.T) {
 		{"drape spacing", func(p *Pattern) { p.Drapes[0].Spacing = 0.001 }, "drape 0: spacing"},
 		{"drape hold", func(p *Pattern) { p.Drapes[0].Hold = -1 }, "drape 0: hold"},
 		{"panel outside", func(p *Pattern) { p.Drapes[1].Panel.UV[3] = [2]float64{1.2, 0} }, "outside the panel"},
-		{"cut not a line", func(p *Pattern) { p.Drapes[1].Panel.Cut[0] = [2]int32{0, 5} }, "not a line edge"},
+		{"cut not a line", func(p *Pattern) {
+			pn := p.Drapes[1].Panel
+			pn.Cut[0], pn.Trimmed = [2]int32{0, 5}, pn.Trimmed[:1]
+		}, "not a line edge"},
 		{"slit inside", func(p *Pattern) {
 			pn := p.Drapes[1].Panel
 			pn.UV = append(pn.UV, [2]float64{0.5, -0.25})
 			pn.Tris[3] = [3]int32{3, 4, 6}
 			pn.Tris = append(pn.Tris, [3]int32{3, 6, 5}, [3]int32{4, 5, 6})
 			pn.TriMat, pn.Relax = append(pn.TriMat, 0, 0), append(pn.Relax, false, false)
-			pn.Lines, pn.Cut = [][2]int32{{5, 6}}, [][2]int32{{5, 6}}
+			pn.Lines, pn.Cut, pn.Trimmed = [][2]int32{{5, 6}}, [][2]int32{{5, 6}}, pn.Trimmed[:1]
 		}, "a slit must run from the outline"},
 		{"cut in a piece", func(p *Pattern) { p.Pieces[0].Cut = p.Pieces[0].Lines[:1] }, "only in drape panels"},
+		{"panel trim inside", func(p *Pattern) { p.Drapes[1].Panel.Trimmed[0].Edge = [2]int32{0, 5} }, "not a border edge"},
+		{"slit side trimmed twice", func(p *Pattern) { p.Drapes[1].Panel.Trimmed[2].Edge = [2]int32{1, 5} }, "trimmed twice"},
+		{"panel gather", func(p *Pattern) {
+			p.Drapes[1].Panel.Gathered = []GatheredEdge{{Edge: [2]int32{0, 1}}}
+		}, "gathers and drapes aren't on panels"},
 	} {
 		p := samplePattern()
 		tc.edit(p)

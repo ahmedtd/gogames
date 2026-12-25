@@ -114,7 +114,9 @@ type Piece struct {
 	// triangle edges along them: detail the mesh keeps, stitched where
 	// they are in Stitched.
 	Lines [][2]int32
-	// Trimmed lists border edges with a trim along them, such as lace.
+	// Trimmed lists border edges with a trim along them, such as lace,
+	// and in a drape's panel cut edges, each side with the cloth on the
+	// left of Edge[0] to Edge[1].
 	Trimmed []TrimmedEdge
 	// Gathered lists border edges the cloth is gathered along.
 	Gathered []GatheredEdge
@@ -194,7 +196,9 @@ type Drape struct {
 	// the attach line at 0 down to Length at -1. Its triangles are the
 	// render mesh, their materials the cloth's colours; its outline cut
 	// short of the full rectangle shapes the hem, and its Cut lines are
-	// slits. Without one, the drape is the whole rectangle in Material.
+	// slits. Its stitches, trims (on its border and a slit's sides) and
+	// decorations ride on the cloth (DrapeRig.Parts). Without one, the
+	// drape is the whole rectangle in Material.
 	Panel *Piece `json:"-"`
 }
 
@@ -295,7 +299,7 @@ func (p *Pattern) Validate() error {
 	}
 	for di, d := range p.Drapes {
 		if d.Panel != nil {
-			if err := d.Panel.validatePanel(len(p.Materials)); err != nil {
+			if err := d.Panel.validatePanel(len(p.Materials), len(p.Trims)); err != nil {
 				errs = append(errs, fmt.Errorf("drape %d's panel: %w", di, err))
 			}
 		}
@@ -398,15 +402,24 @@ func (pc *Piece) validate(nmat, ntrim, ngather, ndrape int) error {
 		}
 		lines[k] = true
 	}
+	cuts := map[[2]int32]bool{}
+	for _, e := range pc.Cut {
+		cuts[[2]int32{min(e[0], e[1]), max(e[0], e[1])}] = true
+	}
 	// styled checks edges given a style (a trim, a gather): border edges,
-	// each once, with a style in range.
-	styled := func(what string, n, nstyle int, at func(i int) ([2]int32, uint16)) error {
+	// each once, with a style in range; if onCuts, also cut edges, each
+	// side once.
+	styled := func(what string, n, nstyle int, onCuts bool, at func(i int) ([2]int32, uint16)) error {
 		seen := map[[2]int32]bool{}
 		for i := range n {
 			e, s := at(i)
 			k := [2]int32{min(e[0], e[1]), max(e[0], e[1])}
+			cut := onCuts && cuts[k]
+			if cut {
+				k = e
+			}
 			switch {
-			case uses[k] != 1:
+			case uses[k] != 1 && !cut:
 				return fmt.Errorf("%s edge %d-%d is not a border edge", what, e[0], e[1])
 			case int(s) >= nstyle:
 				return fmt.Errorf("%s edge %d-%d: style %d out of range", what, e[0], e[1], s)
@@ -417,10 +430,10 @@ func (pc *Piece) validate(nmat, ntrim, ngather, ndrape int) error {
 		}
 		return nil
 	}
-	if err := styled("trimmed", len(pc.Trimmed), ntrim, func(i int) ([2]int32, uint16) { return pc.Trimmed[i].Edge, pc.Trimmed[i].Trim }); err != nil {
+	if err := styled("trimmed", len(pc.Trimmed), ntrim, true, func(i int) ([2]int32, uint16) { return pc.Trimmed[i].Edge, pc.Trimmed[i].Trim }); err != nil {
 		return err
 	}
-	if err := styled("gathered", len(pc.Gathered), ngather, func(i int) ([2]int32, uint16) { return pc.Gathered[i].Edge, pc.Gathered[i].Gather }); err != nil {
+	if err := styled("gathered", len(pc.Gathered), ngather, false, func(i int) ([2]int32, uint16) { return pc.Gathered[i].Edge, pc.Gathered[i].Gather }); err != nil {
 		return err
 	}
 	// Draped edges: border or line edges, each once, a drape's edges a
@@ -459,17 +472,17 @@ func (pc *Piece) validate(nmat, ntrim, ngather, ndrape int) error {
 }
 
 // validatePanel checks a drape's panel: a piece within PanelRect, with
-// no trims, gathers, drapes or stitches yet; each slit (a chain of cut
-// edges) reaches the outline at one end only.
-func (pc *Piece) validatePanel(nmat int) error {
-	if err := pc.validate(nmat, 0, 0, 0); err != nil {
+// no gathers or drapes; each slit (a chain of cut edges) reaches the
+// outline at one end only.
+func (pc *Piece) validatePanel(nmat, ntrim int) error {
+	if len(pc.Gathered) > 0 || len(pc.Draped) > 0 {
+		return errors.New("gathers and drapes aren't on panels")
+	}
+	if err := pc.validate(nmat, ntrim, 0, 0); err != nil {
 		return err
 	}
 	if len(pc.Tris) == 0 {
 		return errors.New("no triangles")
-	}
-	if len(pc.Stitched) > 0 || len(pc.Trimmed) > 0 || len(pc.Gathered) > 0 || len(pc.Draped) > 0 {
-		return errors.New("stitches, trims, gathers and drapes aren't on panels yet")
 	}
 	const tol = 1e-9
 	for _, uv := range pc.UV {

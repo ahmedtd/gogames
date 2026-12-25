@@ -5,8 +5,10 @@ package main
 // tool, opens it, and U again goes back to the body. The panel is a piece
 // of its own: the edit tool moves its outline's points to shape the hem
 // (a dipped or ragged hem) and draws lines across it, the material tool
-// gives its regions their materials, and the slit tool (L) cuts slits up
-// from its edge.
+// gives its regions their materials, the slit tool (L) cuts slits up
+// from its edge, and the stitch, trim and decoration tools work on it as
+// on a piece: topstitching along a band, lace on the hem or up both sides
+// of a slit, rivets.
 //
 // The pattern keeps a panel in its own space (clothing.Drape.Panel): u
 // from 0 to 1 along the attach run, v from 0 at the attach line down to
@@ -42,7 +44,7 @@ type panelState struct {
 }
 
 // panelTools are the tools that work on a panel.
-var panelTools = []edTool{toolEdit, toolMaterial, toolSlit}
+var panelTools = []edTool{toolEdit, toolMaterial, toolSlit, toolStitch, toolTrim, toolDecor}
 
 // bodyPieces are the body's pieces, whichever space is shown.
 func (e *editor) bodyPieces() []*edPiece {
@@ -93,7 +95,12 @@ func (e *editor) panelPiece(k int, size [2]float64) (*edPiece, error) {
 		pc.UV[i] = scale(uv)
 	}
 	pc.Tris, pc.TriMat, pc.Relax = slices.Clone(pc.Tris), slices.Clone(pc.TriMat), slices.Clone(pc.Relax)
-	pc.Stitched, pc.Lines, pc.Cut = slices.Clone(pc.Stitched), slices.Clone(pc.Lines), slices.Clone(pc.Cut)
+	pc.Stitched, pc.Bare, pc.Lines, pc.Cut = slices.Clone(pc.Stitched), slices.Clone(pc.Bare), slices.Clone(pc.Lines), slices.Clone(pc.Cut)
+	pc.Trimmed = slices.Clone(pc.Trimmed)
+	pc.Decor = slices.Clone(pc.Decor)
+	for i := range pc.Decor {
+		pc.Decor[i].UV = scale(pc.Decor[i].UV)
+	}
 	o, err := clothing.PieceOutline(&pc)
 	if err != nil {
 		return nil, err
@@ -214,7 +221,14 @@ func (e *editor) syncPanel() {
 	}
 	pc.Tris, pc.TriMat, pc.Relax = slices.Clone(src.Tris), slices.Clone(src.TriMat), slices.Clone(src.Relax)
 	pc.Lines, pc.Cut = slices.Clone(src.Lines), slices.Clone(src.Cut)
-	pc.Stitched = [][2]int32{}
+	pc.Stitched, pc.Bare, pc.Trimmed = slices.Clone(src.Stitched), slices.Clone(src.Bare), slices.Clone(src.Trimmed)
+	if pc.Stitched == nil {
+		pc.Stitched = [][2]int32{}
+	}
+	for _, d := range src.Decor {
+		d.UV = [2]float64{d.UV[0] / st.size[0], d.UV[1] / st.size[1]}
+		pc.Decor = append(pc.Decor, d)
+	}
 	e.drapes[st.drape].Panel = &pc
 }
 
@@ -243,9 +257,9 @@ func (e *editor) clampPanel(uv [2]float64) [2]float64 {
 	return [2]float64{min(max(uv[0], 0), w), min(max(uv[1], -l), 0)}
 }
 
-// panelPattern is drape d's panel for the pattern: its materials
-// remapped.
-func panelPattern(pc *clothing.Piece, material func(uint16) uint16) *clothing.Piece {
+// panelPattern is drape d's panel for the pattern: its materials and
+// trims remapped.
+func panelPattern(pc *clothing.Piece, material, trim func(uint16) uint16) *clothing.Piece {
 	if pc == nil {
 		return nil
 	}
@@ -253,6 +267,10 @@ func panelPattern(pc *clothing.Piece, material func(uint16) uint16) *clothing.Pi
 	out.TriMat = make([]uint16, len(pc.TriMat))
 	for i, m := range pc.TriMat {
 		out.TriMat[i] = material(m)
+	}
+	out.Trimmed = slices.Clone(pc.Trimmed)
+	for i, te := range out.Trimmed {
+		out.Trimmed[i].Trim = trim(te.Trim)
 	}
 	return &out
 }
@@ -352,6 +370,7 @@ func (e *editor) addSlit(from, to [2]float64) {
 			ln.Bare = slices.Insert(ln.Bare, i+1, ln.Bare[i])
 			ln.Drape = slices.Insert(ln.Drape, i+1, ln.Drape[i])
 			ln.Cut = slices.Insert(ln.Cut, i+1, ln.Cut[i])
+			ln.Trim = slices.Insert(ln.Trim, i+1, ln.Trim[i])
 			xs = append(xs, cross{t, x})
 		}
 		p.out.Lines[l] = ln

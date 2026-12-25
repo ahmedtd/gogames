@@ -154,6 +154,35 @@ As built (step 6):
   buckles at the hem, and the two sides' extrapolations were 5 cm apart
   with the slit shut.
 
+As built (step 7):
+
+- **Made as a piece's are.** Each rig's fine mesh is laid out flat as a
+  garment of its own: its surface the panel in metres (the fan), so
+  lengths along it are the cloth's; its UVs the grid unrolled at the
+  top's width, at about body UV's scale, which the stitch and trim code's
+  steps and tolerances are for (a rectangle, where a much flared tube's
+  fan would overlap itself). Dress's stitch, trim and decoration code
+  runs on it unchanged, and the parts' points are weights of the fine
+  mesh's vertices (`DrapeRig.Parts`), so they ride on the cloth wherever
+  the simulation takes it. A slit's two sides are drawn apart there
+  (0.5 mm in UV), so a point on one side isn't found on the other.
+- **Drawn as a sheet.** Thread and decorations lie on the cloth, not on a
+  thick material's top; the part of a trim past its edge goes on inside
+  the cloth (3 mm in, as it is sewn to the inside), so where a slit's
+  sides meet it is under the other side, and in the opening it shows set
+  back a little. There are no seam ridges.
+- **A slit takes trim on both its sides** (`Line.Trim`, on cut segments:
+  `Piece.Trimmed` has each side's edge, the cloth on its left). A trim's
+  line ends where it turns back sharper than 120 degrees, so a slit's
+  two sides' trims end at its tip instead of folding round it (on pieces
+  too, at sharp corners).
+- **On a flared hem** the panel's mesh is coarse (edges of 4 cm), so a
+  trim's outward direction, taken from the hem vertices 1.2 cm behind
+  and ahead, reaches further until they differ (on pieces too).
+- A closed tube's panel has its sides at the back centre, so a hem trim
+  is a line ending there, not a loop: a lace's pattern and a frill's
+  folds meet there as at a seam.
+
 ### Compiling a drape
 
 - **Rest shape, offline.** When the garment compiles, the drape is run to
@@ -459,3 +488,30 @@ fewer bend constraints are there if it needs to be cheaper.
     triangle size in the shown panel, so a flared hem's triangles are
     wider (2689 fine vertices on the skirt, from 8296 without a panel);
     a closed slit has nothing holding its sides together.
+- **Step 7, trims, stitches and decorations on drapes: done.** As in
+  "The drape's UV panel" above; format version 8 (the metadata's
+  `panels`: each drape's panel's name and decorations).
+  - The editor: on a drape's panel, the stitch (S), trim (B) and
+    decoration (D) tools work as on a piece: topstitch a band's line,
+    trim the hem and edges, put rivets on it. The trim tool trims a slit
+    too, both its sides at once. The UV view draws a slit's trim either
+    side of it.
+  - The viewer draws each drape's parts on its fine mesh as placed.
+  - `data/garments/skirt.garment`: the cream band's line topstitched
+    (thread in each side's shade), and ivory lace round the hem and up
+    both sides of the slit. Standing, the slit's lace shows in the
+    opening, the leg through it; a frill on the hem (tried, not in the
+    example) waves and flares, and both follow the hem in a fall.
+  - Tests: a panel's lace, thread and rivet are where they were put on
+    the grid (the hem's on its last row, the slit's by its column, the
+    thread either side of the band's line); parted 10 cm, no trim's face
+    spans the slit. The editor trims, stitches and decorates a panel,
+    and the pattern compiles to a rig with the parts, reads back the
+    same, and reopens with the slit's trim. Trimmed segments join into
+    lines but not round a slit's tip. The format rejects trim on a
+    panel's inner edges, a slit side trimmed twice, and gathers.
+  - Left for later: near a slit's tip, where its sides overlap at rest
+    (the slit gapes out of its plane), one side's lace can show over the
+    other's cloth; tapering a slit's trim to its tip would hide it.
+    Lacing through a panel's eyelets isn't offered (the lacing tool
+    takes the body's).

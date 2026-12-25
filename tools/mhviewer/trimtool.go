@@ -5,7 +5,8 @@ package main
 // up to a corner, as the stitch tool takes them (Ctrl+click: the one
 // edge), and selects them; a click on edges with that trim already, or a
 // right-click, takes it off. The Clothing tab sets the trim's kind, colour
-// and width, and changes the selected edges' with it.
+// and width, and changes the selected edges' with it. In a drape's panel
+// a slit takes trim too, on both its sides.
 
 import (
 	"fmt"
@@ -16,10 +17,21 @@ import (
 )
 
 // trimSel is the trimmed run selected with the trim tool: edge k of piece
-// id's outline, and those running on from it (or k alone if single).
+// id's outline, or segment k of its line line (a slit; -1 for the
+// outline), and those running on from it (or k alone if single).
 type trimSel struct {
 	id, k  int
+	line   int
 	single bool
+}
+
+// trimAt is the trim of edge or segment k of q's outline, or of its line
+// line if that isn't -1.
+func trimAt(q *edPiece, line, k int) uint16 {
+	if line >= 0 {
+		return q.out.Lines[line].TrimAt(k)
+	}
+	return q.out.TrimAt(k)
 }
 
 func (e *editor) trimTool(p edPointer) {
@@ -38,7 +50,11 @@ func (e *editor) trimTargetAt(uv [2]float64, single bool) (stitchTarget, string)
 	case !ok:
 		return t, "click on a piece's edge to trim it"
 	case t.line >= 0:
-		return t, "trim goes on a piece's outline, not on a line inside it"
+		ln := t.q.out.Lines[t.line]
+		t.run = slices.DeleteFunc(t.run, func(j int) bool { return !ln.CutAt(j) })
+		if len(t.run) == 0 {
+			return t, "trim goes on a piece's outline or a slit, not on a line inside it"
+		}
 	case len(e.sharers(t.q, t.k)) > 0:
 		return t, "trim goes on a free edge, not on a seam between pieces"
 	}
@@ -55,9 +71,18 @@ func (e *editor) trimIndex(t clothing.Trim) uint16 {
 	return uint16(len(e.trims))
 }
 
-// setRunTrim gives the edges of run of piece q trim k (0: none), and
+// setRunTrim gives the edges of run of piece q's outline, or the
+// segments of its line line if that isn't -1, trim k (0: none), and
 // meshes q again.
-func (e *editor) setRunTrim(q *edPiece, run []int, k uint16) error {
+func (e *editor) setRunTrim(q *edPiece, line int, run []int, k uint16) error {
+	if line >= 0 {
+		ln := q.out.Lines[line].Clone()
+		for _, j := range run {
+			ln.Trim[j] = k
+		}
+		q.out.Lines[line] = ln
+		return e.remeshAll([]*edPiece{q})
+	}
 	if q.out.Trim == nil {
 		q.out.Trim = make([]uint16, len(q.out.Poly))
 	}
@@ -80,14 +105,14 @@ func (e *editor) toggleTrim(uv [2]float64, single, remove bool) {
 	if !remove {
 		remove = true
 		for _, j := range t.run {
-			remove = remove && t.q.out.TrimAt(j) == k
+			remove = remove && trimAt(t.q, t.line, j) == k
 		}
 	}
 	set := k
 	if remove {
 		set = 0
 	}
-	if err := e.setRunTrim(t.q, t.run, set); err != nil {
+	if err := e.setRunTrim(t.q, t.line, t.run, set); err != nil {
 		e.restore(before)
 		e.msg = err.Error()
 		return
@@ -99,32 +124,47 @@ func (e *editor) toggleTrim(uv [2]float64, single, remove bool) {
 		e.trimSel = nil
 		e.msg = "trim removed"
 	} else {
-		e.trimSel = &trimSel{id: t.q.id, k: t.k, single: single}
+		e.trimSel = &trimSel{id: t.q.id, k: t.k, line: t.line, single: single}
 		e.msg = "edge trimmed with " + trimName(e.trim)
+		if t.line >= 0 {
+			e.msg = "slit trimmed with " + trimName(e.trim) + ", both sides"
+		}
 	}
 	if len(t.run) > 1 {
 		e.msg += fmt.Sprintf(" (%d edges)", len(t.run))
 	}
 }
 
-// selectedTrim returns the selected run's piece, its edges and their
-// trim's index in e.trims, or a nil piece if nothing trimmed is selected.
-func (e *editor) selectedTrim() (*edPiece, []int, int) {
-	if e.trimSel == nil {
-		return nil, nil, -1
+// selectedTrim returns the selected run's piece, the line it is on (-1
+// for the outline), its edges or segments and their trim's index in
+// e.trims, or a nil piece if nothing trimmed is selected.
+func (e *editor) selectedTrim() (*edPiece, int, []int, int) {
+	sel := e.trimSel
+	if sel == nil {
+		return nil, -1, nil, -1
 	}
-	q := e.piece(e.trimSel.id)
-	if q == nil || e.trimSel.k >= len(q.out.Poly) || q.out.TrimAt(e.trimSel.k) == 0 {
+	q := e.piece(sel.id)
+	n := 0
+	if q != nil && sel.line < 0 {
+		n = len(q.out.Poly)
+	} else if q != nil && sel.line < len(q.out.Lines) {
+		n = len(q.out.Lines[sel.line].Pts) - 1
+	}
+	if sel.k >= n || trimAt(q, sel.line, sel.k) == 0 {
 		e.trimSel = nil
-		return nil, nil, -1
+		return nil, -1, nil, -1
 	}
-	run := []int{e.trimSel.k}
-	if !e.trimSel.single {
-		run = e.outlineRun(q, e.trimSel.k)
+	run := []int{sel.k}
+	switch {
+	case sel.single:
+	case sel.line >= 0:
+		run = lineRun(q.out.Lines[sel.line].Pts, sel.k)
+	default:
+		run = e.outlineRun(q, sel.k)
 	}
-	k := q.out.TrimAt(e.trimSel.k)
-	run = slices.DeleteFunc(run, func(j int) bool { return q.out.TrimAt(j) != k })
-	return q, run, int(k) - 1
+	k := trimAt(q, sel.line, sel.k)
+	run = slices.DeleteFunc(run, func(j int) bool { return trimAt(q, sel.line, j) != k })
+	return q, sel.line, run, int(k) - 1
 }
 
 // setTrim makes t the tool's trim, and the selected run's. A run of edits
@@ -134,7 +174,7 @@ func (e *editor) selectedTrim() (*edPiece, []int, int) {
 func (e *editor) setTrim(t clothing.Trim) {
 	e.trim = t
 	e.redraw = true
-	q, run, cur := e.selectedTrim()
+	q, line, run, cur := e.selectedTrim()
 	if q == nil {
 		e.msg = "trim: " + trimName(t)
 		return
@@ -148,7 +188,7 @@ func (e *editor) setTrim(t clothing.Trim) {
 	before := e.snapshot()
 	fresh := !slices.Contains(e.trims, t)
 	k := e.trimIndex(t)
-	if err := e.setRunTrim(q, run, k); err != nil {
+	if err := e.setRunTrim(q, line, run, k); err != nil {
 		e.restore(before)
 		e.msg = err.Error()
 		return
