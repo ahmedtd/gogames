@@ -7,6 +7,7 @@ package main
 
 import (
 	"fmt"
+	fr "github.com/ahmedtd/gogames/lib/figurerender"
 	"log"
 	"slices"
 	"sync"
@@ -58,7 +59,7 @@ type garmentPart struct {
 	dressing *clothing.Dressing // the garment's, which this is part of
 	dress    *clothing.DressPart
 	topo     *topology
-	mesh     *gpuMesh // nil until syncMeshes
+	mesh     *fr.Mesh // nil until syncMeshes
 	// ready is set once the mesh has vertices; it is hidden until then.
 	ready bool
 }
@@ -234,53 +235,53 @@ func garmentParts(g *clothing.Garment) []*garmentPart {
 }
 
 // garmentMaterial shades a garment part.
-func garmentMaterial(p *clothing.DressPart) material {
+func garmentMaterial(p *clothing.DressPart) fr.Material {
 	// The shader works in linear colour.
 	c := func(x float64) float32 { return float32(x) }
-	mat := material{tint: [4]float32{c(p.Color[0]), c(p.Color[1]), c(p.Color[2]), 1}, wrap: 0.15, spec: 0.3, shininess: 30}
+	mat := fr.Material{Tint: [4]float32{c(p.Color[0]), c(p.Color[1]), c(p.Color[2]), 1}, Wrap: 0.15, Spec: 0.3, Shininess: 30}
 	if spec, ok := clothing.MaterialKind(p.Kind); ok {
-		mat.sheer = float32(spec.Sheer)
+		mat.Sheer = float32(spec.Sheer)
 	}
 	switch p.Kind {
 	case clothing.Nylon:
 		// A broad sheen across the knit.
-		mat.wrap, mat.spec, mat.shininess = 0.2, 0.14, 24
+		mat.Wrap, mat.Spec, mat.Shininess = 0.2, 0.14, 24
 	case clothing.Leather:
 		// Pebbled grain, about a millimeter across in body UV.
-		mat.wrap, mat.spec, mat.shininess = 0.1, 0.25, 40
-		mat.grain, mat.grainScale = 0.35, 1400
+		mat.Wrap, mat.Spec, mat.Shininess = 0.1, 0.25, 40
+		mat.GrainStrength, mat.GrainScale = 0.35, 1400
 	case clothing.Canvas:
 		// Matte, with a coarse plain weave of threads about 1 mm apart.
-		mat.wrap, mat.spec, mat.shininess = 0.25, 0.06, 10
-		mat.grain, mat.grainScale, mat.weave = 1, 1600, true
+		mat.Wrap, mat.Spec, mat.Shininess = 0.25, 0.06, 10
+		mat.Grain, mat.GrainStrength, mat.GrainScale = fr.GrainWeave, 1, 1600
 	case clothing.Cotton:
 		// Matte and soft, with the gathers' folds shaded in.
-		mat.wrap, mat.spec, mat.shininess = 0.35, 0.05, 10
+		mat.Wrap, mat.Spec, mat.Shininess = 0.35, 0.05, 10
 		spec, _ := clothing.MaterialKind(p.Kind)
-		mat.grain, mat.grainScale, mat.gather = 1, float32(spec.Gather.Pitch), true
+		mat.Grain, mat.GrainStrength, mat.GrainScale = fr.GrainGather, 1, float32(spec.Gather.Pitch)
 	case clothing.Thread:
-		mat.wrap, mat.spec, mat.shininess = 0.3, 0.08, 12
+		mat.Wrap, mat.Spec, mat.Shininess = 0.3, 0.08, 12
 	case clothing.Lace:
 		// Cotton thread: matte, lit through from behind a little.
-		mat.wrap, mat.spec, mat.shininess = 0.4, 0.05, 8
+		mat.Wrap, mat.Spec, mat.Shininess = 0.4, 0.05, 8
 		spec, _ := clothing.TrimKind(p.Kind)
-		mat.lace, mat.laceRepeat = true, float32(spec.Repeat)
+		mat.Grain, mat.GrainScale = fr.GrainLace, float32(spec.Repeat)
 	case clothing.Frill:
 		// Cotton like the blouse's, its folds shaded like a gather's.
-		mat.wrap, mat.spec, mat.shininess = 0.35, 0.05, 10
+		mat.Wrap, mat.Spec, mat.Shininess = 0.35, 0.05, 10
 		spec, _ := clothing.TrimKind(p.Kind)
-		mat.grain, mat.grainScale, mat.gather = 1, float32(spec.Gather.Pitch), true
+		mat.Grain, mat.GrainStrength, mat.GrainScale = fr.GrainGather, 1, float32(spec.Gather.Pitch)
 	case clothing.Metal:
-		mat.wrap, mat.spec, mat.shininess = 0, 1.4, 90
+		mat.Wrap, mat.Spec, mat.Shininess = 0, 1.4, 90
 	case clothing.Hole:
-		mat.wrap, mat.spec, mat.shininess = 0, 0, 1
+		mat.Wrap, mat.Spec, mat.Shininess = 0, 0, 1
 	case clothing.Cord:
 		// Twisted cotton strands, matte with a soft sheen on each.
-		mat.wrap, mat.spec, mat.shininess = 0.3, 0.12, 14
-		mat.grain, mat.grainScale, mat.twist = 1, 1, true
+		mat.Wrap, mat.Spec, mat.Shininess = 0.3, 0.12, 14
+		mat.Grain, mat.GrainStrength, mat.GrainScale = fr.GrainTwist, 1, 1
 	case clothing.Ribbon:
 		// Satin: a bright, tight sheen.
-		mat.wrap, mat.spec, mat.shininess = 0.2, 0.6, 60
+		mat.Wrap, mat.Spec, mat.Shininess = 0.2, 0.6, 60
 	}
 	return mat
 }
@@ -334,10 +335,10 @@ func (w *wardrobe) relaxation(g *clothing.Garment, skin []mh.V3, restGen int) *c
 
 // syncMeshes removes the meshes of replaced parts and makes meshes for
 // new ones.
-func (w *wardrobe) syncMeshes(r *renderer) error {
+func (w *wardrobe) syncMeshes(r *fr.Renderer) error {
 	for _, p := range w.stale {
 		if p.mesh != nil {
-			r.removeMesh(p.mesh)
+			r.RemoveMesh(p.mesh)
 			p.mesh = nil
 		}
 	}
@@ -350,10 +351,10 @@ func (w *wardrobe) syncMeshes(r *renderer) error {
 				}
 				var err error
 				label := fmt.Sprintf("garment %d %s on skin %d", i, p.dress.Kind, s)
-				if p.mesh, err = r.addMesh(label, len(p.topo.src), p.topo.indices, garmentMaterial(p.dress)); err != nil {
+				if p.mesh, err = r.AddMesh(label, len(p.topo.src), p.topo.indices, garmentMaterial(p.dress)); err != nil {
 					return err
 				}
-				p.mesh.visible = false
+				p.mesh.Visible = false
 			}
 		}
 	}
@@ -363,14 +364,14 @@ func (w *wardrobe) syncMeshes(r *renderer) error {
 // upload writes packed parts (from pack) for skin s. It reports whether
 // they were current (packed since the last change), and whether a part
 // got its first vertices, so show is due.
-func (w *wardrobe) upload(r *renderer, s, version int, packed [][]byte) (current, first bool, err error) {
+func (w *wardrobe) upload(r *fr.Renderer, s, version int, packed [][]byte) (current, first bool, err error) {
 	if version != w.version {
 		return false, false, nil
 	}
 	k := 0
 	for _, parts := range w.parts[s] {
 		for _, p := range parts {
-			if err := r.uploadVertices(p.mesh, packed[k]); err != nil {
+			if err := r.UploadVertices(p.mesh, packed[k]); err != nil {
 				return true, first, err
 			}
 			first = first || !p.ready
@@ -383,12 +384,12 @@ func (w *wardrobe) upload(r *renderer, s, version int, packed [][]byte) (current
 
 // show makes skin s's garments visible (if worn) and the others hidden,
 // and draws skin s without the triangles they cover.
-func (w *wardrobe) show(r *renderer, s int, skinMesh *gpuMesh, skinTopo *topology) error {
+func (w *wardrobe) show(r *fr.Renderer, s int, skinMesh *fr.Mesh, skinTopo *topology) error {
 	for t := range w.parts {
 		for i, parts := range w.parts[t] {
 			for _, p := range parts {
 				if p.mesh != nil {
-					p.mesh.visible = w.worn && !w.hidden[i] && t == s && p.ready
+					p.mesh.Visible = w.worn && !w.hidden[i] && t == s && p.ready
 				}
 			}
 		}
@@ -407,7 +408,7 @@ func (w *wardrobe) show(r *renderer, s int, skinMesh *gpuMesh, skinTopo *topolog
 		}
 		idx = kept
 	}
-	return r.writeIndices(skinMesh, idx)
+	return r.WriteIndices(skinMesh, idx)
 }
 
 // coveredCount is the number of skin s's triangles under garments.

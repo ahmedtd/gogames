@@ -6,6 +6,7 @@ package main
 // mip chains, for every skin mesh.
 
 import (
+	fr "github.com/ahmedtd/gogames/lib/figurerender"
 	"image"
 	"image/color"
 	"sync"
@@ -105,8 +106,8 @@ func paint(j paintJob) *paintResult {
 	} else {
 		surface = image.NewRGBA(image.Rect(0, 0, n, n))
 	}
-	r.albedoMips = mipChain(r.albedo, true)
-	r.surfaceMips = mipChain(surface, false)
+	r.albedoMips = fr.MipChain(r.albedo, true)
+	r.surfaceMips = fr.MipChain(surface, false)
 	return r
 }
 
@@ -123,9 +124,9 @@ type paintKey struct {
 func solidSkin(n int, c [4]float32) *image.RGBA {
 	img := image.NewRGBA(image.Rect(0, 0, n, n))
 	px := color.RGBA{
-		uint8(255*linearToSRGB(float64(c[0])) + 0.5),
-		uint8(255*linearToSRGB(float64(c[1])) + 0.5),
-		uint8(255*linearToSRGB(float64(c[2])) + 0.5),
+		uint8(255*fr.LinearToSRGB(float64(c[0])) + 0.5),
+		uint8(255*fr.LinearToSRGB(float64(c[1])) + 0.5),
+		uint8(255*fr.LinearToSRGB(float64(c[2])) + 0.5),
 		255,
 	}
 	for i := 0; i < len(img.Pix); i += 4 {
@@ -174,10 +175,10 @@ func (v *viewer) takePaint() error {
 		return nil
 	}
 	for _, s := range v.skins {
-		if err := v.gpu.updateTexture(s.mesh, r.albedoMips); err != nil {
+		if err := v.gpu.UpdateTexture(s.mesh, r.albedoMips); err != nil {
 			return err
 		}
-		if err := v.gpu.updateSurface(s.mesh, r.surfaceMips); err != nil {
+		if err := v.gpu.UpdateSurface(s.mesh, r.surfaceMips); err != nil {
 			return err
 		}
 	}

@@ -49,7 +49,7 @@ func (v *viewer) syncUV(fbW, fbH int) error {
 	t := &c.gpu
 	c.view.resize(w, h)
 	c.ed.scale = c.view.scale
-	dev, q := v.gpu.device, v.gpu.queue
+	dev, q := v.gpu.Device(), v.gpu.Queue()
 	if t.r == nil {
 		var err error
 		if t.r, err = wgpuimui.New(dev, q, gputypes.TextureFormatRGBA8Unorm); err != nil {

@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/binary"
 	"fmt"
+	fr "github.com/ahmedtd/gogames/lib/figurerender"
 	"math"
 	"slices"
 	"strings"
@@ -119,7 +120,7 @@ func (v *viewer) setPose(p mh.Pose) {
 
 // pickBone returns the shown bone nearest framebuffer point (x, y) on
 // screen, within a few pixels, or -1.
-func (v *viewer) pickBone(x, y float64, vp viewport) int {
+func (v *viewer) pickBone(x, y float64, vp fr.Viewport) int {
 	if !v.showBones || v.joints == nil {
 		return -1
 	}
@@ -149,7 +150,7 @@ func segmentDist(px, py, ax, ay, bx, by float64) float64 {
 }
 
 // startGrab begins dragging bone b from framebuffer point (x, y).
-func (v *viewer) startGrab(b int, x, y float64, vp viewport) {
+func (v *viewer) startGrab(b int, x, y float64, vp fr.Viewport) {
 	s := v.model.Skeleton
 	g := &boneGrab{bone: b, lastX: x}
 	heads, _ := s.BoneEnds(v.joints, s.Solve(v.joints, v.pose))
@@ -175,7 +176,7 @@ func (v *viewer) startGrab(b int, x, y float64, vp viewport) {
 
 // dragPoint intersects the pointer ray with the plane through p facing the
 // camera.
-func (v *viewer) dragPoint(x, y float64, vp viewport, p v3) (v3, bool) {
+func (v *viewer) dragPoint(x, y float64, vp fr.Viewport, p v3) (v3, bool) {
 	eye, dir := v.cam.ray(x, y, vp)
 	_, _, _, back := v.cam.frame()
 	den := dir.dot(back)
@@ -187,7 +188,7 @@ func (v *viewer) dragPoint(x, y float64, vp viewport, p v3) (v3, bool) {
 }
 
 // moveGrab continues a drag to framebuffer point (x, y).
-func (v *viewer) moveGrab(x, y float64, vp viewport, twist bool) {
+func (v *viewer) moveGrab(x, y float64, vp fr.Viewport, twist bool) {
 	g, s := v.grab, v.model.Skeleton
 	pose := maps2(v.pose)
 	switch {
@@ -237,7 +238,7 @@ func (v *viewer) resetBone(b int) {
 
 // handlePoseInput handles bone picking and dragging. It reports whether
 // it used the pointer.
-func (v *viewer) handlePoseInput(ms *input.MouseState, kb *input.KeyboardState, x, y float64, vp viewport) bool {
+func (v *viewer) handlePoseInput(ms *input.MouseState, kb *input.KeyboardState, x, y float64, vp fr.Viewport) bool {
 	if v.grab != nil {
 		if !ms.Pressed(input.MouseButtonLeft) {
 			v.grab = nil
@@ -268,17 +269,17 @@ func (v *viewer) updateBones() error {
 	if v.boneMesh == nil {
 		return nil
 	}
-	v.capsuleMesh.visible = v.showBones && v.rag != nil
-	if v.capsuleMesh.visible {
+	v.capsuleMesh.Visible = v.showBones && v.rag != nil
+	if v.capsuleMesh.Visible {
 		c := v.ragdollCapsules()
-		v.capsuleMesh.nindex = uint32(len(c) / vertexStride)
-		if err := v.gpu.uploadVertices(v.capsuleMesh, c); err != nil {
+		v.capsuleMesh.SetIndexCount(len(c) / fr.VertexStride)
+		if err := v.gpu.UploadVertices(v.capsuleMesh, c); err != nil {
 			return err
 		}
 	}
-	v.boneMesh.visible = v.showBones && v.joints != nil && v.rag == nil
-	v.selMesh.visible = v.boneMesh.visible && v.selected >= 0
-	if !v.boneMesh.visible {
+	v.boneMesh.Visible = v.showBones && v.joints != nil && v.rag == nil
+	v.selMesh.Visible = v.boneMesh.Visible && v.selected >= 0
+	if !v.boneMesh.Visible {
 		return nil
 	}
 	s := v.model.Skeleton
@@ -296,15 +297,15 @@ func (v *viewer) updateBones() error {
 			all = octahedron(all, h, t)
 		}
 	}
-	v.boneMesh.nindex = uint32(len(all) / vertexStride)
-	v.selMesh.nindex = uint32(len(sel) / vertexStride)
+	v.boneMesh.SetIndexCount(len(all) / fr.VertexStride)
+	v.selMesh.SetIndexCount(len(sel) / fr.VertexStride)
 	if len(all) > 0 {
-		if err := v.gpu.uploadVertices(v.boneMesh, all); err != nil {
+		if err := v.gpu.UploadVertices(v.boneMesh, all); err != nil {
 			return err
 		}
 	}
 	if len(sel) > 0 {
-		return v.gpu.uploadVertices(v.selMesh, sel)
+		return v.gpu.UploadVertices(v.selMesh, sel)
 	}
 	return nil
 }
@@ -318,7 +319,7 @@ func octahedron(out []byte, h, t v3) []byte {
 	d := t.sub(h)
 	l := math.Sqrt(d.dot(d))
 	if l < 1e-6 {
-		return append(out, make([]byte, octahedronVerts*vertexStride)...)
+		return append(out, make([]byte, octahedronVerts*fr.VertexStride)...)
 	}
 	dir := d.scale(1 / l)
 	ref := v3{0, 0, 1}

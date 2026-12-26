@@ -6,6 +6,7 @@ package main
 
 import (
 	"encoding/binary"
+	fr "github.com/ahmedtd/gogames/lib/figurerender"
 	"math"
 
 	"github.com/ahmedtd/gogames/lib/clothing"
@@ -22,8 +23,8 @@ const (
 )
 
 var (
-	guideMaterial    = material{tint: [4]float32{0.95, 0.3, 0.75, 1}, wrap: 0.5, spec: 0.3, shininess: 30}
-	guideSelMaterial = material{tint: [4]float32{1.0, 0.75, 0.95, 1}, wrap: 0.5, spec: 0.3, shininess: 30}
+	guideMaterial    = fr.Material{Tint: [4]float32{0.95, 0.3, 0.75, 1}, Wrap: 0.5, Spec: 0.3, Shininess: 30}
+	guideSelMaterial = fr.Material{Tint: [4]float32{1.0, 0.75, 0.95, 1}, Wrap: 0.5, Spec: 0.3, Shininess: 30}
 )
 
 // syncGuideBody gives the editor the current body shape's rest skin and
@@ -49,7 +50,7 @@ func (v *viewer) updateGuides() error {
 	}
 	e := v.con.ed
 	show := v.con.on && e != nil && len(e.guides) > 0 && e.gbody != nil && v.skin < len(v.posed) && v.posed[v.skin] != nil
-	v.guideMesh.visible, v.guideSelMesh.visible = show, show
+	v.guideMesh.Visible, v.guideSelMesh.Visible = show, show
 	if !show {
 		return nil
 	}
@@ -121,13 +122,13 @@ func (v *viewer) updateGuides() error {
 		*out = tube(*out, place(c), place(c.Add(n.Scale(guideArrow))), guideFrameTube*1.5)
 	}
 	for _, m := range []struct {
-		mesh *gpuMesh
+		mesh *fr.Mesh
 		b    []byte
 	}{{v.guideMesh, all}, {v.guideSelMesh, sel}} {
-		b := m.b[:min(len(m.b), guideCap*vertexStride)]
-		m.mesh.nindex = uint32(len(b) / vertexStride)
+		b := m.b[:min(len(m.b), guideCap*fr.VertexStride)]
+		m.mesh.SetIndexCount(len(b) / fr.VertexStride)
 		if len(b) > 0 {
-			if err := v.gpu.uploadVertices(m.mesh, b); err != nil {
+			if err := v.gpu.UploadVertices(m.mesh, b); err != nil {
 				return err
 			}
 		}

@@ -1,6 +1,7 @@
 package main
 
 import (
+	fr "github.com/ahmedtd/gogames/lib/figurerender"
 	"math"
 	"testing"
 )
@@ -10,7 +11,7 @@ import (
 func TestProjectRay(t *testing.T) {
 	cam := defaultCamera(1.7)
 	cam.yaw, cam.pitch, cam.targetZ = 0.7, 0.2, 0.05
-	vp := viewport{0, 0, 1200, 900}
+	vp := fr.Viewport{W: 1200, H: 900}
 	for _, p := range []v3{{0, 1, 0}, {0.3, 1.5, 0.1}, {-0.4, 0.2, -0.2}} {
 		x, y, ok := cam.project(p, vp)
 		if !ok {

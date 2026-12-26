@@ -1,10 +1,8 @@
 package main
 
 import (
-	"context"
 	"errors"
 	"fmt"
-	"image"
 	"image/png"
 	"os"
 	"slices"
@@ -16,84 +14,6 @@ import (
 	"github.com/gogpu/gputypes"
 	"github.com/gogpu/wgpu"
 )
-
-// capture renders a w x h frame offscreen with draw and reads it back.
-func (r *renderer) capture(w, h int, draw func(*wgpu.CommandEncoder, *wgpu.TextureView) error) (*image.RGBA, error) {
-	format := r.format
-	tex, err := r.device.CreateTexture(&wgpu.TextureDescriptor{
-		Label:         "capture",
-		Size:          wgpu.Extent3D{Width: uint32(w), Height: uint32(h), DepthOrArrayLayers: 1},
-		MipLevelCount: 1,
-		SampleCount:   1,
-		Dimension:     gputypes.TextureDimension2D,
-		Format:        format,
-		Usage:         gputypes.TextureUsageRenderAttachment | gputypes.TextureUsageCopySrc,
-	})
-	if err != nil {
-		return nil, err
-	}
-	defer tex.Release()
-	view, err := r.device.CreateTextureView(tex, nil)
-	if err != nil {
-		return nil, err
-	}
-	defer view.Release()
-
-	stride := (w*4 + 255) / 256 * 256
-	size := uint64(stride * h)
-	buf, err := r.device.CreateBuffer(&wgpu.BufferDescriptor{
-		Label: "capture readback", Size: size, Usage: wgpu.BufferUsageMapRead | wgpu.BufferUsageCopyDst,
-	})
-	if err != nil {
-		return nil, err
-	}
-	defer buf.Release()
-
-	enc, err := r.device.CreateCommandEncoder(&wgpu.CommandEncoderDescriptor{Label: "capture"})
-	if err != nil {
-		return nil, err
-	}
-	if err := draw(enc, view); err != nil {
-		return nil, err
-	}
-	enc.CopyTextureToBuffer(tex, buf, []wgpu.BufferTextureCopy{{
-		BufferLayout: wgpu.ImageDataLayout{BytesPerRow: uint32(stride), RowsPerImage: uint32(h)},
-		TextureBase:  wgpu.ImageCopyTexture{Texture: tex, Aspect: gputypes.TextureAspectAll},
-		Size:         wgpu.Extent3D{Width: uint32(w), Height: uint32(h), DepthOrArrayLayers: 1},
-	}})
-	cmd, err := enc.Finish()
-	if err != nil {
-		return nil, err
-	}
-	if _, err := r.queue.Submit(cmd); err != nil {
-		return nil, err
-	}
-	if err := buf.Map(context.Background(), wgpu.MapModeRead, 0, size); err != nil {
-		return nil, err
-	}
-	defer buf.Unmap()
-	mr, err := buf.MappedRange(0, size)
-	if err != nil {
-		return nil, err
-	}
-	src := mr.Bytes()
-	img := image.NewRGBA(image.Rect(0, 0, w, h))
-	bgra := format == gputypes.TextureFormatBGRA8Unorm || format == gputypes.TextureFormatBGRA8UnormSrgb
-	for y := range h {
-		row := src[y*stride : y*stride+4*w]
-		dst := img.Pix[y*img.Stride : y*img.Stride+4*w]
-		copy(dst, row)
-		if bgra {
-			for x := 0; x < 4*w; x += 4 {
-				dst[x], dst[x+2] = dst[x+2], dst[x]
-			}
-		}
-		for x := 3; x < 4*w; x += 4 {
-			dst[x] = 255
-		}
-	}
-	return img, nil
-}
 
 // captureWidth is a -capture frame's width: 900 pixels of body beside
 // the panel, or in construction mode 1500 (the layout gives the body
@@ -117,7 +37,7 @@ func (v *viewer) captureWidth() (int, error) {
 func (v *viewer) saveCapture(fbW, fbH int) error {
 	// Again, for status lines that tell of this frame's results.
 	v.buildUI(fbW, fbH, nil)
-	out, err := v.gpu.capture(fbW, fbH, func(enc *wgpu.CommandEncoder, view *wgpu.TextureView) error {
+	out, err := v.gpu.Capture(fbW, fbH, func(enc *wgpu.CommandEncoder, view *wgpu.TextureView) error {
 		return v.drawFrame(enc, view, fbW, fbH)
 	})
 	if err != nil {

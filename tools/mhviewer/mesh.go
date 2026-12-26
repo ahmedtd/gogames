@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/binary"
+	fr "github.com/ahmedtd/gogames/lib/figurerender"
 	"io/fs"
 	"maps"
 	"math"
@@ -13,10 +14,6 @@ import (
 
 	mh "github.com/ahmedtd/gogames/lib/makehuman"
 )
-
-// vertexStride is the size of one GPU vertex: position, normal and UV,
-// as float32.
-const vertexStride = 32
 
 // morphResult is one morphed body, ready to upload.
 type morphResult struct {
@@ -334,7 +331,7 @@ func (t *topology) pack(verts []mh.V3, ground float64) []byte {
 			normals[i] = normals[i].Add(n)
 		}
 	}
-	out := make([]byte, 0, len(t.src)*vertexStride)
+	out := make([]byte, 0, len(t.src)*fr.VertexStride)
 	put := func(x float64) {
 		out = binary.LittleEndian.AppendUint32(out, math.Float32bits(float32(x)))
 	}

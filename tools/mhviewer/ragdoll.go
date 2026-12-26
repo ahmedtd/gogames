@@ -6,6 +6,7 @@ package main
 
 import (
 	"encoding/binary"
+	fr "github.com/ahmedtd/gogames/lib/figurerender"
 	"image"
 	"image/color"
 	"math"
@@ -64,7 +65,7 @@ func (v *viewer) startRagdoll() error {
 	}
 	v.jig.hop = -1
 	v.grab, v.selected = nil, -1
-	v.floorMesh.visible = true
+	v.floorMesh.Visible = true
 	v.requestMorph()
 	return nil
 }
@@ -74,7 +75,7 @@ func (v *viewer) stopRagdoll() {
 	if v.jig.sim != nil {
 		v.jig.sim.Reset() // standing up is a jump, not a motion
 	}
-	v.floorMesh.visible = false
+	v.floorMesh.Visible = false
 	v.requestMorph()
 }
 
@@ -131,7 +132,7 @@ func (v *viewer) boneTransforms() []mh.Affine {
 
 // handleRagdollInput grabs and drags parts. It reports whether it used
 // the pointer.
-func (v *viewer) handleRagdollInput(ms *input.MouseState, x, y float64, vp viewport) bool {
+func (v *viewer) handleRagdollInput(ms *input.MouseState, x, y float64, vp fr.Viewport) bool {
 	r := v.rag
 	if r.grab != nil {
 		if !ms.Pressed(input.MouseButtonLeft) {

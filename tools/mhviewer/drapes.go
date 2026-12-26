@@ -15,6 +15,7 @@ package main
 import (
 	"encoding/binary"
 	"fmt"
+	fr "github.com/ahmedtd/gogames/lib/figurerender"
 	"log"
 	"math"
 
@@ -62,7 +63,7 @@ type drapeSim struct {
 	fine, fineN []mh.V3
 	// meshes draw the fine mesh, one for each of its materials; parts
 	// the panel's stitches, trims and decorations on it.
-	meshes []*gpuMesh
+	meshes []*fr.Mesh
 	parts  []drapePart
 }
 
@@ -70,7 +71,7 @@ type drapeSim struct {
 type drapePart struct {
 	dress *clothing.DressPart
 	topo  *topology
-	mesh  *gpuMesh
+	mesh  *fr.Mesh
 }
 
 // drapeBuild is a build of the worn drapes, from the goroutine that
@@ -179,10 +180,10 @@ func (v *viewer) takeDrapes(b drapeBuild) error {
 	s := &v.drapes
 	for _, sim := range s.sims {
 		for _, m := range sim.meshes {
-			v.gpu.removeMesh(m)
+			v.gpu.RemoveMesh(m)
 		}
 		for _, p := range sim.parts {
-			v.gpu.removeMesh(p.mesh)
+			v.gpu.RemoveMesh(p.mesh)
 		}
 	}
 	s.sims, s.key, s.built = b.sims, b.key, true
@@ -211,13 +212,16 @@ func (v *viewer) takeDrapes(b drapeBuild) error {
 			mat := garmentMaterial(&clothing.DressPart{Kind: spec.Name, Color: spec.Color})
 			// The panel's UVs aren't body UV: no gathers' folds, no grain
 			// laid out for body UV.
-			mat.gather, mat.grain = false, 0
+			if mat.Grain == fr.GrainGather {
+				mat.Grain = fr.GrainPebbles
+			}
+			mat.GrainStrength = 0
 			label := fmt.Sprintf("drape %d of garment %d, material %d", i, sim.garment, m)
-			mesh, err := v.gpu.addMesh(label, 2*len(r.Fine.Grid), drapeIndices(r, m), mat)
+			mesh, err := v.gpu.AddMesh(label, 2*len(r.Fine.Grid), drapeIndices(r, m), mat)
 			if err != nil {
 				return err
 			}
-			mesh.visible = false
+			mesh.Visible = false
 			sim.meshes = append(sim.meshes, mesh)
 		}
 		for pi := range r.Parts {
@@ -229,11 +233,11 @@ func (v *viewer) takeDrapes(b drapeBuild) error {
 			}
 			topo := uvTopology(faces, faceUVs, dp.UVs)
 			label := fmt.Sprintf("drape %d of garment %d, %s", i, sim.garment, dp.Kind)
-			mesh, err := v.gpu.addMesh(label, len(topo.src), topo.indices, garmentMaterial(dp))
+			mesh, err := v.gpu.AddMesh(label, len(topo.src), topo.indices, garmentMaterial(dp))
 			if err != nil {
 				return err
 			}
-			mesh.visible = false
+			mesh.Visible = false
 			sim.parts = append(sim.parts, drapePart{dress: dp, topo: topo, mesh: mesh})
 		}
 		log.Printf("drape on %s: %d by %d grid, %d fine vertices", sim.g.Name, r.Rows, r.Cols, len(r.Fine.Grid))
@@ -377,17 +381,17 @@ func (v *viewer) updateDrapes() error {
 		sim.fineN = sim.rig.FineNormals(sim.fine, sim.fineN)
 		vb := v.drapeVertices(sim)
 		for _, m := range sim.meshes {
-			if err := v.gpu.uploadVertices(m, vb); err != nil {
+			if err := v.gpu.UploadVertices(m, vb); err != nil {
 				return err
 			}
-			m.visible = v.wear.worn
+			m.Visible = v.wear.worn
 		}
 		for _, p := range sim.parts {
 			pts := p.dress.Place(sim.fine, sim.fineN)
-			if err := v.gpu.uploadVertices(p.mesh, p.topo.pack(pts, v.ground)); err != nil {
+			if err := v.gpu.UploadVertices(p.mesh, p.topo.pack(pts, v.ground)); err != nil {
 				return err
 			}
-			p.mesh.visible = v.wear.worn
+			p.mesh.Visible = v.wear.worn
 		}
 	}
 	return nil
@@ -398,7 +402,7 @@ func (v *viewer) updateDrapes() error {
 // its panel's, at body UV's scale.
 func (v *viewer) drapeVertices(sim *drapeSim) []byte {
 	n := len(sim.fine)
-	out := make([]byte, 0, 2*n*vertexStride)
+	out := make([]byte, 0, 2*n*fr.VertexStride)
 	uvs := sim.rig.Fine.UVs
 	for side := range 2 {
 		for i, p := range sim.fine {

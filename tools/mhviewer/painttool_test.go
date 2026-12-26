@@ -77,7 +77,7 @@ func TestPaintTool(t *testing.T) {
 }
 
 func TestPainter(t *testing.T) {
-	base := solidSkin(128, skinMaterial.tint)
+	base := solidSkin(128, skinMaterial.Tint)
 	p := &clothing.Pattern{Paint: []clothing.PaintStroke{{Color: [4]float64{0, 0, 1, 1}, Gloss: 1, Radius: 0.05, Points: [][2]float64{{0.5, 0.5}}}}}
 	pt := newPainter()
 	pt.request(paintJob{base: base})

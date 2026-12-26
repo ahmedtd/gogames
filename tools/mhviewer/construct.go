@@ -5,6 +5,7 @@ package main
 
 import (
 	"fmt"
+	fr "github.com/ahmedtd/gogames/lib/figurerender"
 	"math"
 	"slices"
 	"strings"
@@ -55,15 +56,15 @@ type compileResult struct {
 	dur   time.Duration
 }
 
-// layout returns the 3D viewport and the UV view's left edge and width (0
+// layout returns the 3D fr.Viewport and the UV view's left edge and width (0
 // outside construction mode).
-func (v *viewer) layout(fbW, fbH int) (vp viewport, uvX, uvW int) {
+func (v *viewer) layout(fbW, fbH int) (vp fr.Viewport, uvX, uvW int) {
 	w := fbW - v.panelW
 	if !v.con.on || v.con.ed == nil {
-		return viewport{0, 0, float32(w), float32(fbH)}, w, 0
+		return fr.Viewport{W: float32(w), H: float32(fbH)}, w, 0
 	}
 	left := w * 2 / 5
-	return viewport{0, 0, float32(left), float32(fbH)}, left, w - left
+	return fr.Viewport{W: float32(left), H: float32(fbH)}, left, w - left
 }
 
 // compileGarment conforms the edited garment again after a change, on
@@ -136,11 +137,11 @@ func (v *viewer) compileGarment() error {
 // handleConstructInput feeds the editor: the pointer over the UV view, or
 // over the body with shift held, and the editor's keys. It reports whether
 // it took the pointer (so the 3D view should not orbit).
-func (v *viewer) handleConstructInput(ms *input.MouseState, kb *input.KeyboardState, mx, my float32, wheel float32, vp viewport, uvX, uvW int) bool {
+func (v *viewer) handleConstructInput(ms *input.MouseState, kb *input.KeyboardState, mx, my float32, wheel float32, vp fr.Viewport, uvX, uvW int) bool {
 	c := &v.con
 	e := c.ed
 	inUV := int(mx) >= uvX && int(mx) < uvX+uvW
-	in3D := mx >= vp.x && mx < vp.x+vp.w
+	in3D := mx >= vp.X && mx < vp.X+vp.W
 	shift := kb.Modifier(input.ModShift)
 	dx, dy := mx-c.lastX, my-c.lastY
 	c.lastX, c.lastY = mx, my
@@ -576,7 +577,7 @@ var constructKeys = []input.Key{input.Key1, input.Key3, input.Key7, input.KeySpa
 
 // pickUV casts the pointer ray at the shown skin and returns the UV point
 // it hits first.
-func (v *viewer) pickUV(x, y float64, vp viewport) ([2]float64, bool) {
+func (v *viewer) pickUV(x, y float64, vp fr.Viewport) ([2]float64, bool) {
 	if v.skin >= len(v.posed) || v.posed[v.skin] == nil {
 		return [2]float64{}, false
 	}

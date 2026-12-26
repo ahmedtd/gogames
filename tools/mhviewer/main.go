@@ -32,6 +32,7 @@ package main
 import (
 	"flag"
 	"fmt"
+	fr "github.com/ahmedtd/gogames/lib/figurerender"
 	"image"
 	"image/color"
 	"image/draw"
@@ -121,10 +122,10 @@ type viewer struct {
 	tone      skinTone // last requested
 	baking    bool
 	pigments  [2]float64 // melanin, hemoglobin of the shown bake
-	gpu       *renderer
+	gpu       *fr.Renderer
 	skins     []skin
 	skin      int      // index into skins
-	eyeMesh   *gpuMesh // or nil
+	eyeMesh   *fr.Mesh // or nil
 	cam       orbitCamera
 	spin      bool
 
@@ -179,21 +180,21 @@ type viewer struct {
 	limbs        map[string]mh.Limb
 	grab         *boneGrab
 	selected     int // bone, or -1
-	boneMesh     *gpuMesh
-	selMesh      *gpuMesh
+	boneMesh     *fr.Mesh
+	selMesh      *fr.Mesh
 
 	// The ragdoll (see ragdoll.go); rest is the rest body it is fitted to.
 	rest []mh.V3
 	rag  *ragdollState
 	// jig swings the soft tissue (see jiggle.go).
 	jig         jiggleState
-	floorMesh   *gpuMesh
-	capsuleMesh *gpuMesh
+	floorMesh   *fr.Mesh
+	capsuleMesh *fr.Mesh
 	// drapes are the worn garments' drapes (drapes.go); hold is -hold.
 	drapes drapeState
 	hold   string
 	// The guides in 3D (guides3d.go), and what they were built for.
-	guideMesh, guideSelMesh *gpuMesh
+	guideMesh, guideSelMesh *fr.Mesh
 	guideKey                guideKey
 	// restSkins holds every skin in the rest pose of the body shape,
 	// counted by restGen, for cutting guides; guideBodyKey is the shape
@@ -383,7 +384,7 @@ func run(dataDir string, width, height int, o options) error {
 		v.baker = newBaker(layers)
 	}
 	if v.skinTex == nil {
-		v.skinTex = solidSkin(1024, skinMaterial.tint)
+		v.skinTex = solidSkin(1024, skinMaterial.Tint)
 	}
 	if b := v.skinTex.Bounds(); b.Dx() == b.Dy() {
 		v.painter = newPainter()
@@ -501,7 +502,8 @@ func (v *viewer) drawFrame(enc *wgpu.CommandEncoder, target *wgpu.TextureView, f
 	var clear *gputypes.Color
 	if v.haveMesh {
 		vp, _, _ := v.layout(fbW, fbH)
-		if err := v.gpu.draw(enc, target, fbW, fbH, vp, &v.cam); err != nil {
+		view := v.cam.view()
+		if err := v.gpu.Draw(enc, target, fbW, fbH, vp, &view); err != nil {
 			return err
 		}
 	} else {
@@ -557,7 +559,7 @@ func (v *viewer) update(fbW, fbH int, dt float64, in *input.State) (bool, error)
 	if fbW <= v.panelW+16 {
 		return false, nil
 	}
-	v.gpu.collect()
+	v.gpu.Collect()
 	if err := v.compileGarment(); err != nil {
 		return false, err
 	}
@@ -579,12 +581,12 @@ func (v *viewer) update(fbW, fbH int, dt float64, in *input.State) (bool, error)
 		v.morphErr = r.err
 		if r.err == nil {
 			for i, b := range r.skins {
-				if err := v.gpu.uploadVertices(v.skins[i].mesh, b); err != nil {
+				if err := v.gpu.UploadVertices(v.skins[i].mesh, b); err != nil {
 					return false, err
 				}
 			}
 			if v.eyeMesh != nil {
-				if err := v.gpu.uploadVertices(v.eyeMesh, r.eyes); err != nil {
+				if err := v.gpu.UploadVertices(v.eyeMesh, r.eyes); err != nil {
 					return false, err
 				}
 			}
@@ -882,7 +884,7 @@ func (v *viewer) handleInput(in *input.State, scale float32, fbW, fbH int, dt fl
 		v.setWorn(!v.wear.worn)
 	case kb.JustPressed(input.KeyE):
 		if v.eyeMesh != nil {
-			v.eyeMesh.visible = !v.eyeMesh.visible
+			v.eyeMesh.Visible = !v.eyeMesh.Visible
 		}
 	}
 }
@@ -910,17 +912,17 @@ func (v *viewer) updatePivot() {
 
 // Materials. Tints are linear; the eye texture is sRGB.
 var (
-	skinMaterial = material{tint: [4]float32{0.72, 0.47, 0.36, 1}, wrap: 0.35, spec: 0.10, shininess: 40}
+	skinMaterial = fr.Material{Tint: [4]float32{0.72, 0.47, 0.36, 1}, Wrap: 0.35, Spec: 0.10, Shininess: 40}
 	// Eyes are wet: a tight, bright highlight. The texture's transparent
 	// corner is mapped onto the cornea faces, which are cut away.
-	eyeMaterial = material{tint: [4]float32{1, 1, 1, 1}, alphaCutoff: 0.5, wrap: 0.1, spec: 0.6, shininess: 150}
+	eyeMaterial = fr.Material{Tint: [4]float32{1, 1, 1, 1}, AlphaCutoff: 0.5, Wrap: 0.1, Spec: 0.6, Shininess: 150}
 	// Bones are drawn through the body.
-	boneMaterial         = material{tint: [4]float32{0.45, 0.62, 0.85, 1}, wrap: 0.6, spec: 0.2, shininess: 20}
-	selectedBoneMaterial = material{tint: [4]float32{1.0, 0.55, 0.15, 1}, wrap: 0.6, spec: 0.2, shininess: 20}
+	boneMaterial         = fr.Material{Tint: [4]float32{0.45, 0.62, 0.85, 1}, Wrap: 0.6, Spec: 0.2, Shininess: 20}
+	selectedBoneMaterial = fr.Material{Tint: [4]float32{1.0, 0.55, 0.15, 1}, Wrap: 0.6, Spec: 0.2, Shininess: 20}
 )
 
 func (v *viewer) initGPU(device *wgpu.Device, queue *wgpu.Queue, format gputypes.TextureFormat) error {
-	r, err := newRenderer(device, queue, format)
+	r, err := fr.New(device, queue, format)
 	if err != nil {
 		return err
 	}
@@ -934,11 +936,11 @@ func (v *viewer) initGPU(device *wgpu.Device, queue *wgpu.Queue, format gputypes
 			t = proxyTopology(s.proxy)
 		}
 		mat := skinMaterial
-		mat.texture, mat.tint = v.skinTex, [4]float32{1, 1, 1, 1}
+		mat.Texture, mat.Tint = v.skinTex, [4]float32{1, 1, 1, 1}
 		if v.painter != nil {
-			mat.surface = image.NewRGBA(v.skinTex.Bounds())
+			mat.Surface = image.NewRGBA(v.skinTex.Bounds())
 		}
-		if s.mesh, err = r.addMesh("skin "+s.name, len(t.src), t.indices, mat); err != nil {
+		if s.mesh, err = r.AddMesh("skin "+s.name, len(t.src), t.indices, mat); err != nil {
 			return err
 		}
 		s.topo = t
@@ -949,8 +951,8 @@ func (v *viewer) initGPU(device *wgpu.Device, queue *wgpu.Queue, format gputypes
 	if v.eyes != nil {
 		t := proxyTopology(v.eyes)
 		mat := eyeMaterial
-		mat.texture = v.eyeTex
-		if v.eyeMesh, err = r.addMesh("eyes", len(t.src), t.indices, mat); err != nil {
+		mat.Texture = v.eyeTex
+		if v.eyeMesh, err = r.AddMesh("eyes", len(t.src), t.indices, mat); err != nil {
 			return err
 		}
 	}
@@ -959,40 +961,40 @@ func (v *viewer) initGPU(device *wgpu.Device, queue *wgpu.Queue, format gputypes
 	for i := range idx {
 		idx[i] = uint32(i)
 	}
-	if v.boneMesh, err = r.addMesh("bones", n, idx, boneMaterial); err != nil {
+	if v.boneMesh, err = r.AddMesh("bones", n, idx, boneMaterial); err != nil {
 		return err
 	}
-	if v.selMesh, err = r.addMesh("selected bone", octahedronVerts, idx[:octahedronVerts], selectedBoneMaterial); err != nil {
+	if v.selMesh, err = r.AddMesh("selected bone", octahedronVerts, idx[:octahedronVerts], selectedBoneMaterial); err != nil {
 		return err
 	}
-	v.boneMesh.overlay, v.selMesh.overlay = true, true
+	v.boneMesh.Overlay, v.selMesh.Overlay = true, true
 	cidx := make([]uint32, 16*capsuleVerts)
 	for i := range cidx {
 		cidx[i] = uint32(i)
 	}
-	if v.capsuleMesh, err = r.addMesh("ragdoll", len(cidx), cidx, boneMaterial); err != nil {
+	if v.capsuleMesh, err = r.AddMesh("ragdoll", len(cidx), cidx, boneMaterial); err != nil {
 		return err
 	}
-	v.capsuleMesh.overlay, v.capsuleMesh.visible = true, false
+	v.capsuleMesh.Overlay, v.capsuleMesh.Visible = true, false
 	gidx := make([]uint32, guideCap)
 	for i := range gidx {
 		gidx[i] = uint32(i)
 	}
-	if v.guideMesh, err = r.addMesh("guides", guideCap, gidx, guideMaterial); err != nil {
+	if v.guideMesh, err = r.AddMesh("guides", guideCap, gidx, guideMaterial); err != nil {
 		return err
 	}
-	if v.guideSelMesh, err = r.addMesh("selected guides", guideCap, gidx, guideSelMaterial); err != nil {
+	if v.guideSelMesh, err = r.AddMesh("selected guides", guideCap, gidx, guideSelMaterial); err != nil {
 		return err
 	}
-	v.guideMesh.visible, v.guideSelMesh.visible = false, false
+	v.guideMesh.Visible, v.guideSelMesh.Visible = false, false
 	fv, fi := floorVertices()
-	if v.floorMesh, err = r.addMesh("floor", 4, fi, material{tint: [4]float32{1, 1, 1, 1}, wrap: 0.1, texture: floorTexture()}); err != nil {
+	if v.floorMesh, err = r.AddMesh("floor", 4, fi, fr.Material{Tint: [4]float32{1, 1, 1, 1}, Wrap: 0.1, Texture: floorTexture()}); err != nil {
 		return err
 	}
-	if err := r.uploadVertices(v.floorMesh, fv); err != nil {
+	if err := r.UploadVertices(v.floorMesh, fv); err != nil {
 		return err
 	}
-	v.floorMesh.visible = false
+	v.floorMesh.Visible = false
 	v.gpu = r
 	if err := v.updateBones(); err != nil {
 		return err
@@ -1006,7 +1008,7 @@ func (v *viewer) initGPU(device *wgpu.Device, queue *wgpu.Queue, format gputypes
 type skin struct {
 	name, label string
 	proxy       *mh.Proxy // nil for the base skin
-	mesh        *gpuMesh
+	mesh        *fr.Mesh
 	topo        *topology
 }
 
@@ -1014,7 +1016,7 @@ func (v *viewer) setSkin(i int) {
 	v.skin = i
 	for j := range v.skins {
 		if m := v.skins[j].mesh; m != nil {
-			m.visible = j == i
+			m.Visible = j == i
 		}
 	}
 	if err := v.wear.show(v.gpu, i, v.skins[i].mesh, v.skins[i].topo); err != nil {

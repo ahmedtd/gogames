@@ -6,6 +6,7 @@ package main
 
 import (
 	"fmt"
+	fr "github.com/ahmedtd/gogames/lib/figurerender"
 	"slices"
 
 	"github.com/ahmedtd/gogames/lib/clothing"
@@ -14,11 +15,11 @@ import (
 
 // toSRGB and toLinear convert colours for the UI, which works in sRGB.
 func toSRGB(c [3]float64) [3]float64 {
-	return [3]float64{linearToSRGB(c[0]), linearToSRGB(c[1]), linearToSRGB(c[2])}
+	return [3]float64{fr.LinearToSRGB(c[0]), fr.LinearToSRGB(c[1]), fr.LinearToSRGB(c[2])}
 }
 
 func toLinear(c [3]float64) [3]float64 {
-	return [3]float64{srgbToLinear(c[0]), srgbToLinear(c[1]), srgbToLinear(c[2])}
+	return [3]float64{fr.SRGBToLinear(c[0]), fr.SRGBToLinear(c[1]), fr.SRGBToLinear(c[2])}
 }
 
 // Paint palettes. Colours are linear RGB.

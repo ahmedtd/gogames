@@ -162,7 +162,7 @@ func (v *viewer) viewMode(ui *imui.Context) {
 	ui.Checkbox("Turntable", &v.spin)
 	ui.SetItemTooltip("Space: turn the body slowly")
 	if v.eyeMesh != nil {
-		ui.Checkbox("Eyes", &v.eyeMesh.visible)
+		ui.Checkbox("Eyes", &v.eyeMesh.Visible)
 		ui.SetItemTooltip("E")
 	}
 	if len(v.wear.patterns) > 0 {
