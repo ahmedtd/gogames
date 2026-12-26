@@ -55,6 +55,42 @@ takes 0.5 to 0.7 s to make. A step of a figure in a dirndl and a pleated
 skirt takes about 11 ms of one core, spread over skinning and fitting
 the skin, placing the garments' parts, packing vertices and the drapes;
 no one part dominates, so the next big saving is skinning on the GPU.
+Baked at rest (below), the step takes about 6.3 ms: skinning is 56% of
+it and the drapes 40%. Frames are the same but for the skirts' swing,
+which the cloth simulation amplifies from tiny differences at the waist.
+
+## Skinning on the GPU
+
+A figure's shape is fixed once it is made: the body, the garments' fit
+and relaxation, the lift that keeps each garment over the one under it,
+the gathers' puffing out, and where each part (a thick material's
+extrusion, stitches, trims, eyelets, lacing) sits on its garment. Only
+the pose changes. The viewer re-applies all of these to the posed
+garment every frame, because its garments change as they are edited; a
+game's do not.
+
+So a figure bakes every mesh at rest when it is made: each vertex gets
+its rest position, its rest normal and its bone influences, merged from
+what it is built on (a replacement skin's vertex from its reference
+vertices', a part's point from the garment vertices it is placed on).
+A frame is then the same linear blend skinning of every mesh, which a
+compute shader can do. Offsets out from the surface (lifts, gathers,
+trims) turn with the blended bones rather than following the posed
+surface's normal; at sharply bent joints that may thin or thicken them
+a little.
+
+Steps:
+
+1. Bake at rest, skin on the CPU. Compare frames with the old way.
+2. Skin on the GPU: the rest positions, normals and influences (at most
+   eight a vertex, the strongest, renormalized) in storage buffers, the
+   bone transforms in a uniform or storage buffer, and a compute pass
+   that writes the posed vertices into the renderer's shared vertex
+   buffer before the frame draws (and the ray tracer's acceleration
+   structures are rebuilt from it).
+3. The drapes: their targets and the garment tops they hang from are
+   skinned too; the cloth stays on the CPU, and their fine meshes and
+   the parts placed on them might move to the GPU after.
 
 ## The program: `games/figures/cmd/figures`
 
@@ -69,3 +105,6 @@ motion.
 
 - [x] `lib/figure`, and the viewer on it
 - [x] `games/figures` (`games/figures/cmd/figures`)
+- [x] Skinning at rest, on the CPU
+- [ ] Skinning on the GPU
+- [ ] Drapes' targets skinned

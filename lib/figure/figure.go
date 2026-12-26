@@ -54,9 +54,10 @@ type Figure struct {
 	joints         []mh.V3
 	limits         mh.Limits
 
-	skin, eyes *fr.Mesh
-	garments   []*garment
-	drapes     []*drape
+	skin, eyes  *fr.Mesh
+	skinS, eyeS *skinned // baked at rest
+	garments    []*garment
+	drapes      []*drape
 
 	tissue *jiggle.Sim
 	// rd is a ragdoll of the body, for its capsules, and soft the spheres
@@ -70,7 +71,6 @@ type Figure struct {
 	// The last step's vertices, for Upload.
 	skinV, eyeV []byte
 	stepped     bool
-	posed       []mh.V3
 	xf          []mh.Affine
 }
 
@@ -80,13 +80,18 @@ type garment struct {
 	d     *clothing.Dressing
 	rel   *clothing.Relaxation
 	parts []*part
+	// base is the garment's own vertices, fitted, relaxed, lifted and
+	// displaced at rest, for its drapes to hang from; nil without drapes.
+	base *skinned
 }
 
 // part is one mesh of a garment or drape: a material, or the thread or
-// decorations (see clothing.Dress).
+// decorations (see clothing.Dress). A garment's parts are baked at rest
+// (s); a drape's are placed on the cloth each step.
 type part struct {
 	dress *clothing.DressPart
 	topo  *Topology
+	s     *skinned
 	mesh  *fr.Mesh
 	v     []byte
 }
@@ -154,6 +159,16 @@ func New(r *fr.Renderer, a *Assets, name string, s Spec) (_ *Figure, err error) 
 	f.restSkin = f.rest[:m.BodyVerts]
 	if a.Skin != nil {
 		f.restSkin = a.Skin.Fit(f.rest)
+		f.skinS = newSkinned(a.skinTopo, f.restSkin, nil, f.proxyInfluences(a.Skin))
+	} else {
+		inf := make([][]mh.Influence, m.BodyVerts)
+		for k := range inf {
+			inf[k] = blend(sk.Weights[k:k+1], []float64{1}, f.root())
+		}
+		f.skinS = newSkinned(a.skinTopo, f.restSkin, nil, inf)
+	}
+	if a.Eyes != nil {
+		f.eyeS = newSkinned(a.eyeTopo, a.Eyes.Fit(f.rest), nil, f.proxyInfluences(a.Eyes))
 	}
 
 	var patterns []*clothing.Pattern
@@ -175,12 +190,26 @@ func New(r *fr.Renderer, a *Assets, name string, s Spec) (_ *Figure, err error) 
 		for ti, c := range cg.Covered {
 			covered[ti] = covered[ti] || c
 		}
+		// At rest: fitted, relaxed, lifted over the garments under it,
+		// and puffed out by its gathers.
+		verts := cg.FitRelaxed(f.restSkin, g.rel)
+		cg.Lift(verts, GarmentLift*float64(i+1))
+		g.d.Displace(verts)
+		normals := g.d.Normals(verts)
+		inf := make([][]mh.Influence, len(verts))
+		for k := range verts {
+			inf[k] = blend(cg.Influences[k:k+1], []float64{1}, f.root())
+		}
+		if len(g.d.Drapes) > 0 {
+			g.base = newSkinned(nil, verts, normals, inf)
+		}
 		for k := range g.d.Parts {
 			label := fmt.Sprintf("%s: garment %d %s", name, i, g.d.Parts[k].Kind)
 			pt, err := newPart(r, label, &g.d.Parts[k])
 			if err != nil {
 				return nil, err
 			}
+			pt.bake(verts, normals, inf, f.root())
 			g.parts = append(g.parts, pt)
 		}
 		f.garments = append(f.garments, g)
@@ -272,6 +301,44 @@ func (f *Figure) addDrapes(g *garment, gi int) error {
 	return nil
 }
 
+// root is the root bone, for vertices no bone moves.
+func (f *Figure) root() int { return max(f.a.Model.Skeleton.Bone("root"), 0) }
+
+// proxyInfluences are a proxy's vertices' bone influences: the blend of
+// its reference vertices' (as mh.Proxy.FitPosed skins them).
+func (f *Figure) proxyInfluences(p *mh.Proxy) [][]mh.Influence {
+	w := f.a.Model.Skeleton.Weights
+	out := make([][]mh.Influence, len(p.Ref))
+	for i, r := range p.Ref {
+		out[i] = blend([][]mh.Influence{w[r[0]], w[r[1]], w[r[2]]}, p.Weight[i][:], f.root())
+	}
+	return out
+}
+
+// bake places the part on the garment's rest vertices verts (with
+// normals and influences inf): each point gets its rest place and the
+// blend of the influences of the vertices it is placed on.
+func (p *part) bake(verts, normals []mh.V3, inf [][]mh.Influence, root int) {
+	pos := p.dress.Place(verts, normals)
+	pinf := make([][]mh.Influence, len(pos))
+	for i, q := range p.dress.Points {
+		var lists [][]mh.Influence
+		var ws []float64
+		for k, v := range q.V {
+			if q.W[k] != 0 {
+				lists, ws = append(lists, inf[v]), append(ws, q.W[k])
+			}
+		}
+		for k, v := range q.V2 {
+			if q.W2[k] != 0 {
+				lists, ws = append(lists, inf[v]), append(ws, q.W2[k])
+			}
+		}
+		pinf[i] = blend(lists, ws, root)
+	}
+	p.s = newSkinned(p.topo, pos, nil, pinf)
+}
+
 // Skeleton is the figure's skeleton (every figure's is the model's).
 func (f *Figure) Skeleton() *mh.Skeleton { return f.a.Model.Skeleton }
 
@@ -310,8 +377,6 @@ func (f *Figure) Teleport() { f.jump = true }
 // touches only the figure: figures can step on their own goroutines. Its
 // vertices reach the renderer at Upload.
 func (f *Figure) Step(dt float64, g []mh.Affine, place mh.Affine) {
-	m := f.a.Model
-	sk := m.Skeleton
 	// Into the world: down onto the ground, then to the place.
 	toWorld := mh.Affine{R: mh.Identity3(), T: mh.V3{0, -f.ground, 0}}.Then(place)
 	xf := make([]mh.Affine, len(g))
@@ -325,51 +390,39 @@ func (f *Figure) Step(dt float64, g []mh.Affine, place mh.Affine) {
 	f.tissue.Step(xf, min(dt, 0.05))
 	f.xf = xf
 
-	if f.a.Skin != nil {
-		f.posed = f.a.Skin.FitPosed(f.rest, sk, xf)
-	} else {
-		if len(f.posed) != m.BodyVerts {
-			f.posed = make([]mh.V3, m.BodyVerts)
-		}
-		sk.Skin(f.rest, m.BodyVerts, xf, f.posed, nil)
-	}
-	f.skinV = f.a.skinTopo.PackInto(f.skinV, f.posed, 0)
+	f.skinS.pose(xf)
+	f.skinV = f.skinS.pack(f.skinV)
 	if f.eyes != nil {
-		f.eyeV = f.a.eyeTopo.PackInto(f.eyeV, f.a.Eyes.FitPosed(f.rest, sk, xf), 0)
+		f.eyeS.pose(xf)
+		f.eyeV = f.eyeS.pack(f.eyeV)
 	}
-	garmentVerts := make([][]mh.V3, len(f.garments))
-	garmentNormals := make([][]mh.V3, len(f.garments))
-	for i, g := range f.garments {
-		verts := g.g.FitPosedRelaxed(f.restSkin, g.rel, xf)
-		g.g.Lift(verts, GarmentLift*float64(i+1))
-		g.d.Displace(verts)
-		normals := g.d.Normals(verts)
-		garmentVerts[i], garmentNormals[i] = verts, normals
+	for _, g := range f.garments {
 		for _, p := range g.parts {
-			p.v = p.topo.PackInto(p.v, p.dress.Place(verts, normals), 0)
+			p.s.pose(xf)
+			p.v = p.s.pack(p.v)
 		}
 	}
-	f.stepDrapes(dt, xf, garmentVerts, garmentNormals)
+	f.stepDrapes(dt, xf)
 	f.jump = false
 	f.stepped = true
 }
 
 // stepDrapes sets the drapes' targets from the posed garments, steps the
 // simulated ones, and packs their meshes.
-func (f *Figure) stepDrapes(dt float64, xf []mh.Affine, verts, normals [][]mh.V3) {
+func (f *Figure) stepDrapes(dt float64, xf []mh.Affine) {
 	if len(f.drapes) == 0 {
 		return
 	}
 	sk := f.a.Model.Skeleton
 	root := sk.Bone("root")
 	f.hold.Step(dt, xf[root], f.joints[sk.Bones[root].HeadJoint])
-	gi := map[*garment]int{}
-	for i, g := range f.garments {
-		gi[g] = i
+	for _, g := range f.garments {
+		if g.base != nil {
+			g.base.pose(xf)
+		}
 	}
 	for _, d := range f.drapes {
-		i := gi[d.g]
-		top, _ := d.rig.Top(verts[i], normals[i])
+		top, _ := d.rig.Top(d.g.base.posed, d.g.base.posedN)
 		d.tg = d.rig.Targets(d.rest, xf, top, d.tg)
 		if d.c == nil {
 			d.x = d.tg

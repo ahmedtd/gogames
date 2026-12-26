@@ -1,0 +1,112 @@
+package figure
+
+import (
+	"slices"
+
+	fr "github.com/ahmedtd/gogames/lib/figurerender"
+	mh "github.com/ahmedtd/gogames/lib/makehuman"
+)
+
+// skinned is a mesh baked at rest, posed by linear blend skinning alone:
+// each position's rest place and normal, and its bone influences.
+type skinned struct {
+	topo   *Topology // GPU vertices over the positions; nil to pose only
+	pos    []mh.V3
+	normal []mh.V3
+	inf    [][]mh.Influence
+
+	// The last pose's positions and normals.
+	posed, posedN []mh.V3
+}
+
+// newSkinned bakes positions pos with influences inf; the normals are
+// topo's at rest (as Pack computes them), or normals if given.
+func newSkinned(topo *Topology, pos, normals []mh.V3, inf [][]mh.Influence) *skinned {
+	if normals == nil {
+		normals = topo.normals(pos)
+	}
+	return &skinned{topo: topo, pos: pos, normal: normals, inf: inf}
+}
+
+// pose skins the positions and normals by the bone transforms xf. A
+// normal turns with the blended linear part.
+func (s *skinned) pose(xf []mh.Affine) {
+	if len(s.posed) != len(s.pos) {
+		s.posed, s.posedN = make([]mh.V3, len(s.pos)), make([]mh.V3, len(s.pos))
+	}
+	for i, p := range s.pos {
+		var t mh.Affine
+		for _, in := range s.inf[i] {
+			b, w := &xf[in.Bone], in.Weight
+			for j := range t.R {
+				t.R[j] += b.R[j] * w
+			}
+			t.T = t.T.Add(b.T.Scale(w))
+		}
+		s.posed[i] = t.Apply(p)
+		s.posedN[i] = t.R.MulV(s.normal[i]).Normalize()
+	}
+}
+
+// pack packs the last pose as topo's GPU vertices, reusing out's
+// storage.
+func (s *skinned) pack(out []byte) []byte {
+	t := s.topo
+	out = slices.Grow(out[:0], len(t.Src)*fr.VertexStride)
+	for gi, i := range t.Src {
+		v, n := s.posed[i], s.posedN[i]
+		out = putFloats(out, v[0], v[1], v[2], n[0], n[1], n[2], float64(t.UVs[gi][0]), float64(t.UVs[gi][1]))
+	}
+	return out
+}
+
+// normals are smooth area-weighted normals of the polygons at verts
+// (Newell's method: the area vector of a polygon, planar or not).
+func (t *Topology) normals(verts []mh.V3) []mh.V3 {
+	normals := make([]mh.V3, len(verts))
+	for _, f := range t.Polys {
+		var n mh.V3
+		for k, i := range f {
+			a, b := verts[i], verts[f[(k+1)%len(f)]]
+			n = n.Add(a.Cross(b))
+		}
+		for _, i := range f {
+			normals[i] = normals[i].Add(n)
+		}
+	}
+	for i := range normals {
+		normals[i] = normals[i].Normalize()
+	}
+	return normals
+}
+
+// blend merges influence lists, each scaled by its weight, into one
+// normalized list. With none, it is fallback's, all of it.
+func blend(lists [][]mh.Influence, weights []float64, fallback int) []mh.Influence {
+	var out []mh.Influence
+	for k, l := range lists {
+		w := weights[k]
+		if w == 0 {
+			continue
+		}
+		for _, in := range l {
+			j := slices.IndexFunc(out, func(o mh.Influence) bool { return o.Bone == in.Bone })
+			if j < 0 {
+				out = append(out, mh.Influence{Bone: in.Bone})
+				j = len(out) - 1
+			}
+			out[j].Weight += w * in.Weight
+		}
+	}
+	var sum float64
+	for _, in := range out {
+		sum += in.Weight
+	}
+	if sum <= 1e-9 {
+		return []mh.Influence{{Bone: int32(fallback), Weight: 1}}
+	}
+	for j := range out {
+		out[j].Weight /= sum
+	}
+	return out
+}

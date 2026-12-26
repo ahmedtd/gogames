@@ -96,11 +96,11 @@ func TestFigure(t *testing.T) {
 	}
 	for i, f := range figs {
 		lo, x := math.Inf(1), 0.0
-		for _, p := range f.posed {
+		for _, p := range f.skinS.posed {
 			lo = min(lo, p[1])
 			x += p[0]
 		}
-		x /= float64(len(f.posed))
+		x /= float64(len(f.skinS.posed))
 		if lo < -0.01 || lo > 0.05 {
 			t.Errorf("figure %d: lowest skin at %.3f m, not on the floor", i, lo)
 		}
