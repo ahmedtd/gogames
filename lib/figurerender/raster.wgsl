@@ -11,11 +11,13 @@ struct Uniforms {
 };
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
-@group(1) @binding(0) var<uniform> mat: Material;
-@group(1) @binding(1) var albedo_tex: texture_2d<f32>;
-@group(1) @binding(2) var albedo_sampler: sampler;
+@group(0) @binding(1) var<storage, read> records: array<MeshRecord>;
+@group(0) @binding(2) var albedo_tex: texture_2d_array<f32>;
+@group(0) @binding(3) var albedo_sampler: sampler;
 // Body paint (linear): r is its coverage, g its gloss times coverage.
-@group(1) @binding(3) var surface_tex: texture_2d<f32>;
+@group(0) @binding(4) var surface_tex: texture_2d_array<f32>;
+// x: the mesh drawn's record.
+@group(1) @binding(0) var<uniform> slot: vec4<u32>;
 
 struct VSOut {
     @builtin(position) clip: vec4<f32>,
@@ -38,8 +40,10 @@ fn vs_main(@location(0) pos: vec3<f32>, @location(1) normal: vec3<f32>, @locatio
 fn fs_main(in: VSOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
     // Sample before any branch: implicit-derivative sampling must stay in
     // uniform control flow.
-    let texel = textureSample(albedo_tex, albedo_sampler, in.uv);
-    let surf = textureSample(surface_tex, albedo_sampler, in.uv);
+    let rec = records[slot.x];
+    let mat = rec.material;
+    let texel = textureSample(albedo_tex, albedo_sampler, in.uv, rec.albedo_layer);
+    let surf = textureSample(surface_tex, albedo_sampler, in.uv, rec.surface_layer);
     let laceFine = fwidth(in.uv.y);
     // Grain (leather's, or cloth's weave), as a bump: the height's screen derivatives tilt the
     // normal (bump mapping without tangents). It fades where cells shrink

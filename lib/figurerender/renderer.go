@@ -23,23 +23,32 @@ const VertexStride = 32
 const depthFormat = gputypes.TextureFormatDepth32Float
 
 // Renderer draws meshes, rasterized: opaque ones, then sheer ones blended
-// over them, then overlays. Bind group 0 holds the camera, bind group 1
-// a mesh's material. It is used from one goroutine.
+// over them, then overlays. The meshes share a vertex and an index buffer,
+// a range each, and texture arrays, a layer each; each has a record
+// (meshRecord) of its material and where its data is. Bind group 0 holds
+// the camera and the shared data, bind group 1 a mesh's slot. It is used
+// from one goroutine.
 type Renderer struct {
 	device *wgpu.Device
 	queue  *wgpu.Queue
 	srgb   bool
 
-	shader      *wgpu.ShaderModule
-	cameraBGL   *wgpu.BindGroupLayout
-	materialBGL *wgpu.BindGroupLayout
-	layout      *wgpu.PipelineLayout
-	pipeline    *wgpu.RenderPipeline
-	overlay     *wgpu.RenderPipeline // no depth test: bones show through
-	sheer       *wgpu.RenderPipeline // depth test, no depth write, blended
-	uniforms    *wgpu.Buffer
-	cameraBG    *wgpu.BindGroup
-	sampler     *wgpu.Sampler
+	shader   *wgpu.ShaderModule
+	sceneBGL *wgpu.BindGroupLayout
+	meshBGL  *wgpu.BindGroupLayout
+	layout   *wgpu.PipelineLayout
+	pipeline *wgpu.RenderPipeline
+	overlay  *wgpu.RenderPipeline // no depth test: bones show through
+	sheer    *wgpu.RenderPipeline // depth test, no depth write, blended
+	uniforms *wgpu.Buffer
+	sampler  *wgpu.Sampler
+
+	// The shared data, and the bind group over it, made again when any
+	// of it moves to a larger buffer or texture (gens).
+	vertices, indices, records *arena
+	albedo, surface            *layerArray
+	sceneBG                    *wgpu.BindGroup
+	sceneGens                  [5]int
 
 	meshes []*Mesh
 
@@ -50,80 +59,112 @@ type Renderer struct {
 	format gputypes.TextureFormat // of the frames drawn
 
 	frames int // drawn, for RemoveMesh
-	dead   []deadMesh
+	dead   []retired
 }
 
-// Mesh is one mesh's buffers and material, made by AddMesh.
+// Options are a renderer's settings.
+type Options struct {
+	// TextureSize is the size of the texture arrays' layers: textures of
+	// other sizes are scaled to it. 0 is 1024.
+	TextureSize int
+}
+
+// Mesh is one mesh: its ranges of the shared buffers, its texture layers
+// and its record. AddMesh makes one.
 type Mesh struct {
-	vbuf, ibuf *wgpu.Buffer
-	nindex     uint32
-	icap       uint64 // index buffer size in bytes
-	bindGroup  *wgpu.BindGroup
 	// Visible meshes are drawn; Overlay ones after everything else,
 	// through it (as bones are).
 	Visible, Overlay bool
-	sheer            bool // drawn blended, after the opaque meshes
-	tex              *wgpu.Texture
-	texSize          image.Point
-	ubuf             *wgpu.Buffer
-	view             *wgpu.TextureView
-	surf             *wgpu.Texture // Material.Surface
-	surfSize         image.Point
-	surfView         *wgpu.TextureView
+
+	sheer bool // drawn blended, after the opaque meshes
+	// firstVertex and nverts are its vertices' range, firstIndex and icap
+	// its indices', and nindex the indices drawn.
+	firstVertex, nverts uint64
+	firstIndex, icap    uint64
+	nindex              uint32
+	// slot is its record's index; albedo and surface its layers.
+	slot            uint64
+	hasSlot         bool
+	albedo, surface int
+	ubuf            *wgpu.Buffer // its slot, for the shader
+	bindGroup       *wgpu.BindGroup
 }
 
+// meshRecordSize is the size of the shaders' MeshRecord: the material,
+// then the first vertex and index, and the albedo and surface layers.
+const meshRecordSize = materialSize + 16
+
 // New makes a renderer drawing frames of format with device.
-func New(device *wgpu.Device, queue *wgpu.Queue, format gputypes.TextureFormat) (*Renderer, error) {
+func New(device *wgpu.Device, queue *wgpu.Queue, format gputypes.TextureFormat, o Options) (*Renderer, error) {
 	r := &Renderer{device: device, queue: queue, srgb: format.IsSrgb(), format: format}
+	if o.TextureSize <= 0 {
+		o.TextureSize = 1024
+	}
+	shared := wgpu.BufferUsageStorage
+	r.vertices = &arena{r: r, label: "figurerender vertices", usage: wgpu.BufferUsageVertex | shared, unit: VertexStride, min: 1 << 16}
+	r.indices = &arena{r: r, label: "figurerender indices", usage: wgpu.BufferUsageIndex | shared, unit: 4, min: 1 << 18}
+	r.records = &arena{r: r, label: "figurerender records", usage: wgpu.BufferUsageStorage, unit: meshRecordSize, min: 64}
 	var err error
+	for _, a := range []*arena{r.vertices, r.indices, r.records} {
+		if err := a.grow(0); err != nil {
+			return nil, err
+		}
+	}
+	if r.albedo, err = newLayerArray(r, "figurerender albedo", gputypes.TextureFormatRGBA8UnormSrgb, true, o.TextureSize, [4]uint8{255, 255, 255, 255}); err != nil {
+		return nil, err
+	}
+	if r.surface, err = newLayerArray(r, "figurerender surface", gputypes.TextureFormatRGBA8Unorm, false, o.TextureSize, [4]uint8{}); err != nil {
+		return nil, err
+	}
 	if r.shader, err = device.CreateShaderModule(&wgpu.ShaderModuleDescriptor{Label: "figurerender raster", WGSL: rasterWGSL}); err != nil {
 		return nil, fmt.Errorf("shader: %w", err)
 	}
-	if r.cameraBGL, err = device.CreateBindGroupLayout(&wgpu.BindGroupLayoutDescriptor{
-		Label: "camera",
-		Entries: []gputypes.BindGroupLayoutEntry{{
-			Binding:    0,
-			Visibility: gputypes.ShaderStageVertex | gputypes.ShaderStageFragment,
-			Buffer:     &gputypes.BufferBindingLayout{Type: gputypes.BufferBindingTypeUniform},
-		}},
-	}); err != nil {
-		return nil, fmt.Errorf("camera bind group layout: %w", err)
+	array := func(binding uint32) gputypes.BindGroupLayoutEntry {
+		return gputypes.BindGroupLayoutEntry{
+			Binding:    binding,
+			Visibility: gputypes.ShaderStageFragment,
+			Texture: &gputypes.TextureBindingLayout{
+				SampleType:    gputypes.TextureSampleTypeFloat,
+				ViewDimension: gputypes.TextureViewDimension2DArray,
+			},
+		}
 	}
-	if r.materialBGL, err = device.CreateBindGroupLayout(&wgpu.BindGroupLayoutDescriptor{
-		Label: "material",
+	if r.sceneBGL, err = device.CreateBindGroupLayout(&wgpu.BindGroupLayoutDescriptor{
+		Label: "scene",
 		Entries: []gputypes.BindGroupLayoutEntry{
 			{
 				Binding:    0,
-				Visibility: gputypes.ShaderStageFragment,
+				Visibility: gputypes.ShaderStageVertex | gputypes.ShaderStageFragment,
 				Buffer:     &gputypes.BufferBindingLayout{Type: gputypes.BufferBindingTypeUniform},
 			},
 			{
 				Binding:    1,
 				Visibility: gputypes.ShaderStageFragment,
-				Texture: &gputypes.TextureBindingLayout{
-					SampleType:    gputypes.TextureSampleTypeFloat,
-					ViewDimension: gputypes.TextureViewDimension2D,
-				},
+				Buffer:     &gputypes.BufferBindingLayout{Type: gputypes.BufferBindingTypeReadOnlyStorage},
 			},
-			{
-				Binding:    2,
-				Visibility: gputypes.ShaderStageFragment,
-				Sampler:    &gputypes.SamplerBindingLayout{Type: gputypes.SamplerBindingTypeFiltering},
-			},
+			array(2),
 			{
 				Binding:    3,
 				Visibility: gputypes.ShaderStageFragment,
-				Texture: &gputypes.TextureBindingLayout{
-					SampleType:    gputypes.TextureSampleTypeFloat,
-					ViewDimension: gputypes.TextureViewDimension2D,
-				},
+				Sampler:    &gputypes.SamplerBindingLayout{Type: gputypes.SamplerBindingTypeFiltering},
 			},
+			array(4),
 		},
 	}); err != nil {
-		return nil, fmt.Errorf("material bind group layout: %w", err)
+		return nil, fmt.Errorf("scene bind group layout: %w", err)
+	}
+	if r.meshBGL, err = device.CreateBindGroupLayout(&wgpu.BindGroupLayoutDescriptor{
+		Label: "mesh",
+		Entries: []gputypes.BindGroupLayoutEntry{{
+			Binding:    0,
+			Visibility: gputypes.ShaderStageFragment,
+			Buffer:     &gputypes.BufferBindingLayout{Type: gputypes.BufferBindingTypeUniform},
+		}},
+	}); err != nil {
+		return nil, fmt.Errorf("mesh bind group layout: %w", err)
 	}
 	if r.layout, err = device.CreatePipelineLayout(&wgpu.PipelineLayoutDescriptor{
-		BindGroupLayouts: []*wgpu.BindGroupLayout{r.cameraBGL, r.materialBGL},
+		BindGroupLayouts: []*wgpu.BindGroupLayout{r.sceneBGL, r.meshBGL},
 	}); err != nil {
 		return nil, fmt.Errorf("pipeline layout: %w", err)
 	}
@@ -181,12 +222,6 @@ func New(device *wgpu.Device, queue *wgpu.Queue, format gputypes.TextureFormat) 
 	}); err != nil {
 		return nil, err
 	}
-	if r.cameraBG, err = device.CreateBindGroup(&wgpu.BindGroupDescriptor{
-		Layout:  r.cameraBGL,
-		Entries: []wgpu.BindGroupEntry{{Binding: 0, Buffer: r.uniforms}},
-	}); err != nil {
-		return nil, err
-	}
 	if r.sampler, err = device.CreateSampler(&wgpu.SamplerDescriptor{
 		Label:        "linear",
 		AddressModeU: gputypes.AddressModeClampToEdge,
@@ -201,65 +236,60 @@ func New(device *wgpu.Device, queue *wgpu.Queue, format gputypes.TextureFormat) 
 	return r, nil
 }
 
-// AddMesh creates buffers for a mesh of nverts GPU vertices.
-func (r *Renderer) AddMesh(label string, nverts int, indices []uint32, mat Material) (*Mesh, error) {
-	m := &Mesh{nindex: uint32(len(indices)), Visible: true, sheer: mat.Sheer > 0}
-	var err error
-	if m.vbuf, err = r.device.CreateBuffer(&wgpu.BufferDescriptor{
-		Label: label + " vertices", Size: uint64(nverts * VertexStride), Usage: wgpu.BufferUsageVertex | wgpu.BufferUsageCopyDst,
+// AddMesh adds a mesh of nverts vertices (see UploadVertices) and these
+// triangles, which index its vertices from 0, in mat. It is visible.
+func (r *Renderer) AddMesh(label string, nverts int, indices []uint32, mat Material) (m *Mesh, err error) {
+	m = &Mesh{Visible: true, sheer: mat.Sheer > 0, nindex: uint32(len(indices))}
+	defer func() {
+		if err != nil {
+			err = fmt.Errorf("%s: %w", label, err)
+			r.free(m)
+		}
+	}()
+	// Each range is noted once it is held, for free to give back.
+	if m.firstVertex, err = r.vertices.alloc(uint64(nverts)); err != nil {
+		return nil, err
+	}
+	m.nverts = uint64(nverts)
+	if m.firstIndex, err = r.indices.alloc(uint64(len(indices))); err != nil {
+		return nil, err
+	}
+	m.icap = uint64(len(indices))
+	if err := r.indices.write(m.firstIndex, indexBytes(indices)); err != nil {
+		return nil, err
+	}
+	if m.slot, err = r.records.alloc(1); err != nil {
+		return nil, err
+	}
+	m.hasSlot = true
+	if mat.Texture != nil {
+		if m.albedo, err = r.albedo.add(mat.Texture); err != nil {
+			return nil, err
+		}
+	}
+	if mat.Surface != nil {
+		if m.surface, err = r.surface.add(mat.Surface); err != nil {
+			return nil, err
+		}
+	}
+	rec := mat.pack()
+	for _, x := range []uint32{uint32(m.firstVertex), uint32(m.firstIndex), uint32(m.albedo), uint32(m.surface)} {
+		rec = binary.LittleEndian.AppendUint32(rec, x)
+	}
+	if err := r.records.write(m.slot, rec); err != nil {
+		return nil, err
+	}
+	if m.ubuf, err = r.device.CreateBuffer(&wgpu.BufferDescriptor{
+		Label: label + " slot", Size: 16, Usage: wgpu.BufferUsageUniform | wgpu.BufferUsageCopyDst,
 	}); err != nil {
 		return nil, err
 	}
-	ib := make([]byte, 0, 4*len(indices))
-	for _, i := range indices {
-		ib = binary.LittleEndian.AppendUint32(ib, i)
-	}
-	if m.ibuf, err = r.device.CreateBuffer(&wgpu.BufferDescriptor{
-		Label: label + " indices", Size: uint64(len(ib)), Usage: wgpu.BufferUsageIndex | wgpu.BufferUsageCopyDst,
-	}); err != nil {
+	if err := r.queue.WriteBuffer(m.ubuf, 0, binary.LittleEndian.AppendUint32(make([]byte, 0, 16), uint32(m.slot))[:16:16]); err != nil {
 		return nil, err
-	}
-	m.icap = uint64(len(ib))
-	if err := r.queue.WriteBuffer(m.ibuf, 0, ib); err != nil {
-		return nil, err
-	}
-
-	ubuf, err := r.device.CreateBuffer(&wgpu.BufferDescriptor{
-		Label: label + " material", Size: materialSize, Usage: wgpu.BufferUsageUniform | wgpu.BufferUsageCopyDst,
-	})
-	if err != nil {
-		return nil, err
-	}
-	m.ubuf = ubuf
-	ub := mat.pack()
-	if err := r.queue.WriteBuffer(ubuf, 0, ub); err != nil {
-		return nil, err
-	}
-	img := mat.Texture
-	if img == nil {
-		img = image.NewRGBA(image.Rect(0, 0, 1, 1))
-		copy(img.Pix, []byte{255, 255, 255, 255})
-	}
-	m.texSize = img.Bounds().Size()
-	if m.tex, m.view, err = r.texture(label, img, gputypes.TextureFormatRGBA8UnormSrgb, true); err != nil {
-		return nil, fmt.Errorf("%s texture: %w", label, err)
-	}
-	surf := mat.Surface
-	if surf == nil {
-		surf = image.NewRGBA(image.Rect(0, 0, 1, 1))
-	}
-	m.surfSize = surf.Bounds().Size()
-	if m.surf, m.surfView, err = r.texture(label+" surface", surf, gputypes.TextureFormatRGBA8Unorm, false); err != nil {
-		return nil, fmt.Errorf("%s surface: %w", label, err)
 	}
 	if m.bindGroup, err = r.device.CreateBindGroup(&wgpu.BindGroupDescriptor{
-		Layout: r.materialBGL,
-		Entries: []wgpu.BindGroupEntry{
-			{Binding: 0, Buffer: ubuf},
-			{Binding: 1, TextureView: m.view},
-			{Binding: 2, Sampler: r.sampler},
-			{Binding: 3, TextureView: m.surfView},
-		},
+		Layout:  r.meshBGL,
+		Entries: []wgpu.BindGroupEntry{{Binding: 0, Buffer: m.ubuf}},
 	}); err != nil {
 		return nil, err
 	}
@@ -267,122 +297,128 @@ func (r *Renderer) AddMesh(label string, nverts int, indices []uint32, mat Mater
 	return m, nil
 }
 
-// texture makes a texture of img and its mip chain, sRGB-encoded or
-// linear, and a view of it.
-func (r *Renderer) texture(label string, img *image.RGBA, format gputypes.TextureFormat, srgb bool) (*wgpu.Texture, *wgpu.TextureView, error) {
-	size := img.Bounds().Size()
-	tex, err := r.device.CreateTexture(&wgpu.TextureDescriptor{
-		Label:         label,
-		Size:          wgpu.Extent3D{Width: uint32(size.X), Height: uint32(size.Y), DepthOrArrayLayers: 1},
-		MipLevelCount: uint32(mipLevels(size)),
-		SampleCount:   1,
-		Dimension:     gputypes.TextureDimension2D,
-		Format:        format,
-		Usage:         gputypes.TextureUsageTextureBinding | gputypes.TextureUsageCopyDst,
-	})
-	if err != nil {
-		return nil, nil, err
+// indexBytes is indices as the GPU reads them.
+func indexBytes(indices []uint32) []byte {
+	b := make([]byte, 0, 4*len(indices))
+	for _, i := range indices {
+		b = binary.LittleEndian.AppendUint32(b, i)
 	}
-	if err := r.writeTexture(tex, MipChain(img, srgb)); err != nil {
-		return nil, nil, err
-	}
-	view, err := r.device.CreateTextureView(tex, nil)
-	if err != nil {
-		return nil, nil, err
-	}
-	return tex, view, nil
+	return b
 }
 
-// updateTexture replaces a mesh's texture with an sRGB mip chain (from
-// MipChain), which must keep its size.
+// UpdateTexture replaces a mesh's albedo with an sRGB mip chain (from
+// MipChain). The mesh must have been made with a texture.
 func (r *Renderer) UpdateTexture(m *Mesh, mips []*image.RGBA) error {
-	if mips[0].Bounds().Size() != m.texSize {
-		return fmt.Errorf("texture is %v, not %v", mips[0].Bounds().Size(), m.texSize)
+	if m.albedo == 0 {
+		return fmt.Errorf("mesh has no texture")
 	}
-	return r.writeTexture(m.tex, mips)
+	return r.albedo.write(m.albedo, mips)
 }
 
-// updateSurface replaces a mesh's surface texture with a linear mip
-// chain, which must keep its size.
+// UpdateSurface replaces a mesh's surface texture with a linear mip
+// chain. The mesh must have been made with one.
 func (r *Renderer) UpdateSurface(m *Mesh, mips []*image.RGBA) error {
-	if mips[0].Bounds().Size() != m.surfSize {
-		return fmt.Errorf("surface is %v, not %v", mips[0].Bounds().Size(), m.surfSize)
+	if m.surface == 0 {
+		return fmt.Errorf("mesh has no surface texture")
 	}
-	return r.writeTexture(m.surf, mips)
+	return r.surface.write(m.surface, mips)
 }
 
-// writeTexture uploads a mip chain.
-func (r *Renderer) writeTexture(tex *wgpu.Texture, mips []*image.RGBA) error {
-	for l, m := range mips {
-		w, h := m.Bounds().Dx(), m.Bounds().Dy()
-		if err := r.queue.WriteTexture(
-			&wgpu.ImageCopyTexture{Texture: tex, MipLevel: uint32(l), Aspect: gputypes.TextureAspectAll},
-			m.Pix,
-			&wgpu.ImageDataLayout{BytesPerRow: uint32(4 * w), RowsPerImage: uint32(h)},
-			&wgpu.Extent3D{Width: uint32(w), Height: uint32(h), DepthOrArrayLayers: 1},
-		); err != nil {
-			return fmt.Errorf("mip %d: %w", l, err)
-		}
-	}
-	return nil
-}
-
-// writeIndices replaces a mesh's triangles with no more than it was made
+// WriteIndices replaces a mesh's triangles with no more than it was made
 // with.
 func (r *Renderer) WriteIndices(m *Mesh, indices []uint32) error {
-	ib := make([]byte, 0, 4*len(indices))
-	for _, i := range indices {
-		ib = binary.LittleEndian.AppendUint32(ib, i)
+	if uint64(len(indices)) > m.icap {
+		return fmt.Errorf("%d indices do not fit a mesh of %d", len(indices), m.icap)
 	}
-	if uint64(len(ib)) > m.icap {
-		return fmt.Errorf("%d indices do not fit a buffer of %d", len(indices), m.icap/4)
-	}
-	if len(ib) > 0 {
-		if err := r.queue.WriteBuffer(m.ibuf, 0, ib); err != nil {
-			return err
-		}
+	if err := r.indices.write(m.firstIndex, indexBytes(indices)); err != nil {
+		return err
 	}
 	m.nindex = uint32(len(indices))
 	return nil
 }
 
-// removeMesh stops drawing a mesh and frees it a few frames later, once
-// the GPU is surely done with it (see collect).
-func (r *Renderer) RemoveMesh(m *Mesh) {
-	r.meshes = slices.DeleteFunc(r.meshes, func(x *Mesh) bool { return x == m })
-	r.dead = append(r.dead, deadMesh{m, r.frames + 3})
+// UploadVertices replaces a mesh's vertices (VertexStride bytes each),
+// no more than it was made with.
+func (r *Renderer) UploadVertices(m *Mesh, b []byte) error {
+	if uint64(len(b)) > m.nverts*VertexStride {
+		return fmt.Errorf("%d vertices do not fit a mesh of %d", len(b)/VertexStride, m.nverts)
+	}
+	return r.vertices.write(m.firstVertex, b)
 }
 
-// collect counts a frame and frees removed meshes that are old enough.
+// RemoveMesh stops drawing a mesh and frees it a few frames later, once
+// the GPU is surely done with it (see Collect).
+func (r *Renderer) RemoveMesh(m *Mesh) {
+	r.meshes = slices.DeleteFunc(r.meshes, func(x *Mesh) bool { return x == m })
+	r.retire(func() { r.free(m) })
+}
+
+// free gives back what a mesh holds.
+func (r *Renderer) free(m *Mesh) {
+	r.vertices.spans.release(m.firstVertex, m.nverts)
+	r.indices.spans.release(m.firstIndex, m.icap)
+	if m.hasSlot {
+		r.records.spans.release(m.slot, 1)
+	}
+	if m.ubuf != nil {
+		m.ubuf.Release()
+	}
+	r.albedo.release(m.albedo)
+	r.surface.release(m.surface)
+	if m.bindGroup != nil {
+		m.bindGroup.Release()
+	}
+}
+
+// retire runs release a few frames from now, once the GPU is surely done
+// with what it frees (see Collect).
+func (r *Renderer) retire(release func()) {
+	r.dead = append(r.dead, retired{release, r.frames + 3})
+}
+
+// Collect counts a frame and frees what was removed long enough ago.
 func (r *Renderer) Collect() {
 	r.frames++
-	r.dead = slices.DeleteFunc(r.dead, func(d deadMesh) bool {
+	r.dead = slices.DeleteFunc(r.dead, func(d retired) bool {
 		if d.at > r.frames {
 			return false
 		}
-		m := d.m
-		m.bindGroup.Release()
-		m.view.Release()
-		m.tex.Release()
-		m.surfView.Release()
-		m.surf.Release()
-		m.ubuf.Release()
-		m.vbuf.Release()
-		m.ibuf.Release()
+		d.release()
 		return true
 	})
 }
 
-// deadMesh is a removed mesh to free at frame at.
-type deadMesh struct {
-	m  *Mesh
-	at int
+// retired is something to free at frame at.
+type retired struct {
+	release func()
+	at      int
 }
 
-// UploadVertices replaces a mesh's vertices (VertexStride bytes each),
-// no more than it was made with.
-func (r *Renderer) UploadVertices(m *Mesh, b []byte) error {
-	return r.queue.WriteBuffer(m.vbuf, 0, b)
+// sceneGroup is bind group 0, made again if the shared data moved.
+func (r *Renderer) sceneGroup() (*wgpu.BindGroup, error) {
+	gens := [5]int{r.vertices.gen, r.indices.gen, r.records.gen, r.albedo.gen, r.surface.gen}
+	if r.sceneBG != nil && gens == r.sceneGens {
+		return r.sceneBG, nil
+	}
+	bg, err := r.device.CreateBindGroup(&wgpu.BindGroupDescriptor{
+		Layout: r.sceneBGL,
+		Entries: []wgpu.BindGroupEntry{
+			{Binding: 0, Buffer: r.uniforms},
+			{Binding: 1, Buffer: r.records.buf},
+			{Binding: 2, TextureView: r.albedo.view},
+			{Binding: 3, Sampler: r.sampler},
+			{Binding: 4, TextureView: r.surface.view},
+		},
+	})
+	if err != nil {
+		return nil, err
+	}
+	if r.sceneBG != nil {
+		old := r.sceneBG
+		r.retire(old.Release)
+	}
+	r.sceneBG, r.sceneGens = bg, gens
+	return bg, nil
 }
 
 func (r *Renderer) ensureDepth(w, h uint32) error {
@@ -412,12 +448,16 @@ func (r *Renderer) ensureDepth(w, h uint32) error {
 	return nil
 }
 
-// draw clears the whole framebuffer and draws the meshes into vp.
+// Draw clears the whole framebuffer and draws the meshes into vp.
 func (r *Renderer) Draw(enc *wgpu.CommandEncoder, target *wgpu.TextureView, fbW, fbH int, vp Viewport, view *View) error {
 	if err := r.ensureDepth(uint32(fbW), uint32(fbH)); err != nil {
 		return err
 	}
 	if err := r.queue.WriteBuffer(r.uniforms, 0, view.uniforms(vp.W/vp.H, !r.srgb)); err != nil {
+		return err
+	}
+	sceneBG, err := r.sceneGroup()
+	if err != nil {
 		return err
 	}
 	pass, err := enc.BeginRenderPass(&wgpu.RenderPassDescriptor{
@@ -446,14 +486,14 @@ func (r *Renderer) Draw(enc *wgpu.CommandEncoder, target *wgpu.TextureView, fbW,
 		overlay, sheer bool
 	}{{r.pipeline, false, false}, {r.sheer, false, true}, {r.overlay, true, false}} {
 		pass.SetPipeline(stage.p)
-		pass.SetBindGroup(0, r.cameraBG, nil)
+		pass.SetBindGroup(0, sceneBG, nil)
 		for _, m := range r.meshes {
 			if !m.Visible || m.Overlay != stage.overlay || m.sheer != stage.sheer || m.nindex == 0 {
 				continue
 			}
 			pass.SetBindGroup(1, m.bindGroup, nil)
-			pass.SetVertexBuffer(0, m.vbuf, 0)
-			pass.SetIndexBuffer(m.ibuf, gputypes.IndexFormatUint32, 0)
+			pass.SetVertexBuffer(0, r.vertices.buf, m.firstVertex*VertexStride)
+			pass.SetIndexBuffer(r.indices.buf, gputypes.IndexFormatUint32, m.firstIndex*4)
 			pass.DrawIndexed(gputypes.DrawIndexedArgs{IndexCount: m.nindex, InstanceCount: 1})
 		}
 	}
@@ -470,5 +510,5 @@ func (r *Renderer) Format() gputypes.TextureFormat { return r.format }
 // than it has), as for a mesh of a varying number of triangles made with
 // enough indices for the most.
 func (m *Mesh) SetIndexCount(n int) {
-	m.nindex = uint32(min(uint64(n), m.icap/4))
+	m.nindex = uint32(min(uint64(n), m.icap))
 }

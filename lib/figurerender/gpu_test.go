@@ -1,0 +1,189 @@
+package figurerender
+
+import (
+	"encoding/binary"
+	"image"
+	"image/color"
+	"math"
+	"testing"
+
+	"github.com/gogpu/gputypes"
+	"github.com/gogpu/wgpu"
+)
+
+// testDevice is a headless Vulkan device, or skips the test without one.
+func testDevice(t *testing.T) *wgpu.Device {
+	t.Helper()
+	instance, err := wgpu.CreateInstance(&wgpu.InstanceDescriptor{Backends: wgpu.BackendsVulkan})
+	if err != nil {
+		t.Skipf("no Vulkan: %v", err)
+	}
+	t.Cleanup(instance.Release)
+	adapter, err := instance.RequestAdapter(nil)
+	if err != nil {
+		t.Skipf("no adapter: %v", err)
+	}
+	t.Cleanup(adapter.Release)
+	device, err := adapter.RequestDevice(nil)
+	if err != nil {
+		t.Skipf("no device: %v", err)
+	}
+	t.Cleanup(device.Release)
+	return device
+}
+
+// quad is a square facing +z, of side 2 at depth z, as vertices.
+func quad(z float32) []byte {
+	var b []byte
+	for _, p := range [][2]float32{{-1, -1}, {1, -1}, {1, 1}, {-1, 1}} {
+		for _, x := range []float32{p[0], p[1], z, 0, 0, 1, (p[0] + 1) / 2, (1 - p[1]) / 2} {
+			b = binary.LittleEndian.AppendUint32(b, math.Float32bits(x))
+		}
+	}
+	return b
+}
+
+var quadIndices = []uint32{0, 1, 2, 0, 2, 3}
+
+func solid(n int, c color.RGBA) *image.RGBA {
+	img := image.NewRGBA(image.Rect(0, 0, n, n))
+	for i := 0; i < len(img.Pix); i += 4 {
+		img.Pix[i], img.Pix[i+1], img.Pix[i+2], img.Pix[i+3] = c.R, c.G, c.B, c.A
+	}
+	return img
+}
+
+// TestSharedData: meshes made before the shared buffers, records and
+// texture arrays grow draw as they did after; meshes removed give their
+// room back.
+func TestSharedData(t *testing.T) {
+	device := testDevice(t)
+	r, err := New(device, device.Queue(), gputypes.TextureFormatRGBA8Unorm, Options{TextureSize: 16})
+	if err != nil {
+		t.Fatal(err)
+	}
+	matte := Material{Tint: [4]float32{1, 1, 1, 1}, Wrap: 0.2}
+	red := matte
+	red.Texture = solid(8, color.RGBA{255, 0, 0, 255}) // scaled up
+	first, err := r.AddMesh("red", 4, quadIndices, red)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.UploadVertices(first, quad(0)); err != nil {
+		t.Fatal(err)
+	}
+	// Enough to grow everything: vertices, indices, records and layers.
+	var filler []*Mesh
+	for i := range 70 {
+		m := matte
+		if i < 6 {
+			m.Texture = solid(32, color.RGBA{0, 0, 255, 255}) // scaled down
+		}
+		n := 4
+		if i == 0 {
+			n = 70000
+		}
+		f, err := r.AddMesh("filler", n, make([]uint32, 4000), m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.Visible = false
+		filler = append(filler, f)
+	}
+	if r.vertices.gen < 2 || r.indices.gen < 2 || r.records.gen < 2 || r.albedo.gen < 2 {
+		t.Errorf("generations %d %d %d %d: something didn't grow", r.vertices.gen, r.indices.gen, r.records.gen, r.albedo.gen)
+	}
+	green := matte
+	green.Tint = [4]float32{0, 1, 0, 1}
+	second, err := r.AddMesh("green", 4, quadIndices, green)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.UploadVertices(second, quad(0)); err != nil {
+		t.Fatal(err)
+	}
+
+	view := View{Eye: [3]float64{0, 0, 3}, Right: [3]float64{1, 0, 0}, Up: [3]float64{0, 1, 0}, Back: [3]float64{0, 0, 1}, FovY: 0.8,
+		Key: [3]float64{0, 0, 1}, Fill: [3]float64{0, 0, 1}}
+	centre := func() color.RGBA {
+		t.Helper()
+		img, err := r.Capture(16, 16, func(enc *wgpu.CommandEncoder, target *wgpu.TextureView) error {
+			return r.Draw(enc, target, 16, 16, Viewport{W: 16, H: 16}, &view)
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return img.RGBAAt(8, 8)
+	}
+	second.Visible = false
+	if c := centre(); c.R < 100 || c.G > c.R/4 || c.B > c.R/4 {
+		t.Errorf("the first mesh is %v, not red", c)
+	}
+	first.Visible, second.Visible = false, true
+	if c := centre(); c.G < 100 || c.R > c.G/4 || c.B > c.G/4 {
+		t.Errorf("the second mesh is %v, not green", c)
+	}
+
+	// Removed meshes give their room back, a few frames later.
+	free := func(a *arena) (n uint64) {
+		for _, f := range a.spans.free {
+			n += f[1] - f[0]
+		}
+		return n
+	}
+	before := free(r.vertices)
+	for _, f := range filler {
+		r.RemoveMesh(f)
+	}
+	for range 4 {
+		r.Collect()
+	}
+	if got := free(r.vertices) - before; got != 70000+69*4 {
+		t.Errorf("%d vertices given back, want %d", got, 70000+69*4)
+	}
+	if len(r.albedo.free) != 6 {
+		t.Errorf("%d albedo layers given back, want 6", len(r.albedo.free))
+	}
+	// The green mesh, made after the fillers, splits the room in two.
+	if len(r.vertices.spans.free) != 2 {
+		t.Errorf("free vertex ranges %v, want two", r.vertices.spans.free)
+	}
+}
+
+// TestSpans: ranges are taken first fit and merge when given back.
+func TestSpans(t *testing.T) {
+	var s spans
+	s.release(0, 100)
+	a, _ := s.alloc(10)
+	b, _ := s.alloc(20)
+	c, _ := s.alloc(30)
+	if a != 0 || b != 10 || c != 30 {
+		t.Fatalf("got %d %d %d", a, b, c)
+	}
+	s.release(b, 20)
+	if d, _ := s.alloc(15); d != 10 {
+		t.Errorf("first fit at %d, want 10", d)
+	}
+	if _, ok := s.alloc(41); ok {
+		t.Error("41 fit in 40")
+	}
+	s.release(10, 15)
+	s.release(a, 10)
+	s.release(c, 30)
+	if len(s.free) != 1 || s.free[0] != [2]uint64{0, 100} {
+		t.Errorf("free %v after giving all back", s.free)
+	}
+}
+
+// TestFitImage: scaling keeps a solid colour, through sRGB.
+func TestFitImage(t *testing.T) {
+	for _, n := range []int{3, 16, 64} {
+		img := fitImage(solid(n, color.RGBA{200, 100, 50, 255}), 16, true)
+		if b := img.Bounds(); b.Dx() != 16 || b.Dy() != 16 {
+			t.Fatalf("%d: size %v", n, b)
+		}
+		if c := img.RGBAAt(5, 11); c != (color.RGBA{200, 100, 50, 255}) {
+			t.Errorf("%d: %v", n, c)
+		}
+	}
+}

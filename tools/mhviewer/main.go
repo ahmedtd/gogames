@@ -922,7 +922,9 @@ var (
 )
 
 func (v *viewer) initGPU(device *wgpu.Device, queue *wgpu.Queue, format gputypes.TextureFormat) error {
-	r, err := fr.New(device, queue, format)
+	// The texture arrays' layers are the skin's size (a -texture of
+	// another size is drawn at it); the eyes and the floor are scaled.
+	r, err := fr.New(device, queue, format, fr.Options{TextureSize: max(v.skinTex.Bounds().Dx(), v.skinTex.Bounds().Dy())})
 	if err != nil {
 		return err
 	}

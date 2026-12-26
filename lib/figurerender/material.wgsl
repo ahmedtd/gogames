@@ -16,6 +16,17 @@ struct Material {
     grain: vec4<f32>,
 };
 
+// MeshRecord is a mesh's material and where its data is: its first
+// vertex and index in the shared buffers, and its layers of the albedo
+// and surface texture arrays (0: white, and no paint).
+struct MeshRecord {
+    material: Material,
+    first_vertex: u32,
+    first_index: u32,
+    albedo_layer: u32,
+    surface_layer: u32,
+};
+
 // hash2 is a random number in [0, 1) for a lattice cell.
 fn hash2(p: vec2<i32>, k: u32) -> f32 {
     var h = bitcast<u32>(p.x) * 374761393u + bitcast<u32>(p.y) * 668265263u + k * 2246822519u;

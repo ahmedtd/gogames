@@ -144,8 +144,15 @@ reason in its tooltip. Ray queries are on Vulkan only here.
 - [x] `lib/figurerender`: the raster renderer moved out of the viewer,
   with the viewer drawing through it. Captures match the old renderer's
   pixel for pixel.
-- [ ] The mesh pool, and the material and texture arrays, under the raster
-  backend.
+- [x] The mesh pool, and the material and texture arrays, under the raster
+  backend. Each mesh has a record (`MeshRecord`: its material, first
+  vertex and index, and texture layers) in a storage buffer; the raster
+  shader reads its mesh's from a per-mesh slot. The pool's buffers, the
+  records and the arrays grow by copying to ones twice as large, and the
+  scene's bind group follows. The arrays' layers are the skin texture's
+  size (`Options.TextureSize`); the floor's texture is doubled to it,
+  which moves its shading by up to 9/255 where it is magnified. Captures
+  of the body and garments match the old renderer's pixel for pixel.
 - [ ] Device probing; the ray-traced backend: BLAS and TLAS, primary
   rays, opaque materials.
 - [ ] Alpha cutoff and lace; sheer layers; key-light shadows.
