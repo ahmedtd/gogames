@@ -15,7 +15,7 @@ struct RayUniforms {
     // The viewport, in framebuffer pixels: x, y, width, height.
     viewport: vec4<f32>,
     // x: 1 when the surface is not sRGB and the shader must encode gamma;
-    // y, z: the near and far distances.
+    // y, z: the near and far distances; w: the texture layers' size.
     params: vec4<f32>,
 };
 
@@ -29,6 +29,18 @@ struct RayUniforms {
 @group(0) @binding(6) var<storage, read> indices: array<u32>;
 @group(0) @binding(7) var scene: acceleration_structure;
 
+// The instance masks (ray.go): opaque meshes, those with holes (an alpha
+// cutoff, or lace), and sheer ones.
+const MASK_OPAQUE: u32 = 1u;
+const MASK_CUTOUT: u32 = 2u;
+const MASK_SHEER: u32 = 4u;
+
+// The most sheer layers a ray sees through.
+const MAX_LAYERS: i32 = 4;
+
+// The clear colour, linear, which sheer layers are seen against.
+const BACKGROUND: vec3<f32> = vec3<f32>(0.035, 0.04, 0.05);
+
 @vertex
 fn vs_main(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
     // One triangle over the whole viewport.
@@ -36,12 +48,18 @@ fn vs_main(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
     return vec4<f32>(p * 2.0 - 1.0, 0.0, 1.0);
 }
 
-// Hit is what a ray found on a triangle: its position, its normal facing
-// the ray, its UV, and its mesh's record.
+// Hit is what a ray found on a triangle: its position, its normal and its
+// face's facing the ray, its UV, how many UV units a meter of it spans,
+// and its mesh's record.
 struct Hit {
     world: vec3<f32>,
+    // lifted is world moved out onto the smooth surface the vertex
+    // normals describe, for shadow rays to start from.
+    lifted: vec3<f32>,
     normal: vec3<f32>,
+    face: vec3<f32>,
     uv: vec2<f32>,
+    uv_per_m: f32,
     rec: MeshRecord,
 };
 
@@ -69,40 +87,212 @@ fn hit_of(x: RayIntersection, dir: vec3<f32>) -> Hit {
     let p0 = vertex_pos(v0);
     let p1 = vertex_pos(v1);
     let p2 = vertex_pos(v2);
+    let t0 = vertex_uv(v0);
+    let t1 = vertex_uv(v1);
+    let t2 = vertex_uv(v2);
     h.world = p0 * b.x + p1 * b.y + p2 * b.z;
-    h.uv = vertex_uv(v0) * b.x + vertex_uv(v1) * b.y + vertex_uv(v2) * b.z;
-    var n = normalize(vertex_normal(v0) * b.x + vertex_normal(v1) * b.y + vertex_normal(v2) * b.z);
+    h.uv = t0 * b.x + t1 * b.y + t2 * b.z;
+    let g = cross(p1 - p0, p2 - p0);
+    let e = t1 - t0;
+    let f = t2 - t0;
+    h.uv_per_m = sqrt(abs(e.x * f.y - e.y * f.x) / max(length(g), 1e-12));
+    var n0 = vertex_normal(v0);
+    var n1 = vertex_normal(v1);
+    var n2 = vertex_normal(v2);
+    var face = normalize(g);
     // Back faces, as the rasterizer has them: wound clockwise on screen,
     // their geometric normal facing away from the eye. The normal is
     // flipped there, as the raster shader does.
-    if (dot(cross(p1 - p0, p2 - p0), dir) > 0.0) {
-        n = -n;
+    if (dot(g, dir) > 0.0) {
+        n0 = -n0;
+        n1 = -n1;
+        n2 = -n2;
+        face = -face;
     }
-    h.normal = n;
+    h.normal = normalize(n0 * b.x + n1 * b.y + n2 * b.z);
+    h.face = face;
+    // The shadow terminator: a coarse mesh's facets shadow their
+    // neighbours where its smooth normals say the light reaches. Shadow
+    // rays start from the point lifted onto each corner's tangent plane
+    // (where that is outwards), blended (Hanika, "Hacking the shadow
+    // terminator", 2021).
+    h.lifted = lift(h.world, p0, normalize(n0)) * b.x + lift(h.world, p1, normalize(n1)) * b.y + lift(h.world, p2, normalize(n2)) * b.z;
     return h;
 }
+
+// lift is p moved onto the tangent plane at corner c of normal n, if
+// that is outwards.
+fn lift(p: vec3<f32>, c: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
+    let d = dot(p - c, n);
+    return p - min(d, 0.0) * n;
+}
+
+// footprint is how wide a pixel's cone of rays is at distance t, in
+// meters (a ray cone, from the eye).
+fn footprint(t: f32) -> f32 {
+    return t * 2.0 * u.eye.w / u.viewport.w;
+}
+
+// lod is the mip level for a pixel of the given footprint (meters) on a
+// hit, seen along dir: its UV extent in texels, widened by the slant.
+fn lod(h: Hit, width: f32, dir: vec3<f32>) -> f32 {
+    let slant = max(abs(dot(h.face, dir)), 0.2);
+    return max(log2(width * h.uv_per_m * u.params.w / slant), 0.0);
+}
+
+// keeps reports whether a cutout's candidate hit is solid there: its
+// texture's alpha at or above the cutoff, and inside a lace's pattern.
+fn keeps(x: RayIntersection, dir: vec3<f32>) -> bool {
+    let h = hit_of(x, dir);
+    let mat = h.rec.material;
+    let width = footprint(x.t);
+    let a = textureSampleLevel(albedo_tex, albedo_sampler, h.uv, h.rec.albedo_layer, lod(h, width, dir)).a;
+    if (a < mat.params.x) {
+        return false;
+    }
+    if (mat.grain.w > 1.5 && mat.grain.w < 2.5) {
+        // Meshes carry UVs with v flipped (VertexStride). fine is the
+        // pixel's extent across the trim, as the raster shader's
+        // fwidth(uv.y).
+        let fine = width * h.uv_per_m / max(abs(dot(h.face, dir)), 0.2);
+        return lace(vec2<f32>(h.uv.x, 1.0 - h.uv.y), mat.grain.y, fine) > 0.0;
+    }
+    return true;
+}
+
+// sheer_alpha is a sheer layer's opacity seen along dir (as light() has
+// it).
+fn sheer_alpha(x: RayIntersection, dir: vec3<f32>) -> f32 {
+    let h = hit_of(x, dir);
+    let a0 = h.rec.material.grain.z;
+    let cosv = max(abs(dot(h.normal, dir)), 0.05);
+    return 1.0 - pow(1.0 - a0, 1.0 / cosv);
+}
+
+// key_visibility is how much of the key light reaches a hit: none past
+// something solid, and through sheer layers what they let through.
+fn key_visibility(h: Hit, key: vec3<f32>, t: f32) -> f32 {
+    // From the lifted point, and a little off the surface (by about a
+    // pixel's footprint), so a facet doesn't shadow itself.
+    let o = h.lifted + h.face * (0.0005 + footprint(t));
+    var rq: ray_query;
+    // Any solid hit will do: the first ends the search (0x4).
+    rayQueryInitialize(&rq, scene, RayDesc(0x4u, MASK_OPAQUE | MASK_CUTOUT | MASK_SHEER, 0.0, u.params.z, o, key));
+    var through = 1.0;
+    loop {
+        if (!rayQueryProceed(&rq)) {
+            break;
+        }
+        let c = rayQueryGetCandidateIntersection(&rq);
+        let rec = records[c.instance_custom_data];
+        if (rec.material.grain.z > 0.0) {
+            // Sheer: dimmed, and on through it.
+            through *= 1.0 - sheer_alpha(c, key);
+        } else if (keeps(c, key)) {
+            rayQueryConfirmIntersection(&rq);
+        }
+    }
+    if (rayQueryGetCommittedIntersection(&rq).kind == RAY_QUERY_INTERSECTION_TRIANGLE) {
+        return 0.0;
+    }
+    return through;
+}
+
+// shade lights a hit seen along dir from distance t.
+fn shade(h: Hit, dir: vec3<f32>, t: f32) -> vec4<f32> {
+    let mat = h.rec.material;
+    let level = lod(h, footprint(t), dir);
+    let texel = textureSampleLevel(albedo_tex, albedo_sampler, h.uv, h.rec.albedo_layer, level);
+    let surf = textureSampleLevel(surface_tex, albedo_sampler, h.uv, h.rec.surface_layer, level);
+    let albedo = texel.rgb * mat.tint.rgb;
+    let key = normalize(u.key_dir.xyz);
+    // Wrapped diffuse lights a surface a little past its terminator,
+    // where the key's ray would find the surface itself: the shadow fades
+    // in across that band rather than cutting it off.
+    // (By the smooth normal: the facets' would show them.)
+    let facing = dot(h.normal, key);
+    var vis = 1.0;
+    if (facing > -0.2) {
+        vis = mix(1.0, key_visibility(h, key, t), smoothstep(-0.2, 0.1, facing));
+    }
+    return light(mat, albedo, h.normal, -dir, key, normalize(u.fill_dir.xyz), surf.r, surf.g, vis);
+}
+
+// Layer is a sheer layer a ray passed: where, to sort them, and the
+// intersection, to shade it.
+struct Layer {
+    t: f32,
+    x: RayIntersection,
+};
 
 @fragment
 fn fs_main(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
     let s = (frag.xy - u.viewport.xy) / u.viewport.zw;
     let ndc = vec2<f32>(s.x * 2.0 - 1.0, 1.0 - s.y * 2.0);
-    let t = u.eye.w;
-    let dir = normalize(-u.back.xyz + u.right.xyz * (ndc.x * t * u.right.w) + u.up.xyz * (ndc.y * t));
+    let tn = u.eye.w;
+    let dir = normalize(-u.back.xyz + u.right.xyz * (ndc.x * tn * u.right.w) + u.up.xyz * (ndc.y * tn));
+    let near = u.params.y;
 
+    // The nearest solid surface: opaque, or a cutout where it is solid.
     var rq: ray_query;
-    rayQueryInitialize(&rq, scene, RayDesc(0u, 0xFFu, u.params.y, u.params.z, u.eye.xyz, dir));
-    rayQueryProceed(&rq);
+    rayQueryInitialize(&rq, scene, RayDesc(0u, MASK_OPAQUE | MASK_CUTOUT, near, u.params.z, u.eye.xyz, dir));
+    loop {
+        if (!rayQueryProceed(&rq)) {
+            break;
+        }
+        let c = rayQueryGetCandidateIntersection(&rq);
+        if (keeps(c, dir)) {
+            rayQueryConfirmIntersection(&rq);
+        }
+    }
     let x = rayQueryGetCommittedIntersection(&rq);
-    if (x.kind != RAY_QUERY_INTERSECTION_TRIANGLE) {
+    let solid = x.kind == RAY_QUERY_INTERSECTION_TRIANGLE;
+    var far = u.params.z;
+    if (solid) {
+        far = x.t;
+    }
+
+    // The sheer layers in front of it, nearest first.
+    var layers: array<Layer, MAX_LAYERS>;
+    var n = 0;
+    var sq: ray_query;
+    rayQueryInitialize(&sq, scene, RayDesc(0u, MASK_SHEER, near, far, u.eye.xyz, dir));
+    loop {
+        if (!rayQueryProceed(&sq)) {
+            break;
+        }
+        let c = rayQueryGetCandidateIntersection(&sq);
+        // Insert it in order; past the nearest MAX_LAYERS it is dropped.
+        var k = min(n, MAX_LAYERS - 1);
+        if (n == MAX_LAYERS && c.t >= layers[k].t) {
+            continue;
+        }
+        while (k > 0 && layers[k - 1].t > c.t) {
+            layers[k] = layers[k - 1];
+            k -= 1;
+        }
+        layers[k] = Layer(c.t, c);
+        n = min(n + 1, MAX_LAYERS);
+    }
+    if (!solid && n == 0) {
         discard; // the clear colour shows
     }
-    let h = hit_of(x, dir);
-    let mat = h.rec.material;
-    let texel = textureSampleLevel(albedo_tex, albedo_sampler, h.uv, h.rec.albedo_layer, 0.0);
-    let surf = textureSampleLevel(surface_tex, albedo_sampler, h.uv, h.rec.surface_layer, 0.0);
-    let albedo = texel.rgb * mat.tint.rgb;
-    let shaded = light(mat, albedo, h.normal, -dir, normalize(u.key_dir.xyz), normalize(u.fill_dir.xyz), surf.r, surf.g);
-    var lit = shaded.rgb / shaded.a;
+
+    // Front to back: each layer's light (premultiplied), then what it
+    // lets through of the rest.
+    var lit = vec3<f32>(0.0);
+    var through = 1.0;
+    for (var i = 0; i < n; i++) {
+        let c = shade(hit_of(layers[i].x, dir), dir, layers[i].t);
+        lit += through * c.rgb;
+        through *= 1.0 - c.a;
+    }
+    if (solid) {
+        let c = shade(hit_of(x, dir), dir, x.t);
+        lit += through * c.rgb / c.a;
+    } else {
+        lit += through * BACKGROUND;
+    }
     if (u.params.x > 0.5) {
         lit = pow(lit, vec3<f32>(1.0 / 2.2));
     }

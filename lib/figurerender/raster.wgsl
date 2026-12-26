@@ -124,7 +124,7 @@ fn fs_main(in: VSOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     }
     let v = normalize(u.eye.xyz - in.world);
     let albedo = texel.rgb * mat.tint.rgb * crease;
-    let shaded = light(mat, albedo, n, v, normalize(u.key_dir.xyz), normalize(u.fill_dir.xyz), surf.r, surf.g);
+    let shaded = light(mat, albedo, n, v, normalize(u.key_dir.xyz), normalize(u.fill_dir.xyz), surf.r, surf.g, 1.0);
     // Gamma is encoded before premultiplying, as the blend expects.
     let alpha = shaded.a;
     var lit = shaded.rgb / alpha;

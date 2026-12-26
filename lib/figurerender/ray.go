@@ -44,10 +44,23 @@ type rayTracer struct {
 // rayUniformSize is the size of ray.wgsl's RayUniforms.
 const rayUniformSize = 8 * 16
 
-// The instance masks: what kind of surface a mesh is.
+// The instance masks: what kind of surface a mesh is (ray.wgsl's MASK_*).
 const (
-	maskOpaque = 1 << iota
+	maskOpaque = 1 << iota // solid
+	maskCutout             // with holes: an alpha cutoff, or lace
+	maskSheer              // see-through
 )
+
+// rayMask is the kind of surface mat makes.
+func rayMask(mat *Material) uint8 {
+	switch {
+	case mat.Sheer > 0:
+		return maskSheer
+	case mat.AlphaCutoff > 0 || mat.Grain == GrainLace:
+		return maskCutout
+	}
+	return maskOpaque
+}
 
 // CanRayTrace reports whether r's device can trace rays: whether it was
 // made with gputypes.FeatureRayQuery (see RayQueryAvailable).
@@ -128,15 +141,21 @@ func newRayTracer(r *Renderer) (*rayTracer, error) {
 }
 
 // blasSize describes a mesh's triangles to its BLAS: n indices of them.
+// Only opaque ones are opaque geometry: the others' hits are candidates
+// for the shader to keep or pass.
 func (m *Mesh) blasSize(n uint64) *gputypes.BlasTriangleGeometrySizeDescriptor {
 	format := gputypes.IndexFormatUint32
 	count := uint32(n)
+	var flags gputypes.AccelerationStructureGeometryFlags
+	if m.mask == maskOpaque {
+		flags = gputypes.ASGeometryFlagOpaque
+	}
 	return &gputypes.BlasTriangleGeometrySizeDescriptor{
 		VertexFormat: gputypes.VertexFormatFloat32x3,
 		VertexCount:  uint32(m.nverts),
 		IndexFormat:  &format,
 		IndexCount:   &count,
-		Flags:        gputypes.ASGeometryFlagOpaque,
+		Flags:        flags,
 	}
 }
 
@@ -173,7 +192,7 @@ func (r *Renderer) buildScene(enc *wgpu.CommandEncoder) error {
 			}}}})
 			m.blasDirty = false
 		}
-		rt.slots = append(rt.slots, wgpu.NewTlasInstance(m.blas, [12]float32{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0}, uint32(m.slot), maskOpaque))
+		rt.slots = append(rt.slots, wgpu.NewTlasInstance(m.blas, [12]float32{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0}, uint32(m.slot), m.mask))
 	}
 	if rt.tlas == nil || int(rt.tlas.MaxInstances()) < len(rt.slots) {
 		tlas, err := r.device.CreateTlas(&gputypes.CreateTlasDescriptor{
@@ -229,7 +248,7 @@ func (r *Renderer) rayGroup() (*wgpu.BindGroup, error) {
 }
 
 // rayUniforms packs ray.wgsl's RayUniforms.
-func (v *View) rayUniforms(vp Viewport, gamma bool) []byte {
+func (v *View) rayUniforms(vp Viewport, gamma bool, textureSize int) []byte {
 	out := make([]byte, 0, rayUniformSize)
 	put := func(xs ...float64) {
 		for _, x := range xs {
@@ -247,6 +266,6 @@ func (v *View) rayUniforms(vp Viewport, gamma bool) []byte {
 	put(v.Key[0], v.Key[1], v.Key[2], 0)
 	put(v.Fill[0], v.Fill[1], v.Fill[2], 0)
 	put(float64(vp.X), float64(vp.Y), float64(vp.W), float64(vp.H))
-	put(g, Near, Far, 0)
+	put(g, Near, Far, float64(textureSize))
 	return out
 }

@@ -142,10 +142,11 @@ fn lace(p: vec2<f32>, repeat: f32, fine: f32) -> f32 {
 // tint and any grain's shading) with normal n facing the viewer along v,
 // lit by the key and fill lights (unit directions towards them), a sky
 // and its surroundings. cover is body paint's coverage, gloss_cover its
-// gloss times coverage. The result is premultiplied: its alpha is a
+// gloss times coverage. key_vis is how much of the key light reaches the
+// point (1 unshadowed). The result is premultiplied: its alpha is a
 // sheer material's opacity at this slant, and its colour the light that
 // leaves it, its shine on top of what shows through.
-fn light(mat: Material, albedo: vec3<f32>, n: vec3<f32>, v: vec3<f32>, key: vec3<f32>, fill: vec3<f32>, cover: f32, gloss_cover: f32) -> vec4<f32> {
+fn light(mat: Material, albedo: vec3<f32>, n: vec3<f32>, v: vec3<f32>, key: vec3<f32>, fill: vec3<f32>, cover: f32, gloss_cover: f32, key_vis: f32) -> vec4<f32> {
     // Body paint, already in the albedo, is a film on the skin: light
     // scatters less under it, and its gloss sets the highlight, from a
     // broad faint sheen (matte) to a tight bright one (wet).
@@ -156,13 +157,13 @@ fn light(mat: Material, albedo: vec3<f32>, n: vec3<f32>, v: vec3<f32>, key: vec3
     // Wrapped diffuse softens the terminator, a cheap stand-in for
     // subsurface scattering.
     let wrap = mix(mat.params.y, 0.12, cover);
-    let dk = max((dot(n, key) + wrap) / (1.0 + wrap), 0.0);
+    let dk = key_vis * max((dot(n, key) + wrap) / (1.0 + wrap), 0.0);
     let df = max((dot(n, fill) + wrap) / (1.0 + wrap), 0.0);
     let sky = mix(vec3<f32>(0.10, 0.09, 0.08), vec3<f32>(0.22, 0.24, 0.28), n.y * 0.5 + 0.5);
     let c = albedo * (sky + 0.95 * dk * vec3<f32>(1.0, 0.96, 0.90) + 0.30 * df * vec3<f32>(0.80, 0.88, 1.0));
 
     let h = normalize(key + v);
-    var shine = spec * pow(max(dot(n, h), 0.0), shininess) * vec3<f32>(1.0, 0.97, 0.92);
+    var shine = key_vis * spec * pow(max(dot(n, h), 0.0), shininess) * vec3<f32>(1.0, 0.97, 0.92);
     shine = shine + 0.10 * pow(1.0 - max(dot(n, v), 0.0), 3.0) * vec3<f32>(0.75, 0.80, 0.90);
     // Glossy paint also mirrors its surroundings, most at a slant
     // (Fresnel): the sky above, the floor's dimness below, and the key

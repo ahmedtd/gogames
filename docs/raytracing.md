@@ -163,6 +163,14 @@ reason in its tooltip. Ray queries are on Vulkan only here.
   their top mip level for now. The viewer's View mode has a "Ray traced"
   checkbox, and `-render ray` starts with it. A test draws a scene both
   ways and compares them.
-- [ ] Alpha cutoff and lace; sheer layers; key-light shadows.
-- [ ] Ray cones: mip levels, grain fading and bumps.
+- [x] Alpha cutoff and lace; sheer layers; key-light shadows. Only
+  opaque meshes are opaque geometry; the others' hits are candidates
+  the shader keeps (a cutout where it is solid) or passes (a sheer layer,
+  collected for compositing). Shadow rays start from the hit lifted onto
+  its corners' tangent planes (Hanika's fix for the shadow terminator),
+  and the shadow fades in across the wrapped band by the smooth normal:
+  by the facets' normals, it showed them in streaks. Mip levels and
+  lace's net come from a ray cone already (a pixel's footprint over the
+  triangle's UV-to-world scale).
+- [ ] Ray cones: grain fading and bumps.
 - [ ] Comparison captures of the viewer's garments, both ways.

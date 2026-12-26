@@ -97,6 +97,7 @@ type Mesh struct {
 	// traced and built again when blasDirty (it changed since).
 	blas      *wgpu.Blas
 	blasDirty bool
+	mask      uint8 // the kind of surface, to rays (rayMask)
 }
 
 // meshRecordSize is the size of the shaders' MeshRecord: the material,
@@ -257,7 +258,7 @@ func New(device *wgpu.Device, queue *wgpu.Queue, format gputypes.TextureFormat, 
 // AddMesh adds a mesh of nverts vertices (see UploadVertices) and these
 // triangles, which index its vertices from 0, in mat. It is visible.
 func (r *Renderer) AddMesh(label string, nverts int, indices []uint32, mat Material) (m *Mesh, err error) {
-	m = &Mesh{Visible: true, sheer: mat.Sheer > 0, nindex: uint32(len(indices))}
+	m = &Mesh{Visible: true, sheer: mat.Sheer > 0, mask: rayMask(&mat), nindex: uint32(len(indices))}
 	defer func() {
 		if err != nil {
 			err = fmt.Errorf("%s: %w", label, err)
@@ -485,7 +486,7 @@ func (r *Renderer) Draw(enc *wgpu.CommandEncoder, target *wgpu.TextureView, fbW,
 	}
 	var rayBG *wgpu.BindGroup
 	if r.rayTraced {
-		if err := r.queue.WriteBuffer(r.rt.uniforms, 0, view.rayUniforms(vp, !r.srgb)); err != nil {
+		if err := r.queue.WriteBuffer(r.rt.uniforms, 0, view.rayUniforms(vp, !r.srgb, r.albedo.size)); err != nil {
 			return err
 		}
 		if err := r.buildScene(enc); err != nil {

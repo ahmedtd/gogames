@@ -8,6 +8,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/gogpu/gputypes"
@@ -197,7 +198,10 @@ func TestFitImage(t *testing.T) {
 }
 
 // TestRayTraced: the ray tracer draws what the rasterizer does: a
-// textured quad, lit, partly behind another; and an overlay over both.
+// textured quad, lit, partly behind another; one with holes cut by its
+// texture's alpha, and a sheer one; and an overlay over them. The key
+// light is about where the eye is, so the shadows the rasterizer lacks
+// fall mostly out of sight.
 func TestRayTraced(t *testing.T) {
 	device := testDevice(t)
 	r, err := New(device, device.Queue(), gputypes.TextureFormatRGBA8Unorm, Options{TextureSize: 16})
@@ -236,6 +240,16 @@ func TestRayTraced(t *testing.T) {
 		}
 	}
 	add(Material{Tint: [4]float32{0.6, 0.6, 0.6, 1}, Wrap: 0.1, Spec: 0.5, Shininess: 40}, front)
+	// A cutout: its texture's left half transparent.
+	half := solid(16, color.RGBA{250, 250, 120, 255})
+	for y := range 16 {
+		for x := range 8 {
+			half.Pix[y*half.Stride+4*x+3] = 0
+		}
+	}
+	add(Material{Tint: [4]float32{1, 1, 1, 1}, AlphaCutoff: 0.5, Texture: half}, shifted(quad(0.3), -0.8, -0.9, 0.45))
+	// A sheer layer over the checker's right side.
+	add(Material{Tint: [4]float32{0.2, 0.9, 0.3, 1}, Sheer: 0.5, Wrap: 0.2}, shifted(quad(0.6), 0.55, 0.1, 0.4))
 	over := add(Material{Tint: [4]float32{1, 0.5, 0, 1}}, quad(-1))
 	over.Overlay = true
 	// Shrink the overlay to a corner.
@@ -250,7 +264,7 @@ func TestRayTraced(t *testing.T) {
 	}
 
 	view := View{Eye: [3]float64{0.3, 0.2, 3}, Right: [3]float64{1, 0, 0}, Up: [3]float64{0, 1, 0}, Back: [3]float64{0, 0, 1}, FovY: 0.9,
-		Key: [3]float64{-0.4, 0.6, 0.7}, Fill: [3]float64{0.7, -0.1, 0.5}}
+		Key: [3]float64{0.1, 0.07, 1}, Fill: [3]float64{0.7, -0.1, 0.5}}
 	const w, h = 64, 48
 	frame := func(traced bool) *image.RGBA {
 		t.Helper()
@@ -285,6 +299,19 @@ func TestRayTraced(t *testing.T) {
 		writePNG(t, "raster.png", raster)
 		writePNG(t, "traced.png", traced)
 	}
+}
+
+// shifted is quad vertices moved by (dx, dy) and scaled about their
+// centre by k.
+func shifted(b []byte, dx, dy, k float32) []byte {
+	out := slices.Clone(b)
+	for v := 0; v < len(out); v += VertexStride {
+		for c, d := range []float32{dx, dy} {
+			x := math.Float32frombits(binary.LittleEndian.Uint32(out[v+4*c:]))
+			binary.LittleEndian.PutUint32(out[v+4*c:], math.Float32bits(x*k+d))
+		}
+	}
+	return out
 }
 
 func absDiff(a, b uint8) int {
