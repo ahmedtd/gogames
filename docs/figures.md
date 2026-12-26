@@ -1,0 +1,71 @@
+# Figures in a game
+
+The first step towards the engine (docs/raytracing.md says why): a program
+under `games/` that draws dressed figures with `lib/figurerender`,
+without the viewer. What it needs from the viewer goes into a library,
+`lib/figure`, which the viewer uses too, so there is one copy.
+
+## `lib/figure`
+
+A `Figure` is one person: a body shape, a skin, eyes and an outfit,
+posed each frame and drawn by a `figurerender.Renderer`.
+
+- `LoadAssets(dataDir, AssetOptions)` loads what every figure shares, once:
+  the MakeHuman model and modifiers, the replacement skin (by default
+  `clothing.DefaultSkin`) and its clothing surface, the eyes and their
+  texture, and the skin layer maps.
+- `New(renderer, assets, Spec)` makes a figure. A `Spec` is the body's
+  values (modifiers, and the skin tone under `skin/` IDs, as in the
+  viewer) and the garment files, innermost first. `New` morphs the body,
+  bakes its skin (and body paint), conforms and dresses the garments,
+  hangs the drapes at rest, and adds the meshes. It is slow (a second or
+  so): a game does it while loading.
+- Each frame:
+  - `Step(dt, g, place)` takes the bone transforms (from `Solve` on a
+    `mh.Pose`, or a ragdoll's) and where the figure stands (`place`, an
+    affine transform of the figure's own frame, feet on y = 0, facing
+    +z), swings the soft tissue, skins the skin, eyes and garments, and
+    steps the simulated drapes against the body and the floor (y = 0 in
+    the world). It only touches the figure, so figures can step on their
+    own goroutines.
+  - `Upload()` writes the step's vertices into the renderer's meshes, on
+    the renderer's goroutine.
+- `Remove()` takes the meshes out.
+
+Positions are world positions: the renderer draws every mesh untransformed,
+and a figure's place is folded into its bone transforms, so the skinning,
+the garments, the drapes' targets and their colliders all agree.
+
+What moves from the viewer:
+
+- the mesh topology and vertex packing (`topology`, `pack`),
+- the materials of skin, eyes and garments (`garmentMaterial`),
+- the drapes' meshes, their fitting and stepping, and the soft spheres,
+- the skin tone's sliders and `toneOf`, and body paint's compositing,
+- the preset poses, with a blend between two of them.
+
+The viewer keeps its own wardrobe, morpher and drapes state (it swaps
+skins, edits garments and hangs a ragdoll), but calls these.
+
+Not yet: levels of detail, sharing one body shape between figures,
+moving the skinning to the GPU, a walk cycle.
+
+Cost, on a Ryzen 9 3900X: the assets load in about 0.4 s and each figure
+takes 0.5 to 0.7 s to make. A step of a figure in a dirndl and a pleated
+skirt takes about 11 ms of one core, spread over skinning and fitting
+the skin, placing the garments' parts, packing vertices and the drapes;
+no one part dominates, so the next big saving is skinning on the GPU.
+
+## The program: `games/figures/cmd/figures`
+
+A few figures with different bodies and outfits standing on a floor,
+moving between preset poses so their skirts swing, seen through an orbit
+camera (drag to orbit, wheel to zoom, WASD to move). It is ray traced
+where the GPU has ray queries, else rastered (`-render`); R toggles.
+`-capture` renders a frame offscreen to a PNG, after `-time` seconds of
+motion.
+
+## State
+
+- [x] `lib/figure`, and the viewer on it
+- [x] `games/figures` (`games/figures/cmd/figures`)

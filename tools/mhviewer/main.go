@@ -32,10 +32,10 @@ package main
 import (
 	"flag"
 	"fmt"
+	"github.com/ahmedtd/gogames/lib/figure"
 	fr "github.com/ahmedtd/gogames/lib/figurerender"
 	"image"
 	"image/color"
-	"image/draw"
 	_ "image/png"
 	"log"
 	"math"
@@ -120,7 +120,7 @@ type viewer struct {
 	painter   *painter
 	paintBase *image.RGBA
 	paintKey  paintKey
-	tone      skinTone // last requested
+	tone      figure.Tone // last requested
 	baking    bool
 	pigments  [2]float64 // melanin, hemoglobin of the shown bake
 	gpu       *fr.Renderer
@@ -245,7 +245,7 @@ func run(dataDir string, width, height int, o options) error {
 		if eyes, err = mh.LoadProxy(mh.EyesPath(dataDir, o.eyes)); err != nil {
 			return fmt.Errorf("eyes: %w", err)
 		}
-		if eyeTex, err = loadImage(eyes.Material.DiffuseTexture); err != nil {
+		if eyeTex, err = figure.LoadImage(eyes.Material.DiffuseTexture); err != nil {
 			return fmt.Errorf("eye texture: %w", err)
 		}
 	}
@@ -303,7 +303,7 @@ func run(dataDir string, width, height int, o options) error {
 			log.Printf("no skin layer maps, using a flat skin colour: %v", err)
 			layers = nil
 		} else {
-			extra = skinSliders
+			extra = figure.SkinSliders
 		}
 	}
 	v := &viewer{
@@ -328,10 +328,10 @@ func run(dataDir string, width, height int, o options) error {
 		selected:      -1,
 		useLimits:     true,
 	}
-	if i := slices.IndexFunc(poses, func(p poseSpec) bool { return p.name == o.pose }); i < 0 {
+	if i := slices.IndexFunc(figure.Poses, func(p figure.PoseSpec) bool { return p.Name == o.pose }); i < 0 {
 		var all []string
-		for _, p := range poses {
-			all = append(all, p.name)
+		for _, p := range figure.Poses {
+			all = append(all, p.Name)
 		}
 		return fmt.Errorf("no pose %q; poses are %q", o.pose, all)
 	} else if i > 0 {
@@ -383,20 +383,20 @@ func run(dataDir string, width, height int, o options) error {
 	}
 	v.jig.off = o.noJiggle
 	if o.texture != "" {
-		if v.skinTex, err = loadImage(o.texture); err != nil {
+		if v.skinTex, err = figure.LoadImage(o.texture); err != nil {
 			return fmt.Errorf("texture: %w", err)
 		}
 	}
 	v.uiScale = o.uiScale
 	if layers != nil {
 		// Bake the first skin now, so the first frame has it.
-		v.tone = toneOf(mods, v.vals)
-		v.skinTex = layers.Bake(v.tone.app, sk.NewLUT(64, v.tone.eumelanin, v.tone.oxygenation))
-		v.pigments[0], v.pigments[1] = layers.Pigments(v.tone.app)
+		v.tone = figure.ToneOf(mods, v.vals)
+		v.skinTex = figure.Bake(layers, v.tone)
+		v.pigments[0], v.pigments[1] = layers.Pigments(v.tone.Appearance)
 		v.baker = newBaker(layers)
 	}
 	if v.skinTex == nil {
-		v.skinTex = solidSkin(1024, skinMaterial.Tint)
+		v.skinTex = figure.SolidSkin(1024, figure.SkinMaterial.Tint)
 	}
 	if b := v.skinTex.Bounds(); b.Dx() == b.Dy() {
 		v.painter = newPainter()
@@ -461,7 +461,7 @@ func (v *viewer) requestMorph() {
 	v.morphTime = time.Now()
 	v.pending = true
 	if v.baker != nil {
-		if t := toneOf(v.mods, v.vals); t != v.tone {
+		if t := figure.ToneOf(v.mods, v.vals); t != v.tone {
 			v.tone = t
 			v.baker.request(t)
 			v.baking = true
@@ -660,7 +660,7 @@ func (v *viewer) update(fbW, fbH int, dt float64, in *input.State) (bool, error)
 	if v.baker != nil {
 		if img, t := v.baker.take(); img != nil {
 			v.paintBase = img // the painter uploads it
-			v.pigments[0], v.pigments[1] = v.baker.layers.Pigments(t.app)
+			v.pigments[0], v.pigments[1] = v.baker.layers.Pigments(t.Appearance)
 			v.baking = t != v.tone
 		}
 	}
@@ -761,7 +761,7 @@ func (v *viewer) poseLine() string {
 	if v.rag != nil {
 		return "ragdoll: drag a part to pull it, G to stand up"
 	}
-	s := "pose: " + poses[v.poseIdx].name
+	s := "pose: " + figure.Poses[v.poseIdx].Name
 	if !v.useLimits {
 		s += " (no limits)"
 	}
@@ -790,7 +790,7 @@ func (v *viewer) applyPreset(i int) {
 		return
 	}
 	v.pendingPreset = -1
-	p, err := buildPose(v.model.Skeleton, v.limits, poses[i])
+	p, err := figure.BuildPose(v.model.Skeleton, v.limits, figure.Poses[i])
 	if err != nil {
 		log.Print(err)
 		return
@@ -899,7 +899,7 @@ func (v *viewer) handleInput(in *input.State, scale float32, fbW, fbH int, dt fl
 			v.toggleHop()
 		}
 	case kb.JustPressed(input.KeyP):
-		v.choosePose((v.poseIdx + 1) % len(poses))
+		v.choosePose((v.poseIdx + 1) % len(figure.Poses))
 	case kb.JustPressed(input.KeyO):
 		v.choosePose(0)
 	case kb.JustPressed(input.KeyG):
@@ -938,10 +938,6 @@ func (v *viewer) updatePivot() {
 
 // Materials. Tints are linear; the eye texture is sRGB.
 var (
-	skinMaterial = fr.Material{Tint: [4]float32{0.72, 0.47, 0.36, 1}, Wrap: 0.35, Spec: 0.10, Shininess: 40}
-	// Eyes are wet: a tight, bright highlight. The texture's transparent
-	// corner is mapped onto the cornea faces, which are cut away.
-	eyeMaterial = fr.Material{Tint: [4]float32{1, 1, 1, 1}, AlphaCutoff: 0.5, Wrap: 0.1, Spec: 0.6, Shininess: 150}
 	// Bones are drawn through the body.
 	boneMaterial         = fr.Material{Tint: [4]float32{0.45, 0.62, 0.85, 1}, Wrap: 0.6, Spec: 0.2, Shininess: 20}
 	selectedBoneMaterial = fr.Material{Tint: [4]float32{1.0, 0.55, 0.15, 1}, Wrap: 0.6, Spec: 0.2, Shininess: 20}
@@ -962,16 +958,16 @@ func (v *viewer) initGPU(device *wgpu.Device, queue *wgpu.Queue, format gputypes
 	}
 	for i := range v.skins {
 		s := &v.skins[i]
-		t := bodyTopology(v.model)
+		t := figure.BodyTopology(v.model)
 		if s.proxy != nil {
-			t = proxyTopology(s.proxy)
+			t = figure.ProxyTopology(s.proxy)
 		}
-		mat := skinMaterial
+		mat := figure.SkinMaterial
 		mat.Texture, mat.Tint = v.skinTex, [4]float32{1, 1, 1, 1}
 		if v.painter != nil {
 			mat.Surface = image.NewRGBA(v.skinTex.Bounds())
 		}
-		if s.mesh, err = r.AddMesh("skin "+s.name, len(t.src), t.indices, mat); err != nil {
+		if s.mesh, err = r.AddMesh("skin "+s.name, len(t.Src), t.Indices, mat); err != nil {
 			return err
 		}
 		s.topo = t
@@ -980,10 +976,10 @@ func (v *viewer) initGPU(device *wgpu.Device, queue *wgpu.Queue, format gputypes
 		return err
 	}
 	if v.eyes != nil {
-		t := proxyTopology(v.eyes)
-		mat := eyeMaterial
+		t := figure.ProxyTopology(v.eyes)
+		mat := figure.EyeMaterial
 		mat.Texture = v.eyeTex
-		if v.eyeMesh, err = r.AddMesh("eyes", len(t.src), t.indices, mat); err != nil {
+		if v.eyeMesh, err = r.AddMesh("eyes", len(t.Src), t.Indices, mat); err != nil {
 			return err
 		}
 	}
@@ -1040,7 +1036,7 @@ type skin struct {
 	name, label string
 	proxy       *mh.Proxy // nil for the base skin
 	mesh        *fr.Mesh
-	topo        *topology
+	topo        *figure.Topology
 }
 
 func (v *viewer) setSkin(i int) {
@@ -1056,21 +1052,6 @@ func (v *viewer) setSkin(i int) {
 	if v.con.ed != nil && v.con.ed.surf != v.wear.surfaces[i] {
 		v.constructSkin()
 	}
-}
-
-func loadImage(path string) (*image.RGBA, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	img, _, err := image.Decode(f)
-	if err != nil {
-		return nil, err
-	}
-	rgba := image.NewRGBA(image.Rect(0, 0, img.Bounds().Dx(), img.Bounds().Dy()))
-	draw.Draw(rgba, rgba.Bounds(), img, img.Bounds().Min, draw.Src)
-	return rgba, nil
 }
 
 // bodyChanged reports whether a value other than a clothing setting

@@ -2,11 +2,41 @@ package figurerender
 
 import (
 	"context"
+	"fmt"
 	"image"
 
 	"github.com/gogpu/gputypes"
 	"github.com/gogpu/wgpu"
 )
+
+// HeadlessDevice makes a Vulkan device without a window, for Capture,
+// asking for ray queries where the adapter has them. release frees it.
+func HeadlessDevice() (device *wgpu.Device, release func(), err error) {
+	instance, err := wgpu.CreateInstance(&wgpu.InstanceDescriptor{Backends: wgpu.BackendsVulkan})
+	if err != nil {
+		return nil, nil, fmt.Errorf("headless: %w", err)
+	}
+	adapter, err := instance.RequestAdapter(nil)
+	if err != nil {
+		instance.Release()
+		return nil, nil, fmt.Errorf("headless: %w", err)
+	}
+	var features gputypes.Features
+	if adapter.Features().Contains(gputypes.FeatureRayQuery) {
+		features = gputypes.Features(gputypes.FeatureRayQuery)
+	}
+	device, err = adapter.RequestDevice(&wgpu.DeviceDescriptor{RequiredFeatures: features})
+	if err != nil {
+		adapter.Release()
+		instance.Release()
+		return nil, nil, fmt.Errorf("headless: %w", err)
+	}
+	return device, func() {
+		device.Release()
+		adapter.Release()
+		instance.Release()
+	}, nil
+}
 
 // Capture renders a w x h frame offscreen with draw (which might call
 // Draw) and reads it back, opaque.

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/ahmedtd/gogames/lib/clothing"
+	"github.com/ahmedtd/gogames/lib/figure"
 )
 
 func TestPaintTool(t *testing.T) {
@@ -77,35 +78,35 @@ func TestPaintTool(t *testing.T) {
 }
 
 func TestPainter(t *testing.T) {
-	base := solidSkin(128, skinMaterial.Tint)
+	base := figure.SolidSkin(128, figure.SkinMaterial.Tint)
 	p := &clothing.Pattern{Paint: []clothing.PaintStroke{{Color: [4]float64{0, 0, 1, 1}, Gloss: 1, Radius: 0.05, Points: [][2]float64{{0.5, 0.5}}}}}
 	pt := newPainter()
 	pt.request(paintJob{base: base})
 	if !pt.pending() {
 		t.Fatal("not pending after a request")
 	}
-	var r *paintResult
+	var r *figure.Painted
 	for start := time.Now(); r == nil && time.Since(start) < 10*time.Second; time.Sleep(time.Millisecond) {
 		r = pt.take()
 	}
 	if r == nil {
 		t.Fatal("no result")
 	}
-	if r.painted || r.albedo != base || len(r.albedoMips) != 8 || len(r.surfaceMips) != 8 {
-		t.Fatalf("unpainted: painted %v, %d mips", r.painted, len(r.albedoMips))
+	if r.Any || r.Albedo != base || len(r.AlbedoMips) != 8 || len(r.SurfaceMips) != 8 {
+		t.Fatalf("unpainted: painted %v, %d mips", r.Any, len(r.AlbedoMips))
 	}
 	if pt.pending() {
 		t.Fatal("pending after take")
 	}
-	r = paint(paintJob{base: base, patterns: []*clothing.Pattern{p}})
+	r = figure.Paint(base, []*clothing.Pattern{p})
 	at := func(img *image.RGBA, x, y int) []uint8 { return img.Pix[y*img.Stride+4*x:][:4] }
-	if c := at(r.albedo, 64, 64); !r.painted || c[2] < 250 || c[0] > 5 {
+	if c := at(r.Albedo, 64, 64); !r.Any || c[2] < 250 || c[0] > 5 {
 		t.Errorf("painted centre %v", c)
 	}
-	if s := at(r.surfaceMips[0], 64, 64); s[0] != 255 || s[1] != 255 {
+	if s := at(r.SurfaceMips[0], 64, 64); s[0] != 255 || s[1] != 255 {
 		t.Errorf("surface %v", s)
 	}
-	if c, b := at(r.albedo, 5, 5), at(base, 5, 5); c[0] != b[0] {
+	if c, b := at(r.Albedo, 5, 5), at(base, 5, 5); c[0] != b[0] {
 		t.Errorf("unpainted corner %v, base %v", c, b)
 	}
 }

@@ -13,8 +13,8 @@ package main
 // ankles or drags it by its wrists.
 
 import (
-	"encoding/binary"
 	"fmt"
+	"github.com/ahmedtd/gogames/lib/figure"
 	fr "github.com/ahmedtd/gogames/lib/figurerender"
 	"log"
 	"math"
@@ -25,19 +25,6 @@ import (
 	"github.com/ahmedtd/gogames/lib/physics"
 	"github.com/ahmedtd/gogames/lib/ragdoll"
 	"github.com/ahmedtd/gogames/lib/vmath/vec3"
-)
-
-const (
-	// drapeSoftWeight is the least weight a soft-tissue bone has on the
-	// skin its sphere is fitted to.
-	drapeSoftWeight = 0.3
-	// drapeGluteScale shrinks the buttocks' spheres: fitted whole, they
-	// stand out past the skin round the buttocks' sides and push a skirt
-	// out there.
-	drapeGluteScale = 0.85
-	// drapeInner is how far inside its outer face a drape's inner face
-	// is drawn, in meters: drapes are seen from inside when they hang.
-	drapeInner = 0.0006
 )
 
 // drapeKey is what worn drapes are built for: the wardrobe's version,
@@ -70,7 +57,7 @@ type drapeSim struct {
 // drapePart is one of a drape's parts (DrapeRig.Parts) and its mesh.
 type drapePart struct {
 	dress *clothing.DressPart
-	topo  *topology
+	topo  *figure.Topology
 	mesh  *fr.Mesh
 }
 
@@ -91,7 +78,7 @@ type drapeState struct {
 	// soft spheres round the breasts and buttocks, which its capsules
 	// leave out; gen is the body shape they are for.
 	rd   *ragdoll.Ragdoll
-	soft []softSphere
+	soft []figure.SoftSphere
 	gen  int
 	// ragdoll is whether the last step was with a ragdoll; jump puts the
 	// drapes on their targets next frame.
@@ -193,7 +180,7 @@ func (v *viewer) takeDrapes(b drapeBuild) error {
 		if err != nil {
 			return err
 		}
-		s.rd, s.soft, s.gen = rd, v.softSpheres(), v.restGen
+		s.rd, s.soft, s.gen = rd, figure.SoftSpheres(v.model, v.rest), v.restGen
 	}
 	for i, sim := range s.sims {
 		r := sim.rig
@@ -208,16 +195,9 @@ func (v *viewer) takeDrapes(b drapeBuild) error {
 			if !mats[m] {
 				continue
 			}
-			spec, _ := sim.g.Materials[m].Spec()
-			mat := garmentMaterial(&clothing.DressPart{Kind: spec.Name, Color: spec.Color})
-			// The panel's UVs aren't body UV: no gathers' folds, no grain
-			// laid out for body UV.
-			if mat.Grain == fr.GrainGather {
-				mat.Grain = fr.GrainPebbles
-			}
-			mat.GrainStrength = 0
+			mat := figure.DrapeMaterial(sim.g, m)
 			label := fmt.Sprintf("drape %d of garment %d, material %d", i, sim.garment, m)
-			mesh, err := v.gpu.AddMesh(label, 2*len(r.Fine.Grid), drapeIndices(r, m), mat)
+			mesh, err := v.gpu.AddMesh(label, 2*len(r.Fine.Grid), figure.DrapeIndices(r, m), mat)
 			if err != nil {
 				return err
 			}
@@ -231,9 +211,9 @@ func (v *viewer) takeDrapes(b drapeBuild) error {
 			for k := range dp.Faces {
 				faces[k], faceUVs[k] = dp.Faces[k][:], dp.FaceUVs[k][:]
 			}
-			topo := uvTopology(faces, faceUVs, dp.UVs)
+			topo := figure.UVTopology(faces, faceUVs, dp.UVs)
 			label := fmt.Sprintf("drape %d of garment %d, %s", i, sim.garment, dp.Kind)
-			mesh, err := v.gpu.AddMesh(label, len(topo.src), topo.indices, garmentMaterial(dp))
+			mesh, err := v.gpu.AddMesh(label, len(topo.Src), topo.Indices, figure.GarmentMaterial(dp))
 			if err != nil {
 				return err
 			}
@@ -362,8 +342,8 @@ func (v *viewer) drapeColliders() cloth.Colliders {
 	g := v.drapePose()
 	caps := s.rd.Capsules(g)
 	for _, sp := range s.soft {
-		p := vec3.T(g[sp.bone].Apply(mh.V3(sp.center)))
-		caps = append(caps, physics.Capsule{P0: p, P1: p, Radius: sp.radius})
+		p := vec3.T(g[sp.Bone].Apply(mh.V3(sp.Center)))
+		caps = append(caps, physics.Capsule{P0: p, P1: p, Radius: sp.Radius})
 	}
 	return cloth.Colliders{
 		Capsules: caps,
@@ -379,7 +359,7 @@ func (v *viewer) updateDrapes() error {
 		}
 		sim.fine = sim.rig.FineVerts(sim.x, sim.rest, sim.fine)
 		sim.fineN = sim.rig.FineNormals(sim.fine, sim.fineN)
-		vb := v.drapeVertices(sim)
+		vb := figure.DrapeVertices(nil, sim.rig, sim.fine, sim.fineN, v.ground)
 		for _, m := range sim.meshes {
 			if err := v.gpu.UploadVertices(m, vb); err != nil {
 				return err
@@ -388,136 +368,13 @@ func (v *viewer) updateDrapes() error {
 		}
 		for _, p := range sim.parts {
 			pts := p.dress.Place(sim.fine, sim.fineN)
-			if err := v.gpu.UploadVertices(p.mesh, p.topo.pack(pts, v.ground)); err != nil {
+			if err := v.gpu.UploadVertices(p.mesh, p.topo.Pack(pts, v.ground)); err != nil {
 				return err
 			}
 			p.mesh.Visible = v.wear.worn
 		}
 	}
 	return nil
-}
-
-// drapeVertices packs a drape's fine mesh in render coordinates: its
-// outer face, then its inner face a little inside, facing in. UVs are
-// its panel's, at body UV's scale.
-func (v *viewer) drapeVertices(sim *drapeSim) []byte {
-	n := len(sim.fine)
-	out := make([]byte, 0, 2*n*fr.VertexStride)
-	uvs := sim.rig.Fine.UVs
-	for side := range 2 {
-		for i, p := range sim.fine {
-			nn := sim.fineN[i]
-			if side == 1 {
-				p, nn = p.Sub(nn.Scale(drapeInner)), nn.Scale(-1)
-			}
-			q := v.renderPos(p)
-			for _, x := range []float64{q[0], q[1], q[2], nn[0], nn[1], nn[2], uvs[i][0] * uvPerMeter, -uvs[i][1] * uvPerMeter} {
-				out = binary.LittleEndian.AppendUint32(out, math.Float32bits(float32(x)))
-			}
-		}
-	}
-	return out
-}
-
-// drapeIndices are a drape's triangles in material m: its outer faces,
-// then its inner faces wound the other way.
-func drapeIndices(r *clothing.DrapeRig, m uint16) []uint32 {
-	n := uint32(len(r.Fine.Grid))
-	var idx []uint32
-	for fi, f := range r.Fine.Faces {
-		if r.Fine.Mats[fi] == m {
-			idx = append(idx, uint32(f[0]), uint32(f[1]), uint32(f[2]))
-		}
-	}
-	for fi, f := range r.Fine.Faces {
-		if r.Fine.Mats[fi] == m {
-			idx = append(idx, n+uint32(f[0]), n+uint32(f[2]), n+uint32(f[1]))
-		}
-	}
-	return idx
-}
-
-// softSphere is a sphere round the skin a soft-tissue bone moves, at
-// rest.
-type softSphere struct {
-	bone   int
-	center vec3.T
-	radius float64
-}
-
-// softSpheres fits a sphere to each breast and buttock, by least squares
-// to the skin the bone moves (its weight at least drapeSoftWeight): that
-// skin is a cap of the tissue's round.
-func (v *viewer) softSpheres() []softSphere {
-	s := v.model.Skeleton
-	var out []softSphere
-	for _, t := range []struct {
-		name  string
-		scale float64
-	}{{"breast.L", 1}, {"breast.R", 1}, {"glute.L", drapeGluteScale}, {"glute.R", drapeGluteScale}} {
-		b := s.Bone(t.name)
-		if b < 0 {
-			continue
-		}
-		var pts []vec3.T
-		for vi, ws := range s.Weights[:min(len(s.Weights), v.model.BodyVerts)] {
-			for _, w := range ws {
-				if int(w.Bone) == b && w.Weight >= drapeSoftWeight {
-					pts = append(pts, vec3.T(v.rest[vi]))
-				}
-			}
-		}
-		if c, r, ok := fitSphere(pts); ok && r < 0.2 {
-			out = append(out, softSphere{bone: b, center: c, radius: r * t.scale})
-		}
-	}
-	return out
-}
-
-// fitSphere is the least-squares sphere through pts: |p|^2 = 2 c.p + k,
-// with r^2 = k + |c|^2.
-func fitSphere(pts []vec3.T) (vec3.T, float64, bool) {
-	if len(pts) < 4 {
-		return vec3.T{}, 0, false
-	}
-	// Normal equations for x = (cx, cy, cz, k), rows (2p, 1), right side |p|^2.
-	var a [4][5]float64
-	for _, p := range pts {
-		row := [4]float64{2 * p[0], 2 * p[1], 2 * p[2], 1}
-		rhs := p.NormSquared()
-		for i := range 4 {
-			for j := range 4 {
-				a[i][j] += row[i] * row[j]
-			}
-			a[i][4] += row[i] * rhs
-		}
-	}
-	for col := range 4 {
-		piv := col
-		for r := col + 1; r < 4; r++ {
-			if math.Abs(a[r][col]) > math.Abs(a[piv][col]) {
-				piv = r
-			}
-		}
-		a[col], a[piv] = a[piv], a[col]
-		if math.Abs(a[col][col]) < 1e-15 {
-			return vec3.T{}, 0, false
-		}
-		for r := range 4 {
-			if r != col {
-				f := a[r][col] / a[col][col]
-				for j := col; j < 5; j++ {
-					a[r][j] -= f * a[col][j]
-				}
-			}
-		}
-	}
-	c := vec3.T{a[0][4] / a[0][0], a[1][4] / a[1][1], a[2][4] / a[2][2]}
-	r2 := a[3][4]/a[3][3] + c.NormSquared()
-	if r2 <= 0 {
-		return vec3.T{}, 0, false
-	}
-	return c, math.Sqrt(r2), true
 }
 
 // holdBody pins the ragdoll as the -hold option says: by the ankles,

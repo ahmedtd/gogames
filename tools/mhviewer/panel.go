@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"github.com/ahmedtd/gogames/embeddedassets/departuremonofont"
+	"github.com/ahmedtd/gogames/lib/figure"
 	"github.com/ahmedtd/gogames/lib/imui"
 	mh "github.com/ahmedtd/gogames/lib/makehuman"
 	"github.com/gogpu/gogpu/input"
@@ -317,7 +318,7 @@ func formatValue(m *mh.Modifier, v float64) string {
 	}
 	switch m.MacroVar {
 	case "Age":
-		return fmt.Sprintf("%.0f y", ageYears(v))
+		return fmt.Sprintf("%.0f y", figure.AgeYears(v))
 	case "African", "Asian", "Caucasian":
 		return fmt.Sprintf("%.0f%%", 100*v)
 	case "Gender":
@@ -327,18 +328,6 @@ func formatValue(m *mh.Modifier, v float64) string {
 		return fmt.Sprintf("%+.2f", v)
 	}
 	return fmt.Sprintf("%.2f", v)
-}
-
-// ageYears maps the Age macro to years, between MakeHuman's anchors.
-func ageYears(a float64) float64 {
-	switch {
-	case a < 0.1875:
-		return 1 + a/0.1875*10
-	case a < 0.5:
-		return 11 + (a-0.1875)/(0.5-0.1875)*14
-	default:
-		return 25 + (a-0.5)/0.5*65
-	}
 }
 
 // uiKeys are the keys the UI's text fields use, by imui.Key.

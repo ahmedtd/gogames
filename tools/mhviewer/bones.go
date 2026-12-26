@@ -2,7 +2,6 @@ package main
 
 import (
 	"encoding/binary"
-	"fmt"
 	fr "github.com/ahmedtd/gogames/lib/figurerender"
 	"math"
 	"slices"
@@ -30,69 +29,6 @@ func shownBones(s *mh.Skeleton) []int {
 		}
 	}
 	return out
-}
-
-// poseSpec is a named pose: joint angles in degrees, in the joint frames
-// of the limit table (lib/makehuman/limits.go says what each means).
-type poseSpec struct {
-	name   string
-	joints []jointAngles
-}
-
-type jointAngles struct {
-	bone        string
-	a, b, twist float64
-}
-
-// both is the same angles on the left and right bone.
-func both(bone string, a, b, twist float64) []jointAngles {
-	return []jointAngles{{bone + ".L", a, b, twist}, {bone + ".R", a, b, twist}}
-}
-
-func joinAngles(groups ...[]jointAngles) []jointAngles { return slices.Concat(groups...) }
-
-var poses = []poseSpec{
-	{name: "rest"},
-	{name: "T-pose", joints: both("upperarm01", 40, 0, 0)},
-	{name: "relaxed", joints: joinAngles(both("upperarm01", -45, 0, 0), both("lowerarm01", -25, 0, 0))},
-	{name: "walk", joints: joinAngles(
-		[]jointAngles{
-			{"upperleg01.L", 24, 0, 0}, {"lowerleg01.L", 8, 0, 0}, {"foot.L", -8, 0, 0},
-			{"upperleg01.R", -14, 0, 0}, {"lowerleg01.R", 30, 0, 0}, {"foot.R", 10, 0, 0},
-			{"upperarm01.L", -45, -18, 0}, {"upperarm01.R", -45, 20, 0},
-			{"lowerarm01.L", -20, 0, 0}, {"lowerarm01.R", 0, 0, 0},
-		},
-	)},
-	{name: "sit", joints: joinAngles(
-		both("upperleg01", 88, 0, 0), both("lowerleg01", 90, 0, 0),
-		both("upperarm01", -45, 15, 0), both("lowerarm01", 40, 0, 0),
-	)},
-	{name: "wave", joints: []jointAngles{
-		{"upperarm01.L", -45, 0, 0}, {"lowerarm01.L", -25, 0, 0},
-		{"upperarm01.R", 100, 10, 0}, {"lowerarm01.R", 60, 0, 0}, {"wrist.R", 0, -15, 0},
-		{"head", 0, -8, -10},
-	}},
-	{name: "guard", joints: joinAngles(
-		both("upperleg01", 20, -8, 0), both("lowerleg01", 35, 0, 0), both("foot", -12, 0, 0),
-		both("upperarm01", -20, 55, 0), both("lowerarm01", 95, 0, 0), both("wrist", 0, 15, 0),
-		[]jointAngles{{"spine03", 8, 0, 0}, {"neck01", -6, 0, 0}, {"spine04", 0, 0, 12}},
-	)},
-}
-
-// buildPose turns a pose spec into a Pose.
-func buildPose(s *mh.Skeleton, lim mh.Limits, p poseSpec) (mh.Pose, error) {
-	pose := mh.Pose{}
-	for _, j := range p.joints {
-		b := s.Bone(j.bone)
-		if b < 0 {
-			return nil, fmt.Errorf("pose %s: no bone %q", p.name, j.bone)
-		}
-		if lim[b].Kind == mh.NoLimit {
-			return nil, fmt.Errorf("pose %s: bone %q has no joint frame", p.name, j.bone)
-		}
-		lim.SetAngles(pose, b, j.a, j.b, j.twist)
-	}
-	return pose, nil
 }
 
 // boneGrab is a drag in progress on a bone.

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	fr "github.com/ahmedtd/gogames/lib/figurerender"
 	mh "github.com/ahmedtd/gogames/lib/makehuman"
 	"github.com/gogpu/gputypes"
 	"github.com/gogpu/wgpu"
@@ -81,25 +82,11 @@ func parseSettings(p *panel, vals mh.Values, s string) error {
 // device, runs frames until the capture is ready (saveCapture exits), and
 // gives up after a few minutes.
 func (v *viewer) runHeadless(height int) error {
-	instance, err := wgpu.CreateInstance(&wgpu.InstanceDescriptor{Backends: wgpu.BackendsVulkan})
+	device, release, err := fr.HeadlessDevice()
 	if err != nil {
-		return fmt.Errorf("headless: %w", err)
+		return err
 	}
-	defer instance.Release()
-	adapter, err := instance.RequestAdapter(nil)
-	if err != nil {
-		return fmt.Errorf("headless: %w", err)
-	}
-	defer adapter.Release()
-	var features gputypes.Features
-	if adapter.Features().Contains(gputypes.FeatureRayQuery) {
-		features = gputypes.Features(gputypes.FeatureRayQuery)
-	}
-	device, err := adapter.RequestDevice(&wgpu.DeviceDescriptor{RequiredFeatures: features})
-	if err != nil {
-		return fmt.Errorf("headless: %w", err)
-	}
-	defer device.Release()
+	defer release()
 	if err := v.initGPU(device, device.Queue(), gputypes.TextureFormatBGRA8UnormSrgb); err != nil {
 		return err
 	}

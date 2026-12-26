@@ -1,8 +1,7 @@
 package main
 
 import (
-	"encoding/binary"
-	fr "github.com/ahmedtd/gogames/lib/figurerender"
+	"github.com/ahmedtd/gogames/lib/figure"
 	"io/fs"
 	"maps"
 	"math"
@@ -111,14 +110,14 @@ func (m *morpher) take() *morphResult {
 }
 
 func (m *morpher) run() {
-	body := bodyTopology(m.model)
-	var eyes *topology
+	body := figure.BodyTopology(m.model)
+	var eyes *figure.Topology
 	if m.eyes != nil {
-		eyes = proxyTopology(m.eyes)
+		eyes = figure.ProxyTopology(m.eyes)
 	}
-	var skinTopos []*topology
+	var skinTopos []*figure.Topology
 	for _, p := range m.skins {
-		skinTopos = append(skinTopos, proxyTopology(p))
+		skinTopos = append(skinTopos, figure.ProxyTopology(p))
 	}
 	// The morphed rest body is kept: a pose change only re-skins it.
 	var (
@@ -189,15 +188,15 @@ func (m *morpher) run() {
 			}
 			return out
 		}
-		r.skins = append(r.skins, body.pack(verts[:m.model.BodyVerts], lo))
+		r.skins = append(r.skins, body.Pack(verts[:m.model.BodyVerts], lo))
 		r.posed = append(r.posed, drawn(verts[:m.model.BodyVerts]))
 		for i, p := range m.skins {
 			vs := fit(p)
-			r.skins = append(r.skins, skinTopos[i].pack(vs, lo))
+			r.skins = append(r.skins, skinTopos[i].Pack(vs, lo))
 			r.posed = append(r.posed, drawn(vs))
 		}
 		if eyes != nil {
-			r.eyes = eyes.pack(fit(m.eyes), lo)
+			r.eyes = eyes.Pack(fit(m.eyes), lo)
 		}
 		if m.wear != nil {
 			ver, packed := m.wear.pack(0, rest[:m.model.BodyVerts], restGen, xf, lo)
@@ -256,95 +255,4 @@ func (m *morpher) preload() {
 		m.model.Target(rel) // errors resurface when the target is used
 		m.loaded.Add(1)
 	}
-}
-
-// topology says how to turn a mesh's vertex positions into GPU vertices.
-// GPU vertices are split where UVs differ (texture seams), so each one
-// names the position it takes and its own UV.
-type topology struct {
-	polys   [][]int32 // position indices, for normals
-	src     []int32   // GPU vertex -> position index
-	uvs     [][2]float32
-	indices []uint32 // triangles over GPU vertices
-}
-
-// bodyTopology draws the base skin with its UVs.
-func bodyTopology(model *mh.Model) *topology {
-	faces := make([][]int32, len(model.BodyQuads))
-	faceUVs := make([][]int32, len(model.BodyQuads))
-	for i := range model.BodyQuads {
-		faces[i] = model.BodyQuads[i][:]
-		faceUVs[i] = model.BodyQuadUVs[i][:]
-	}
-	return uvTopology(faces, faceUVs, model.Base.UVs)
-}
-
-// proxyTopology draws a proxy mesh with its UVs.
-func proxyTopology(p *mh.Proxy) *topology {
-	return uvTopology(p.Faces, p.FaceUVs, p.UVs)
-}
-
-// uvTopology makes one GPU vertex per distinct (position, UV) pair, and
-// fans the polygons into triangles. OBJ UVs have v up; textures have v
-// down.
-func uvTopology(faces, faceUVs [][]int32, uvs [][2]float64) *topology {
-	t := &topology{polys: faces}
-	ids := map[[2]int32]uint32{}
-	vertex := func(v, uv int32) uint32 {
-		k := [2]int32{v, uv}
-		if id, ok := ids[k]; ok {
-			return id
-		}
-		id := uint32(len(t.src))
-		ids[k] = id
-		t.src = append(t.src, v)
-		var c [2]float32
-		if uv >= 0 && int(uv) < len(uvs) {
-			c = [2]float32{float32(uvs[uv][0]), float32(1 - uvs[uv][1])}
-		}
-		t.uvs = append(t.uvs, c)
-		return id
-	}
-	for fi, f := range faces {
-		fu := faceUVs[fi]
-		for k := 1; k+1 < len(f); k++ {
-			for _, c := range [3]int{0, k, k + 1} {
-				t.indices = append(t.indices, vertex(f[c], fu[c]))
-			}
-		}
-	}
-	return t
-}
-
-// pack shifts positions down by ground, computes smooth area-weighted
-// normals, and interleaves position, normal and UV as float32.
-func (t *topology) pack(verts []mh.V3, ground float64) []byte {
-	normals := make([]mh.V3, len(verts))
-	for _, f := range t.polys {
-		// Newell's method: the area vector of a polygon, planar or not.
-		var n mh.V3
-		for k, i := range f {
-			a, b := verts[i], verts[f[(k+1)%len(f)]]
-			n = n.Add(a.Cross(b))
-		}
-		for _, i := range f {
-			normals[i] = normals[i].Add(n)
-		}
-	}
-	out := make([]byte, 0, len(t.src)*fr.VertexStride)
-	put := func(x float64) {
-		out = binary.LittleEndian.AppendUint32(out, math.Float32bits(float32(x)))
-	}
-	for gi, i := range t.src {
-		v, n := verts[i], normals[i].Normalize()
-		put(v[0])
-		put(v[1] - ground)
-		put(v[2])
-		put(n[0])
-		put(n[1])
-		put(n[2])
-		put(float64(t.uvs[gi][0]))
-		put(float64(t.uvs[gi][1]))
-	}
-	return out
 }

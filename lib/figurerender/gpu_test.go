@@ -19,25 +19,11 @@ import (
 // adapter has them, or skips the test without one.
 func testDevice(t *testing.T) *wgpu.Device {
 	t.Helper()
-	instance, err := wgpu.CreateInstance(&wgpu.InstanceDescriptor{Backends: wgpu.BackendsVulkan})
+	device, release, err := HeadlessDevice()
 	if err != nil {
-		t.Skipf("no Vulkan: %v", err)
+		t.Skip(err)
 	}
-	t.Cleanup(instance.Release)
-	adapter, err := instance.RequestAdapter(nil)
-	if err != nil {
-		t.Skipf("no adapter: %v", err)
-	}
-	t.Cleanup(adapter.Release)
-	var features gputypes.Features
-	if adapter.Features().Contains(gputypes.FeatureRayQuery) {
-		features = gputypes.Features(gputypes.FeatureRayQuery)
-	}
-	device, err := adapter.RequestDevice(&wgpu.DeviceDescriptor{RequiredFeatures: features})
-	if err != nil {
-		t.Skipf("no device: %v", err)
-	}
-	t.Cleanup(device.Release)
+	t.Cleanup(release)
 	return device
 }
 

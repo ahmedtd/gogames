@@ -174,6 +174,11 @@ const (
 	uvPerMeter = 0.62
 )
 
+// UVPerMeter is about the body's UV density on an adult: UV units per
+// meter of skin. A drape's panel UVs, in meters, times it are at body
+// UV's scale.
+const UVPerMeter = uvPerMeter
+
 // Place returns the part's points on the garment vertices verts, whose
 // normals (Dressing.Normals) are normals.
 func (p *DressPart) Place(verts, normals []mh.V3) []mh.V3 {

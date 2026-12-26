@@ -7,6 +7,7 @@ import (
 	"log"
 	"math"
 
+	"github.com/ahmedtd/gogames/lib/figure"
 	"github.com/ahmedtd/gogames/lib/imui"
 )
 
@@ -107,9 +108,9 @@ func (v *viewer) bodyTop(ui *imui.Context) {
 // soft tissue, the hop and the ragdoll, the drapes' hold, then the
 // skeleton (posemode.go).
 func (v *viewer) poseMode(ui *imui.Context) {
-	names := make([]string, len(poses))
-	for i, p := range poses {
-		names[i] = p.name
+	names := make([]string, len(figure.Poses))
+	for i, p := range figure.Poses {
+		names[i] = p.Name
 	}
 	pose := v.poseIdx
 	if ui.Combo("Preset pose", &pose, names) {

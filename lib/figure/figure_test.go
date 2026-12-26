@@ -1,0 +1,170 @@
+package figure
+
+import (
+	"math"
+	"path/filepath"
+	"sync"
+	"testing"
+
+	fr "github.com/ahmedtd/gogames/lib/figurerender"
+	mh "github.com/ahmedtd/gogames/lib/makehuman"
+	"github.com/gogpu/gputypes"
+	"github.com/gogpu/wgpu"
+)
+
+var (
+	assetsOnce sync.Once
+	assets     *Assets
+	assetsErr  error
+)
+
+func testAssets(t *testing.T) *Assets {
+	t.Helper()
+	assetsOnce.Do(func() { assets, assetsErr = LoadAssets("", AssetOptions{}) })
+	if assetsErr != nil {
+		t.Skipf("no MakeHuman data: %v", assetsErr)
+	}
+	return assets
+}
+
+func testRenderer(t *testing.T, a *Assets) *fr.Renderer {
+	t.Helper()
+	device, release, err := fr.HeadlessDevice()
+	if err != nil {
+		t.Skip(err)
+	}
+	t.Cleanup(release)
+	r, err := fr.New(device, device.Queue(), gputypes.TextureFormatRGBA8UnormSrgb, fr.Options{TextureSize: a.TextureSize()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+func garments(names ...string) []string {
+	var out []string
+	for _, n := range names {
+		out = append(out, filepath.Join("..", "..", "data", "garments", n+".garment"))
+	}
+	return out
+}
+
+// yaw turns about +y by a, then moves to (x, 0, z).
+func yaw(a, x, z float64) mh.Affine {
+	return mh.Affine{R: mh.AxisAngle(mh.V3{0, 1, 0}, a), T: mh.V3{x, 0, z}}
+}
+
+// TestFigure places two dressed figures, steps them on their own
+// goroutines, and checks the skin and the skirt are where they were
+// placed, on the floor, and drawn.
+func TestFigure(t *testing.T) {
+	a := testAssets(t)
+	r := testRenderer(t, a)
+	specs := []Spec{
+		{Body: mh.Values{"macrodetails/Gender": 0}, Garments: garments("dirndltop", "pleatedskirt")},
+		{Body: mh.Values{"macrodetails/Gender": 0, "macrodetails/Age": 0.8, "skin/melanin": 1}, Garments: garments("lacedbodice", "skirt")},
+	}
+	places := []mh.Affine{yaw(0, -0.6, 0), yaw(math.Pi/2, 0.6, 0)}
+	var figs []*Figure
+	for i, s := range specs {
+		f, err := New(r, a, "figure", s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(f.drapes) == 0 {
+			t.Fatalf("figure %d: no drapes", i)
+		}
+		figs = append(figs, f)
+	}
+	walk, _ := PoseByName("walk")
+	relaxed, _ := PoseByName("relaxed")
+	for frame := range 40 {
+		var wg sync.WaitGroup
+		for i, f := range figs {
+			g, err := f.Pose(Blend(relaxed, walk, float64(frame)/39))
+			if err != nil {
+				t.Fatal(err)
+			}
+			wg.Go(func() { f.Step(1.0/60, g, places[i]) })
+		}
+		wg.Wait()
+		for _, f := range figs {
+			if err := f.Upload(); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for i, f := range figs {
+		lo, x := math.Inf(1), 0.0
+		for _, p := range f.posed {
+			lo = min(lo, p[1])
+			x += p[0]
+		}
+		x /= float64(len(f.posed))
+		if lo < -0.01 || lo > 0.05 {
+			t.Errorf("figure %d: lowest skin at %.3f m, not on the floor", i, lo)
+		}
+		if math.Abs(x-places[i].T[0]) > 0.15 {
+			t.Errorf("figure %d: skin centred at x %.3f, placed at %.3f", i, x, places[i].T[0])
+		}
+		for _, d := range f.drapes {
+			for _, p := range d.x {
+				if p[1] < -0.002 || math.Abs(p[0]-places[i].T[0]) > 0.6 {
+					t.Fatalf("figure %d: drape particle at %v", i, p)
+				}
+			}
+		}
+	}
+
+	view := fr.View{Eye: [3]float64{0, 1, 4}, Right: [3]float64{1, 0, 0}, Up: [3]float64{0, 1, 0}, Back: [3]float64{0, 0, 1},
+		FovY: 0.7, Key: [3]float64{-0.4, 0.8, 0.5}, Fill: [3]float64{0.7, -0.1, 0.5}}
+	view.Eye[1] = 0.9
+	const w, h = 320, 240
+	img, err := r.Capture(w, h, func(enc *wgpu.CommandEncoder, target *wgpu.TextureView) error {
+		return r.Draw(enc, target, w, h, fr.Viewport{W: w, H: h}, &view)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bg := img.RGBAAt(2, 2)
+	for i, f := range figs {
+		// The middle of each figure, its hips, on screen.
+		sx := int(float64(w)/2 + places[i].T[0]/(4*math.Tan(0.35))*float64(h)/2)
+		if c := img.RGBAAt(sx, h/2); c == bg {
+			t.Errorf("figure %d: background at its middle (%d, %d)", i, sx, h/2)
+		}
+		f.Remove()
+	}
+	r.Collect()
+}
+
+// BenchmarkStep steps a figure in a skirt through a turn.
+func BenchmarkStep(b *testing.B) {
+	t := &testing.T{}
+	a := testAssets(t)
+	if a == nil {
+		b.Skip("no MakeHuman data")
+	}
+	device, release, err := fr.HeadlessDevice()
+	if err != nil {
+		b.Skip(err)
+	}
+	defer release()
+	r, err := fr.New(device, device.Queue(), gputypes.TextureFormatRGBA8UnormSrgb, fr.Options{TextureSize: a.TextureSize()})
+	if err != nil {
+		b.Fatal(err)
+	}
+	f, err := New(r, a, "bench", Spec{Body: mh.Values{"macrodetails/Gender": 0}, Garments: garments("dirndltop", "pleatedskirt")})
+	if err != nil {
+		b.Fatal(err)
+	}
+	walk, _ := PoseByName("walk")
+	g, err := f.Pose(walk)
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.ResetTimer()
+	for i := range b.N {
+		f.Step(1.0/60, g, yaw(0.01*float64(i), 0, 0))
+	}
+}

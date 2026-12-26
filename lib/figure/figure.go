@@ -1,0 +1,508 @@
+package figure
+
+import (
+	"fmt"
+	"image"
+	"maps"
+	"math"
+	"slices"
+
+	"github.com/ahmedtd/gogames/lib/cloth"
+	"github.com/ahmedtd/gogames/lib/clothing"
+	fr "github.com/ahmedtd/gogames/lib/figurerender"
+	"github.com/ahmedtd/gogames/lib/jiggle"
+	mh "github.com/ahmedtd/gogames/lib/makehuman"
+	"github.com/ahmedtd/gogames/lib/physics"
+	"github.com/ahmedtd/gogames/lib/ragdoll"
+	"github.com/ahmedtd/gogames/lib/vmath/vec3"
+)
+
+const (
+	// GarmentLift is how far, per place in equip order, a garment sits
+	// out from the skin, so it draws over the skin and over earlier
+	// garments.
+	GarmentLift = 0.0008
+	// DrapeStep is the simulated drapes' fixed time step, in seconds.
+	DrapeStep = 1.0 / 60
+	// maxDrapeSteps is the most drape steps one Step takes: a longer
+	// frame slows the cloth rather than spending longer catching up.
+	maxDrapeSteps = 4
+)
+
+// Spec says what a figure is.
+type Spec struct {
+	// Body holds the modifier values, and the skin tone's (SkinSliders).
+	Body mh.Values
+	// Garments are .garment files, innermost first.
+	Garments []string
+}
+
+// Figure is one person, drawn by a renderer: its body shape, skin, eyes
+// and outfit. Positions are the world's: Step folds the figure's place
+// into the bone transforms.
+type Figure struct {
+	a    *Assets
+	r    *fr.Renderer
+	name string
+
+	// rest is the morphed body at rest (every vertex, helpers and
+	// proxies' references included), restSkin the skin mesh's vertices
+	// fitted to it, ground the rest body's lowest height and height its
+	// stature.
+	rest, restSkin []mh.V3
+	ground, height float64
+	joints         []mh.V3
+	limits         mh.Limits
+
+	skin, eyes *fr.Mesh
+	garments   []*garment
+	drapes     []*drape
+
+	tissue *jiggle.Sim
+	// rd is a ragdoll of the body, for its capsules, and soft the spheres
+	// round its soft tissue; drapes collide with both.
+	rd   *ragdoll.Ragdoll
+	soft []SoftSphere
+	hold clothing.DrapeHold
+	acc  float64
+	jump bool
+
+	// The last step's vertices, for Upload.
+	skinV, eyeV []byte
+	stepped     bool
+	posed       []mh.V3
+	xf          []mh.Affine
+}
+
+// garment is one worn garment, conformed to the skin and dressed.
+type garment struct {
+	g     *clothing.Garment
+	d     *clothing.Dressing
+	rel   *clothing.Relaxation
+	parts []*part
+}
+
+// part is one mesh of a garment or drape: a material, or the thread or
+// decorations (see clothing.Dress).
+type part struct {
+	dress *clothing.DressPart
+	topo  *Topology
+	mesh  *fr.Mesh
+	v     []byte
+}
+
+func newPart(r *fr.Renderer, label string, dp *clothing.DressPart) (*part, error) {
+	faces := make([][]int32, len(dp.Faces))
+	faceUVs := make([][]int32, len(dp.Faces))
+	for k := range dp.Faces {
+		faces[k], faceUVs[k] = dp.Faces[k][:], dp.FaceUVs[k][:]
+	}
+	p := &part{dress: dp, topo: UVTopology(faces, faceUVs, dp.UVs)}
+	var err error
+	if p.mesh, err = r.AddMesh(label, len(p.topo.Src), p.topo.Indices, GarmentMaterial(dp)); err != nil {
+		return nil, err
+	}
+	p.mesh.Visible = false
+	return p, nil
+}
+
+// drape is one of a garment's skirts or other drapes.
+type drape struct {
+	g    *garment
+	rig  *clothing.DrapeRig
+	rest *clothing.DrapeRest
+	// c is the simulated cloth, or nil for a skin-bound drape.
+	c *cloth.Cloth
+	// x are the particles as drawn; tg their targets.
+	x, tg       []mh.V3
+	fine, fineN []mh.V3
+	// meshes draw the fine mesh, one for each of its materials; parts
+	// the panel's stitches, trims and decorations on it.
+	meshes []*fr.Mesh
+	parts  []*part
+	v      []byte
+}
+
+// New makes a figure from s and adds its meshes to r. It morphs the
+// body, bakes and paints its skin, conforms and dresses the garments and
+// hangs their drapes at rest: it takes a while. name labels the meshes.
+func New(r *fr.Renderer, a *Assets, name string, s Spec) (_ *Figure, err error) {
+	f := &Figure{a: a, r: r, name: name, jump: true}
+	defer func() {
+		if err != nil {
+			f.Remove()
+		}
+	}()
+	for id := range s.Body {
+		if _, ok := a.Mods.Get(id); !ok && !slices.ContainsFunc(SkinSliders, func(m mh.Modifier) bool { return m.ID == id }) {
+			return nil, fmt.Errorf("%s: no modifier %q", name, id)
+		}
+	}
+	m := a.Model
+	f.rest, err = m.Morph(a.Mods.Targets(s.Body))
+	if err != nil {
+		return nil, err
+	}
+	lo, hi := math.Inf(1), math.Inf(-1)
+	for _, p := range f.rest[:m.BodyVerts] {
+		lo, hi = min(lo, p[1]), max(hi, p[1])
+	}
+	f.ground, f.height = lo, hi-lo
+	sk := m.Skeleton
+	f.joints = sk.JointPositions(f.rest)
+	f.limits = sk.Limits(f.joints)
+	f.restSkin = f.rest[:m.BodyVerts]
+	if a.Skin != nil {
+		f.restSkin = a.Skin.Fit(f.rest)
+	}
+
+	var patterns []*clothing.Pattern
+	covered := make([]bool, len(a.Surface.Tris))
+	for i, path := range s.Garments {
+		p, err := a.Pattern(path)
+		if err != nil {
+			return nil, err
+		}
+		patterns = append(patterns, p)
+		cg, err := clothing.Conform(p, a.Surface)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", path, err)
+		}
+		g := &garment{g: cg, d: cg.Dress()}
+		if cg.Relaxes() {
+			g.rel = cg.Relax(f.restSkin)
+		}
+		for ti, c := range cg.Covered {
+			covered[ti] = covered[ti] || c
+		}
+		for k := range g.d.Parts {
+			label := fmt.Sprintf("%s: garment %d %s", name, i, g.d.Parts[k].Kind)
+			pt, err := newPart(r, label, &g.d.Parts[k])
+			if err != nil {
+				return nil, err
+			}
+			g.parts = append(g.parts, pt)
+		}
+		f.garments = append(f.garments, g)
+		if err := f.addDrapes(g, i); err != nil {
+			return nil, err
+		}
+	}
+
+	var base *image.RGBA
+	if a.Layers != nil {
+		base = Bake(a.Layers, ToneOf(a.Mods, s.Body))
+	} else {
+		base = SolidSkin(solidSize, SkinMaterial.Tint)
+	}
+	painted := Paint(base, patterns)
+	mat := SkinMaterial
+	mat.Tint, mat.Texture = [4]float32{1, 1, 1, 1}, painted.Albedo
+	if painted.Any {
+		mat.Surface = painted.SurfaceMips[0]
+	}
+	idx := a.skinTopo.Indices
+	if len(covered)*3 != len(idx) {
+		return nil, fmt.Errorf("skin %s: %d triangles drawn, %d in its surface", a.SkinName, len(idx)/3, len(covered))
+	}
+	var kept []uint32
+	for ti, c := range covered {
+		if !c {
+			kept = append(kept, idx[3*ti:3*ti+3]...)
+		}
+	}
+	if f.skin, err = r.AddMesh(name+": skin", len(a.skinTopo.Src), kept, mat); err != nil {
+		return nil, err
+	}
+	f.skin.Visible = false
+	if a.Eyes != nil {
+		mat := EyeMaterial
+		mat.Texture = a.EyeTexture
+		if f.eyes, err = r.AddMesh(name+": eyes", len(a.eyeTopo.Src), a.eyeTopo.Indices, mat); err != nil {
+			return nil, err
+		}
+		f.eyes.Visible = false
+	}
+
+	f.tissue = jiggle.New(sk, f.joints, jiggle.Bones(sk, a.Mods.Macro(s.Body)))
+	if len(f.drapes) > 0 {
+		if f.rd, err = ragdoll.New(sk, f.rest[:m.BodyVerts], f.joints, f.limits, ragdoll.Options{}); err != nil {
+			return nil, err
+		}
+		f.soft = SoftSpheres(m, f.rest)
+	}
+	return f, nil
+}
+
+// addDrapes hangs garment g's drapes at rest and adds their meshes.
+func (f *Figure) addDrapes(g *garment, gi int) error {
+	if len(g.d.Drapes) == 0 {
+		return nil
+	}
+	rests := g.d.RestDrapes(f.restSkin, g.rel)
+	for ri := range g.d.Drapes {
+		d := &drape{g: g, rig: &g.d.Drapes[ri], rest: rests[ri]}
+		r := d.rig
+		if r.Settings.Simulated {
+			d.c = r.NewCloth(d.rest.X)
+		}
+		mats := map[uint16]bool{}
+		for _, m := range r.Fine.Mats {
+			mats[m] = true
+		}
+		for _, m := range slices.Sorted(maps.Keys(mats)) {
+			label := fmt.Sprintf("%s: drape %d of garment %d, material %d", f.name, ri, gi, m)
+			mesh, err := f.r.AddMesh(label, 2*len(r.Fine.Grid), DrapeIndices(r, m), DrapeMaterial(g.g, m))
+			if err != nil {
+				return err
+			}
+			mesh.Visible = false
+			d.meshes = append(d.meshes, mesh)
+		}
+		for pi := range r.Parts {
+			label := fmt.Sprintf("%s: drape %d of garment %d, %s", f.name, ri, gi, r.Parts[pi].Kind)
+			pt, err := newPart(f.r, label, &r.Parts[pi])
+			if err != nil {
+				return err
+			}
+			d.parts = append(d.parts, pt)
+		}
+		f.drapes = append(f.drapes, d)
+	}
+	return nil
+}
+
+// Skeleton is the figure's skeleton (every figure's is the model's).
+func (f *Figure) Skeleton() *mh.Skeleton { return f.a.Model.Skeleton }
+
+// Joints are the rest pose's joint positions, in the model's frame.
+func (f *Figure) Joints() []mh.V3 { return f.joints }
+
+// Limits are the joints' limits, for posing.
+func (f *Figure) Limits() mh.Limits { return f.limits }
+
+// Height is the figure's stature, in meters.
+func (f *Figure) Height() float64 { return f.height }
+
+// Solve is the bone transforms of pose, for Step.
+func (f *Figure) Solve(pose mh.Pose) []mh.Affine {
+	return f.Skeleton().Solve(f.joints, pose)
+}
+
+// Pose is the bone transforms of a preset pose, for Step.
+func (f *Figure) Pose(p PoseSpec) ([]mh.Affine, error) {
+	pose, err := BuildPose(f.Skeleton(), f.limits, p)
+	if err != nil {
+		return nil, err
+	}
+	return f.Solve(pose), nil
+}
+
+// Teleport says the next Step's place is a jump, not a move: the soft
+// tissue and the drapes start there at rest.
+func (f *Figure) Teleport() { f.jump = true }
+
+// Step poses the figure for a frame dt seconds after the last: g are the
+// bone transforms (Solve, Pose, or a ragdoll's) in the model's frame,
+// and place puts the figure's own frame, its feet on y = 0 and facing +z,
+// in the world. The soft tissue swings after the motion, and the drapes
+// are stepped against the body and the floor (the world's y = 0). Step
+// touches only the figure: figures can step on their own goroutines. Its
+// vertices reach the renderer at Upload.
+func (f *Figure) Step(dt float64, g []mh.Affine, place mh.Affine) {
+	m := f.a.Model
+	sk := m.Skeleton
+	// Into the world: down onto the ground, then to the place.
+	toWorld := mh.Affine{R: mh.Identity3(), T: mh.V3{0, -f.ground, 0}}.Then(place)
+	xf := make([]mh.Affine, len(g))
+	for i := range g {
+		xf[i] = g[i].Then(toWorld)
+	}
+	if f.jump {
+		f.tissue.Reset()
+		f.hold.Reset()
+	}
+	f.tissue.Step(xf, min(dt, 0.05))
+	f.xf = xf
+
+	if f.a.Skin != nil {
+		f.posed = f.a.Skin.FitPosed(f.rest, sk, xf)
+	} else {
+		if len(f.posed) != m.BodyVerts {
+			f.posed = make([]mh.V3, m.BodyVerts)
+		}
+		sk.Skin(f.rest, m.BodyVerts, xf, f.posed, nil)
+	}
+	f.skinV = f.a.skinTopo.PackInto(f.skinV, f.posed, 0)
+	if f.eyes != nil {
+		f.eyeV = f.a.eyeTopo.PackInto(f.eyeV, f.a.Eyes.FitPosed(f.rest, sk, xf), 0)
+	}
+	garmentVerts := make([][]mh.V3, len(f.garments))
+	garmentNormals := make([][]mh.V3, len(f.garments))
+	for i, g := range f.garments {
+		verts := g.g.FitPosedRelaxed(f.restSkin, g.rel, xf)
+		g.g.Lift(verts, GarmentLift*float64(i+1))
+		g.d.Displace(verts)
+		normals := g.d.Normals(verts)
+		garmentVerts[i], garmentNormals[i] = verts, normals
+		for _, p := range g.parts {
+			p.v = p.topo.PackInto(p.v, p.dress.Place(verts, normals), 0)
+		}
+	}
+	f.stepDrapes(dt, xf, garmentVerts, garmentNormals)
+	f.jump = false
+	f.stepped = true
+}
+
+// stepDrapes sets the drapes' targets from the posed garments, steps the
+// simulated ones, and packs their meshes.
+func (f *Figure) stepDrapes(dt float64, xf []mh.Affine, verts, normals [][]mh.V3) {
+	if len(f.drapes) == 0 {
+		return
+	}
+	sk := f.a.Model.Skeleton
+	root := sk.Bone("root")
+	f.hold.Step(dt, xf[root], f.joints[sk.Bones[root].HeadJoint])
+	gi := map[*garment]int{}
+	for i, g := range f.garments {
+		gi[g] = i
+	}
+	for _, d := range f.drapes {
+		i := gi[d.g]
+		top, _ := d.rig.Top(verts[i], normals[i])
+		d.tg = d.rig.Targets(d.rest, xf, top, d.tg)
+		if d.c == nil {
+			d.x = d.tg
+			continue
+		}
+		c := d.c
+		for k, p := range d.tg {
+			c.Target[k] = vec3.T(p)
+		}
+		d.rig.Normals(c.Target, c.Normal)
+		d.rig.Hold(c, f.hold.Looseness())
+		if f.jump {
+			for k := range c.X {
+				c.X[k], c.V[k] = c.Target[k], vec3.T{}
+			}
+		}
+	}
+	f.acc = min(f.acc+dt, maxDrapeSteps*DrapeStep)
+	if f.jump {
+		f.acc = max(f.acc, DrapeStep)
+	}
+	var col cloth.Colliders
+	for f.acc >= DrapeStep {
+		if col.Capsules == nil {
+			col = f.colliders(xf)
+		}
+		for _, d := range f.drapes {
+			if d.c != nil {
+				d.c.Step(DrapeStep, col)
+			}
+		}
+		f.acc -= DrapeStep
+	}
+	for _, d := range f.drapes {
+		if d.c != nil {
+			if len(d.x) != len(d.c.X) {
+				d.x = make([]mh.V3, len(d.c.X))
+			}
+			for k, p := range d.c.X {
+				d.x[k] = mh.V3(p)
+			}
+		}
+		d.fine = d.rig.FineVerts(d.x, d.rest, d.fine)
+		d.fineN = d.rig.FineNormals(d.fine, d.fineN)
+		d.v = DrapeVertices(d.v, d.rig, d.fine, d.fineN, 0)
+		for _, p := range d.parts {
+			p.v = p.topo.PackInto(p.v, p.dress.Place(d.fine, d.fineN), 0)
+		}
+	}
+}
+
+// colliders are the body's capsules, posed by xf, spheres round its soft
+// tissue, and the floor.
+func (f *Figure) colliders(xf []mh.Affine) cloth.Colliders {
+	caps := f.rd.Capsules(xf)
+	for _, sp := range f.soft {
+		p := vec3.T(xf[sp.Bone].Apply(mh.V3(sp.Center)))
+		caps = append(caps, physics.Capsule{P0: p, P1: p, Radius: sp.Radius})
+	}
+	return cloth.Colliders{
+		Capsules: caps,
+		Planes:   []physics.Plane{{Normal: vec3.T{0, 1, 0}, Offset: 0}},
+	}
+}
+
+// BoneTransforms are the last Step's bone transforms in the world, with
+// the soft tissue's swing: for attaching things to the figure.
+func (f *Figure) BoneTransforms() []mh.Affine { return f.xf }
+
+// Upload writes the last Step's vertices into the meshes and shows them.
+// Call it on the renderer's goroutine.
+func (f *Figure) Upload() error {
+	if !f.stepped {
+		return nil
+	}
+	up := func(m *fr.Mesh, v []byte) error {
+		if err := f.r.UploadVertices(m, v); err != nil {
+			return err
+		}
+		m.Visible = true
+		return nil
+	}
+	if err := up(f.skin, f.skinV); err != nil {
+		return err
+	}
+	if f.eyes != nil {
+		if err := up(f.eyes, f.eyeV); err != nil {
+			return err
+		}
+	}
+	for _, g := range f.garments {
+		for _, p := range g.parts {
+			if err := up(p.mesh, p.v); err != nil {
+				return err
+			}
+		}
+	}
+	for _, d := range f.drapes {
+		for _, m := range d.meshes {
+			if err := up(m, d.v); err != nil {
+				return err
+			}
+		}
+		for _, p := range d.parts {
+			if err := up(p.mesh, p.v); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// Remove takes the figure's meshes out of the renderer.
+func (f *Figure) Remove() {
+	rm := func(m *fr.Mesh) {
+		if m != nil {
+			f.r.RemoveMesh(m)
+		}
+	}
+	rm(f.skin)
+	rm(f.eyes)
+	for _, g := range f.garments {
+		for _, p := range g.parts {
+			rm(p.mesh)
+		}
+	}
+	for _, d := range f.drapes {
+		for _, m := range d.meshes {
+			rm(m)
+		}
+		for _, p := range d.parts {
+			rm(p.mesh)
+		}
+	}
+	f.skin, f.eyes, f.garments, f.drapes = nil, nil, nil, nil
+}
