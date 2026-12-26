@@ -60,6 +60,11 @@ struct Hit {
     face: vec3<f32>,
     uv: vec2<f32>,
     uv_per_m: f32,
+    // grad_u and grad_v are the UV's gradients across the triangle, per
+    // meter, for bumps; back says the ray met its back face.
+    grad_u: vec3<f32>,
+    grad_v: vec3<f32>,
+    back: bool,
     rec: MeshRecord,
 };
 
@@ -96,6 +101,16 @@ fn hit_of(x: RayIntersection, dir: vec3<f32>) -> Hit {
     let e = t1 - t0;
     let f = t2 - t0;
     h.uv_per_m = sqrt(abs(e.x * f.y - e.y * f.x) / max(length(g), 1e-12));
+    // The gradients: in the triangle's plane, with grad . edge the UV's
+    // change along each edge.
+    let e1 = p1 - p0;
+    let e2 = p2 - p0;
+    let a = dot(e1, e1);
+    let bb = dot(e1, e2);
+    let c = dot(e2, e2);
+    let den = max(a * c - bb * bb, 1e-20);
+    h.grad_u = ((e.x * c - f.x * bb) * e1 + (f.x * a - e.x * bb) * e2) / den;
+    h.grad_v = ((e.y * c - f.y * bb) * e1 + (f.y * a - e.y * bb) * e2) / den;
     var n0 = vertex_normal(v0);
     var n1 = vertex_normal(v1);
     var n2 = vertex_normal(v2);
@@ -103,7 +118,8 @@ fn hit_of(x: RayIntersection, dir: vec3<f32>) -> Hit {
     // Back faces, as the rasterizer has them: wound clockwise on screen,
     // their geometric normal facing away from the eye. The normal is
     // flipped there, as the raster shader does.
-    if (dot(g, dir) > 0.0) {
+    h.back = dot(g, dir) > 0.0;
+    if (h.back) {
         n0 = -n0;
         n1 = -n1;
         n2 = -n2;
@@ -199,12 +215,40 @@ fn key_visibility(h: Hit, key: vec3<f32>, t: f32) -> f32 {
 }
 
 // shade lights a hit seen along dir from distance t.
-fn shade(h: Hit, dir: vec3<f32>, t: f32) -> vec4<f32> {
+fn shade(hit: Hit, dir: vec3<f32>, t: f32) -> vec4<f32> {
+    var h = hit;
     let mat = h.rec.material;
-    let level = lod(h, footprint(t), dir);
+    let width = footprint(t);
+    let level = lod(h, width, dir);
     let texel = textureSampleLevel(albedo_tex, albedo_sampler, h.uv, h.rec.albedo_layer, level);
     let surf = textureSampleLevel(surface_tex, albedo_sampler, h.uv, h.rec.surface_layer, level);
-    let albedo = texel.rgb * mat.tint.rgb;
+    var crease = 1.0;
+    let slant = max(abs(dot(h.face, dir)), 0.2);
+    if (mat.grain.x > 0.0) {
+        // The pixel on the surface, as the raster shader measures it with
+        // screen derivatives: its size, in meters and in grain cells, and
+        // the fold phase's change across it.
+        let px = width / slant;
+        let du = length(h.grad_u) * px;
+        let dv = length(h.grad_v) * px;
+        let gs = grain(mat, h.uv, max(du, dv) * mat.grain.y, px, du);
+        crease = gs.crease;
+        // The bump: the height's gradient along the surface, by central
+        // differences a pixel apart, tilts the normal. It is taken on the
+        // front face's normal, as the raster shader does, before the
+        // flip.
+        let su = max(du, 1e-7) * 0.5;
+        let sv = max(dv, 1e-7) * 0.5;
+        let dhdu = (grain(mat, h.uv + vec2<f32>(su, 0.0), max(du, dv) * mat.grain.y, px, du).height - grain(mat, h.uv - vec2<f32>(su, 0.0), max(du, dv) * mat.grain.y, px, du).height) / (2.0 * su);
+        let dhdv = (grain(mat, h.uv + vec2<f32>(0.0, sv), max(du, dv) * mat.grain.y, px, du).height - grain(mat, h.uv - vec2<f32>(0.0, sv), max(du, dv) * mat.grain.y, px, du).height) / (2.0 * sv);
+        let sg = dhdu * h.grad_u + dhdv * h.grad_v;
+        h.normal = normalize(h.normal - select(1.0, -1.0, h.back) * sg);
+    }
+    if (mat.grain.w > 1.5 && mat.grain.w < 2.5) {
+        // Lace: its net is lighter work than its solid parts.
+        crease = max(lace(vec2<f32>(h.uv.x, 1.0 - h.uv.y), mat.grain.y, width * h.uv_per_m / slant), 0.0);
+    }
+    let albedo = texel.rgb * mat.tint.rgb * crease;
     let key = normalize(u.key_dir.xyz);
     // Wrapped diffuse lights a surface a little past its terminator,
     // where the key's ray would find the surface itself: the shadow fades

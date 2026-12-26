@@ -172,5 +172,15 @@ reason in its tooltip. Ray queries are on Vulkan only here.
   by the facets' normals, it showed them in streaks. Mip levels and
   lace's net come from a ray cone already (a pixel's footprint over the
   triangle's UV-to-world scale).
-- [ ] Ray cones: grain fading and bumps.
-- [ ] Comparison captures of the viewer's garments, both ways.
+- [x] Ray cones: grain fading and bumps. The grain is one function,
+  `grain()` in `material.wgsl`, given a pixel's size on the surface in
+  meters and grain cells and the fold phase's change across it: the
+  raster shader measures those with screen derivatives (its output is
+  unchanged), the ray tracer from the ray cone and the triangle's UV
+  gradients. The traced bump is the height's surface gradient, by central
+  differences a pixel apart.
+- [x] Comparison captures of the viewer's garments, both ways
+  (`-render raster` and `-render ray`, the same shot).
+
+Not yet measured: the cost of a traced frame, with the skin's and the
+drapes' BLASes rebuilt as they move.

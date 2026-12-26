@@ -138,6 +138,62 @@ fn lace(p: vec2<f32>, repeat: f32, fine: f32) -> f32 {
     return 0.0;
 }
 
+// GrainSample is a material's grain at a point: its height in meters,
+// faded, for the bump, and the shade of its creases and troughs (a factor
+// on the albedo).
+struct GrainSample {
+    height: f32,
+    crease: f32,
+};
+
+// grain is mat's grain (mat.grain.x > 0) at uv, for a pixel spanning
+// cells grain cells (the most along either axis) and px meters of the
+// surface, across which the fold phase (u) changes by phase_px. Grain
+// fades where its cells shrink below a pixel, which would only shimmer.
+fn grain(mat: Material, uv: vec2<f32>, cells: f32, px: f32, phase_px: f32) -> GrainSample {
+    let g = uv * mat.grain.y;
+    var fade = 1.0 - smoothstep(0.25, 0.7, cells);
+    var h = pebbles(g);
+    if (mat.grain.w > 2.5) {
+        h = twist(g);
+    } else if (mat.grain.w > 0.5) {
+        // A weave is a regular grid: it beats with the pixels (moire)
+        // well before its threads shrink to one, so it fades sooner.
+        // The pixel's size is measured on the body, in thread pitches, as
+        // UV derivatives jump between triangles and would fade it in
+        // patches. (UV is about 0.62 units a meter.)
+        let pitch = 1.0 / (mat.grain.y * 0.62);
+        fade = 1.0 - smoothstep(0.15, 0.4, px / pitch);
+        h = weave(g);
+    }
+    // Heights in meters: the grain is a fraction of a millimeter deep.
+    var hm = h * mat.grain.x * 0.0004 * fade;
+    var foldDepth = 0.0;
+    if (mat.grain.w > 3.5) {
+        // Folds: u is the phase in folds, v (flipped: see VertexStride)
+        // the depth in centimeters. They fade where a fold shrinks to a
+        // few pixels, measured on the body (the phase's derivatives jump
+        // between triangles), and in a triangle whose corners took their
+        // phase from different gathered edges, where it runs far faster
+        // than folds do.
+        foldDepth = max(1.0 - uv.y, 0.0) / 100.0;
+        fade = (1.0 - smoothstep(0.12, 0.3, px / mat.grain.y)) * (1.0 - smoothstep(1.5, 3.0, phase_px * mat.grain.y / px));
+        h = folds(uv.x);
+        hm = 0.7 * h * foldDepth * fade;
+    }
+    // A weave's gaps between threads are dark; pebbles only shade.
+    // Faded, the grain keeps its mean shade (h is about 0.45 on average),
+    // so the cloth's tone doesn't change with distance.
+    let deep = select(0.25, 0.45, mat.grain.w > 0.5 && mat.grain.w < 2.5);
+    var crease = 1.0 - deep + deep * mix(0.45, h, fade);
+    if (mat.grain.w > 3.5) {
+        // A fold's trough is in its neighbours' shadow.
+        let shade = 0.4 * clamp(foldDepth / 0.004, 0.0, 1.0);
+        crease = 1.0 - shade * (1.0 - mix(0.6, h, fade));
+    }
+    return GrainSample(hm, crease);
+}
+
 // light shades a surface point of albedo (linear, the texture times the
 // tint and any grain's shading) with normal n facing the viewer along v,
 // lit by the key and fill lights (unit directions towards them), a sky
