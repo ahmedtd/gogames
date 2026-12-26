@@ -91,7 +91,11 @@ func (v *viewer) runHeadless(height int) error {
 		return fmt.Errorf("headless: %w", err)
 	}
 	defer adapter.Release()
-	device, err := adapter.RequestDevice(nil)
+	var features gputypes.Features
+	if adapter.Features().Contains(gputypes.FeatureRayQuery) {
+		features = gputypes.Features(gputypes.FeatureRayQuery)
+	}
+	device, err := adapter.RequestDevice(&wgpu.DeviceDescriptor{RequiredFeatures: features})
 	if err != nil {
 		return fmt.Errorf("headless: %w", err)
 	}

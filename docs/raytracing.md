@@ -153,8 +153,16 @@ reason in its tooltip. Ray queries are on Vulkan only here.
   size (`Options.TextureSize`); the floor's texture is doubled to it,
   which moves its shading by up to 9/255 where it is magnified. Captures
   of the body and garments match the old renderer's pixel for pixel.
-- [ ] Device probing; the ray-traced backend: BLAS and TLAS, primary
-  rays, opaque materials.
+- [x] Device probing; the ray-traced backend: BLAS and TLAS, primary
+  rays, opaque materials. `RayQueryAvailable` probes the adapter; a
+  renderer whose device has the feature can `SetRayTraced`. A mesh's
+  BLAS is made for all its indices when it is first traced, and built
+  again from those drawn after its vertices or indices change. The TLAS
+  is rebuilt every frame. Back faces are told by the triangle's winding
+  seen from the eye, as the rasterizer does. Textures are sampled at
+  their top mip level for now. The viewer's View mode has a "Ray traced"
+  checkbox, and `-render ray` starts with it. A test draws a scene both
+  ways and compares them.
 - [ ] Alpha cutoff and lace; sheer layers; key-light shadows.
 - [ ] Ray cones: mip levels, grain fading and bumps.
-- [ ] The viewer's toggle, flag and comparison captures.
+- [ ] Comparison captures of the viewer's garments, both ways.

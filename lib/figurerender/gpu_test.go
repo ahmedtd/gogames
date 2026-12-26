@@ -4,14 +4,18 @@ import (
 	"encoding/binary"
 	"image"
 	"image/color"
+	"image/png"
 	"math"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/gogpu/gputypes"
 	"github.com/gogpu/wgpu"
 )
 
-// testDevice is a headless Vulkan device, or skips the test without one.
+// testDevice is a headless Vulkan device, with ray queries if the
+// adapter has them, or skips the test without one.
 func testDevice(t *testing.T) *wgpu.Device {
 	t.Helper()
 	instance, err := wgpu.CreateInstance(&wgpu.InstanceDescriptor{Backends: wgpu.BackendsVulkan})
@@ -24,7 +28,11 @@ func testDevice(t *testing.T) *wgpu.Device {
 		t.Skipf("no adapter: %v", err)
 	}
 	t.Cleanup(adapter.Release)
-	device, err := adapter.RequestDevice(nil)
+	var features gputypes.Features
+	if adapter.Features().Contains(gputypes.FeatureRayQuery) {
+		features = gputypes.Features(gputypes.FeatureRayQuery)
+	}
+	device, err := adapter.RequestDevice(&wgpu.DeviceDescriptor{RequiredFeatures: features})
 	if err != nil {
 		t.Skipf("no device: %v", err)
 	}
@@ -185,5 +193,120 @@ func TestFitImage(t *testing.T) {
 		if c := img.RGBAAt(5, 11); c != (color.RGBA{200, 100, 50, 255}) {
 			t.Errorf("%d: %v", n, c)
 		}
+	}
+}
+
+// TestRayTraced: the ray tracer draws what the rasterizer does: a
+// textured quad, lit, partly behind another; and an overlay over both.
+func TestRayTraced(t *testing.T) {
+	device := testDevice(t)
+	r, err := New(device, device.Queue(), gputypes.TextureFormatRGBA8Unorm, Options{TextureSize: 16})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !r.CanRayTrace() {
+		t.Skip("no ray queries")
+	}
+	checker := image.NewRGBA(image.Rect(0, 0, 16, 16))
+	for y := range 16 {
+		for x := range 16 {
+			c := color.RGBA{220, 60, 40, 255}
+			if (x/4+y/4)%2 == 0 {
+				c = color.RGBA{40, 160, 220, 255}
+			}
+			checker.SetRGBA(x, y, c)
+		}
+	}
+	add := func(m Material, verts []byte) *Mesh {
+		mesh, err := r.AddMesh("quad", 4, quadIndices, m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := r.UploadVertices(mesh, verts); err != nil {
+			t.Fatal(err)
+		}
+		return mesh
+	}
+	add(Material{Tint: [4]float32{1, 1, 1, 1}, Wrap: 0.3, Spec: 0.3, Shininess: 20, Texture: checker}, quad(0))
+	// A smaller grey quad in front, tilted.
+	var front []byte
+	for _, p := range [][3]float32{{-0.5, -0.5, 0.5}, {0.2, -0.5, 1}, {0.2, 0.2, 1}, {-0.5, 0.2, 0.5}} {
+		for _, x := range []float32{p[0], p[1], p[2], 0.58, 0, 0.81, 0, 0} {
+			front = binary.LittleEndian.AppendUint32(front, math.Float32bits(x))
+		}
+	}
+	add(Material{Tint: [4]float32{0.6, 0.6, 0.6, 1}, Wrap: 0.1, Spec: 0.5, Shininess: 40}, front)
+	over := add(Material{Tint: [4]float32{1, 0.5, 0, 1}}, quad(-1))
+	over.Overlay = true
+	// Shrink the overlay to a corner.
+	var small []byte
+	for _, p := range [][2]float32{{0.6, 0.6}, {0.9, 0.6}, {0.9, 0.9}, {0.6, 0.9}} {
+		for _, x := range []float32{p[0], p[1], 0, 0, 0, 1, 0, 0} {
+			small = binary.LittleEndian.AppendUint32(small, math.Float32bits(x))
+		}
+	}
+	if err := r.UploadVertices(over, small); err != nil {
+		t.Fatal(err)
+	}
+
+	view := View{Eye: [3]float64{0.3, 0.2, 3}, Right: [3]float64{1, 0, 0}, Up: [3]float64{0, 1, 0}, Back: [3]float64{0, 0, 1}, FovY: 0.9,
+		Key: [3]float64{-0.4, 0.6, 0.7}, Fill: [3]float64{0.7, -0.1, 0.5}}
+	const w, h = 64, 48
+	frame := func(traced bool) *image.RGBA {
+		t.Helper()
+		if err := r.SetRayTraced(traced); err != nil {
+			t.Fatal(err)
+		}
+		img, err := r.Capture(w, h, func(enc *wgpu.CommandEncoder, target *wgpu.TextureView) error {
+			return r.Draw(enc, target, w, h, Viewport{X: 0, Y: 0, W: w, H: h}, &view)
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return img
+	}
+	raster := frame(false)
+	frame(true)
+	traced := frame(true) // a scene built before, drawn again
+	// The two differ where texture filtering does (the rays sample the
+	// top mip level) and along edges.
+	bad := 0
+	for y := range h {
+		for x := range w {
+			a, b := raster.RGBAAt(x, y), traced.RGBAAt(x, y)
+			d := max(absDiff(a.R, b.R), absDiff(a.G, b.G), absDiff(a.B, b.B))
+			if d > 24 {
+				bad++
+			}
+		}
+	}
+	if bad > w*h/20 {
+		t.Errorf("%d of %d pixels differ", bad, w*h)
+		writePNG(t, "raster.png", raster)
+		writePNG(t, "traced.png", traced)
+	}
+}
+
+func absDiff(a, b uint8) int {
+	if a > b {
+		return int(a - b)
+	}
+	return int(b - a)
+}
+
+// writePNG saves img in $FIGURERENDER_OUT, if set, for looking at.
+func writePNG(t *testing.T, name string, img image.Image) {
+	t.Helper()
+	dir := os.Getenv("FIGURERENDER_OUT")
+	if dir == "" {
+		return
+	}
+	f, err := os.Create(filepath.Join(dir, name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err := png.Encode(f, img); err != nil {
+		t.Fatal(err)
 	}
 }

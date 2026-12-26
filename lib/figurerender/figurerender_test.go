@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"github.com/gogpu/naga"
+	"github.com/gogpu/naga/spirv"
+	"github.com/gogpu/naga/valid"
 )
 
 // TestMaterialPack: the shader's Material, field for field.
@@ -52,8 +54,11 @@ func TestViewProj(t *testing.T) {
 
 // TestShaders: the joined shaders compile (to SPIR-V, as for Vulkan).
 func TestShaders(t *testing.T) {
-	for name, src := range map[string]string{"raster": rasterWGSL} {
-		if _, err := naga.Compile(src); err != nil {
+	for name, src := range map[string]string{"raster": rasterWGSL, "ray": rayWGSL} {
+		// SPIR-V 1.4 and the ray query capability, as Vulkan ray queries need.
+		o := naga.CompileOptions{Capabilities: valid.CapRayQuery}
+		o.SPIRV.Version = spirv.Version1_4
+		if _, err := naga.CompileWithOptions(src, o); err != nil {
 			t.Errorf("%s: %v", name, err)
 		}
 	}

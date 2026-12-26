@@ -67,6 +67,7 @@ func main() {
 	flag.Float64Var(&o.pitch, "pitch", 0, "initial camera pitch in degrees, looking down (0: nearly level)")
 	flag.BoolVar(&o.male, "male", false, "start from the male preset")
 	flag.StringVar(&o.capture, "capture", "", "render one frame to this PNG and exit")
+	flag.StringVar(&o.render, "render", "raster", "the 3D view: raster, or ray (traced, where the GPU has ray queries)")
 	flag.Float64Var(&o.dist, "dist", 0, "initial camera distance in meters (0: whole body)")
 	flag.Float64Var(&o.lookAt, "lookat", 0, "initial camera target height as a fraction of body height (0: middle)")
 	flag.StringVar(&o.texture, "texture", "", "debug: a skin colour texture (PNG, MakeHuman UV layout) to draw the skin with")
@@ -147,6 +148,9 @@ type viewer struct {
 	dist0     float64
 	lookAt0   float64
 	captureTo string
+	// rayTraced asks for the ray-traced 3D view (-render ray), until the
+	// renderer starts; then the renderer has it.
+	rayTraced bool
 	uiScale   float64 // 0: follow the window
 
 	devScale float64 // framebuffer pixels per window (pointer) unit
@@ -212,6 +216,7 @@ type viewer struct {
 
 type options struct {
 	set, mode, capture, eyes, skin, texture, pose   string
+	render                                          string
 	garments, edit, uvFocus                         string
 	yaw, pitch, uiScale, dist, lookAt, ragdoll, hop float64
 	male, bones, noJiggle, construct, panel         bool
@@ -361,6 +366,13 @@ func run(dataDir string, width, height int, o options) error {
 	v.pitch0 = o.pitch * math.Pi / 180
 	v.dist0, v.lookAt0 = o.dist, o.lookAt
 	v.captureTo = o.capture
+	switch o.render {
+	case "raster":
+	case "ray":
+		v.rayTraced = true
+	default:
+		return fmt.Errorf("-render %q: want raster or ray", o.render)
+	}
 	v.ragdollAt = o.ragdoll
 	v.hopAt = o.hop
 	switch o.hold {
@@ -430,7 +442,8 @@ func run(dataDir string, width, height int, o options) error {
 		WithTitle("MakeHuman modifiers").
 		WithSize(width, height).
 		WithContinuousRender(true).
-		WithGraphicsAPI(types.GraphicsAPIVulkan))
+		WithGraphicsAPI(types.GraphicsAPIVulkan).
+		WithRequiredFeatures(gpuFeatures()))
 	app.EventSource().OnTextInput(v.typed.add)
 	app.OnDraw(func(dc *gogpu.Context) {
 		if err := v.frame(app, dc); err != nil {
@@ -454,6 +467,19 @@ func (v *viewer) requestMorph() {
 			v.baking = true
 		}
 	}
+}
+
+// gpuFeatures are the GPU features to make the device with: ray queries,
+// for the ray-traced view, where the adapter has them.
+func gpuFeatures() gputypes.Features {
+	ok, err := fr.RayQueryAvailable()
+	if err != nil {
+		log.Printf("ray queries: %v", err)
+	}
+	if !ok {
+		return 0
+	}
+	return gputypes.Features(gputypes.FeatureRayQuery)
 }
 
 func (v *viewer) frame(app *gogpu.App, dc *gogpu.Context) error {
@@ -927,6 +953,9 @@ func (v *viewer) initGPU(device *wgpu.Device, queue *wgpu.Queue, format gputypes
 	r, err := fr.New(device, queue, format, fr.Options{TextureSize: max(v.skinTex.Bounds().Dx(), v.skinTex.Bounds().Dy())})
 	if err != nil {
 		return err
+	}
+	if err := r.SetRayTraced(v.rayTraced); err != nil {
+		return fmt.Errorf("-render ray: %w", err)
 	}
 	if v.uiR, err = wgpuimui.New(device, queue, format); err != nil {
 		return err

@@ -172,6 +172,19 @@ func (v *viewer) viewMode(ui *imui.Context) {
 		}
 		ui.SetItemTooltip("W puts the garments on and takes them off")
 	}
+	switch {
+	case v.gpu == nil:
+	case v.gpu.CanRayTrace():
+		traced := v.gpu.RayTraced()
+		if ui.Checkbox("Ray traced", &traced) {
+			if err := v.gpu.SetRayTraced(traced); err != nil {
+				log.Print(err)
+			}
+		}
+		ui.SetItemTooltip("Trace the camera's rays with ray queries, rather than rasterize")
+	default:
+		ui.TextWrappedColored(ui.Style.Colors.TextDim, "Ray traced: this GPU has no ray queries")
+	}
 	ui.BeginFlow()
 	for i, n := range []string{"Front", "Side", "Back"} {
 		if ui.Button(n) {

@@ -58,6 +58,11 @@ type Renderer struct {
 
 	format gputypes.TextureFormat // of the frames drawn
 
+	// rt is the ray-traced backend, nil if the device can't trace rays;
+	// rayTraced says Draw uses it.
+	rt        *rayTracer
+	rayTraced bool
+
 	frames int // drawn, for RemoveMesh
 	dead   []retired
 }
@@ -88,6 +93,10 @@ type Mesh struct {
 	albedo, surface int
 	ubuf            *wgpu.Buffer // its slot, for the shader
 	bindGroup       *wgpu.BindGroup
+	// blas is its triangles for tracing rays, made when it is first
+	// traced and built again when blasDirty (it changed since).
+	blas      *wgpu.Blas
+	blasDirty bool
 }
 
 // meshRecordSize is the size of the shaders' MeshRecord: the material,
@@ -101,6 +110,10 @@ func New(device *wgpu.Device, queue *wgpu.Queue, format gputypes.TextureFormat, 
 		o.TextureSize = 1024
 	}
 	shared := wgpu.BufferUsageStorage
+	rays := device.Features().Contains(gputypes.FeatureRayQuery)
+	if rays {
+		shared |= wgpu.BufferUsageBlasInput
+	}
 	r.vertices = &arena{r: r, label: "figurerender vertices", usage: wgpu.BufferUsageVertex | shared, unit: VertexStride, min: 1 << 16}
 	r.indices = &arena{r: r, label: "figurerender indices", usage: wgpu.BufferUsageIndex | shared, unit: 4, min: 1 << 18}
 	r.records = &arena{r: r, label: "figurerender records", usage: wgpu.BufferUsageStorage, unit: meshRecordSize, min: 64}
@@ -233,6 +246,11 @@ func New(device *wgpu.Device, queue *wgpu.Queue, format gputypes.TextureFormat, 
 	}); err != nil {
 		return nil, err
 	}
+	if rays {
+		if r.rt, err = newRayTracer(r); err != nil {
+			return nil, err
+		}
+	}
 	return r, nil
 }
 
@@ -334,6 +352,7 @@ func (r *Renderer) WriteIndices(m *Mesh, indices []uint32) error {
 		return err
 	}
 	m.nindex = uint32(len(indices))
+	m.blasDirty = true
 	return nil
 }
 
@@ -343,6 +362,7 @@ func (r *Renderer) UploadVertices(m *Mesh, b []byte) error {
 	if uint64(len(b)) > m.nverts*VertexStride {
 		return fmt.Errorf("%d vertices do not fit a mesh of %d", len(b)/VertexStride, m.nverts)
 	}
+	m.blasDirty = true
 	return r.vertices.write(m.firstVertex, b)
 }
 
@@ -367,6 +387,9 @@ func (r *Renderer) free(m *Mesh) {
 	r.surface.release(m.surface)
 	if m.bindGroup != nil {
 		m.bindGroup.Release()
+	}
+	if m.blas != nil {
+		m.blas.Release()
 	}
 }
 
@@ -460,6 +483,18 @@ func (r *Renderer) Draw(enc *wgpu.CommandEncoder, target *wgpu.TextureView, fbW,
 	if err != nil {
 		return err
 	}
+	var rayBG *wgpu.BindGroup
+	if r.rayTraced {
+		if err := r.queue.WriteBuffer(r.rt.uniforms, 0, view.rayUniforms(vp, !r.srgb)); err != nil {
+			return err
+		}
+		if err := r.buildScene(enc); err != nil {
+			return err
+		}
+		if rayBG, err = r.rayGroup(); err != nil {
+			return err
+		}
+	}
 	pass, err := enc.BeginRenderPass(&wgpu.RenderPassDescriptor{
 		Label: "meshes",
 		ColorAttachments: []wgpu.RenderPassColorAttachment{{
@@ -480,11 +515,20 @@ func (r *Renderer) Draw(enc *wgpu.CommandEncoder, target *wgpu.TextureView, fbW,
 	}
 	pass.SetViewport(gputypes.Viewport{X: vp.X, Y: vp.Y, Width: vp.W, Height: vp.H, MinDepth: 0, MaxDepth: 1})
 	// Opaque meshes, then sheer ones blended over them (testing depth, not
-	// writing it), then overlays.
-	for _, stage := range []struct {
+	// writing it), then overlays. Traced, the rays draw all but the
+	// overlays.
+	type stage struct {
 		p              *wgpu.RenderPipeline
 		overlay, sheer bool
-	}{{r.pipeline, false, false}, {r.sheer, false, true}, {r.overlay, true, false}} {
+	}
+	stages := []stage{{r.pipeline, false, false}, {r.sheer, false, true}, {r.overlay, true, false}}
+	if r.rayTraced {
+		pass.SetPipeline(r.rt.pipeline)
+		pass.SetBindGroup(0, rayBG, nil)
+		pass.Draw(gputypes.DrawArgs{VertexCount: 3, InstanceCount: 1})
+		stages = stages[2:]
+	}
+	for _, stage := range stages {
 		pass.SetPipeline(stage.p)
 		pass.SetBindGroup(0, sceneBG, nil)
 		for _, m := range r.meshes {
@@ -511,4 +555,5 @@ func (r *Renderer) Format() gputypes.TextureFormat { return r.format }
 // enough indices for the most.
 func (m *Mesh) SetIndexCount(n int) {
 	m.nindex = uint32(min(uint64(n), m.icap))
+	m.blasDirty = true
 }
