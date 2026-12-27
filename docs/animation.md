@@ -1,0 +1,252 @@
+# Animation: keys by the artist, in-betweens by physics
+
+The artist poses the body at a few key times on a timeline. The library
+makes the poses between them, as a body of this shape, mass and strength
+would move to hit those poses: within the joints' limits, with the
+effort its muscles can give, and with its feet pushing on the floor
+rather than sliding over it. The artist plays the result back, sees
+where it is implausible (the timeline marks frames that need more
+strength than the body has), and adds or moves keys there. As with
+garments, the tool takes the drudgery, and the artist keeps every
+decision.
+
+The viewer gets a fifth mode, **Animate**, beside BodyParams, Pose, View
+and Garment.
+
+## What exists
+
+- `lib/makehuman`: the rig, joint limits for every bone (ball joints
+  with two swing ranges and a twist, hinges), a pose as each bone's
+  rotation from its parent, `Limits.Angles` and `SetAngles` between a
+  rotation and its joint angles, and IK for a limb.
+- `lib/ragdoll`: 16 parts (pelvis, abdomen, chest, head, and each side's
+  upper arm, forearm, hand, thigh, shin and foot) fitted to the body as
+  capsules, with de Leva's mass fractions and the capsules' inertias,
+  and the mapping between part rotations and bone transforms.
+- `lib/physics`: rigid bodies, joints with limits and drives (motors),
+  capsule and floor contacts with friction.
+- The viewer's Pose mode: the skeleton tree, joint-angle sliders,
+  dragging bones with IK for hands and feet, preset poses. The soft
+  tissue (`lib/jiggle`) and the drapes (`lib/cloth`) follow whatever the
+  body does, so they play along with an animation for free.
+- `lib/figure`: a figure posed by bone transforms each frame.
+
+Missing: anything with time in it, and muscle strength.
+
+## The approach
+
+Two ways to fill in between keys with physics:
+
+1. **Simulate forwards**: a ragdoll whose joint motors chase an
+   interpolation of the keys, with their torque capped by strength.
+   This is how physics-based characters work in games, but it misses
+   the keys (the artist's poses come out approximately, or not at all),
+   it needs a balance controller or the body falls, and a small change
+   to one key can change everything after it.
+2. **Optimize the whole motion** ("spacetime constraints", Witkin and
+   Kass 1988, and its descendants): solve for the trajectory of every
+   joint between the keys that takes the least muscle effort, given
+   that it must pass through the keys, stay within the joint limits,
+   and obey the equations of motion, with the floor pushing only where
+   a foot is planted, only upwards, and within friction.
+
+We take (2). The keys are hit exactly, the result doesn't depend on a
+controller's tuning, an edit changes only the motion near it, and the
+same model that solves the motion also says how plausible it is. What
+"implausible" means falls out of the solve: a frame where a joint needs
+more torque than its muscles have, or where the body needs a push from
+a floor it isn't touching.
+
+### The body model
+
+Solved on the ragdoll's 16 parts, not on all of the rig's bones:
+
+- **Degrees of freedom**: the pelvis's position and rotation (6), and
+  each joint's angles in its limit's frame: three for a ball joint,
+  one for a hinge (the elbows and knees). About 40 a frame.
+- **Mass and inertia**: each part's capsule, its mass the body's mass
+  times de Leva's fraction. The body's mass comes from the skin's
+  volume at about 1010 kg/m³, so a heavier body shape is heavier.
+- **Strength**: each joint's peak torque for each way it turns (a knee
+  extends harder than it flexes). The joints' proportions come from
+  published adult tables, adjusted by the Gender and Age macros; their
+  overall scale is set by a lift, which is easier to judge than torques
+  in newton metres. The body's **Strength** (a BodyParams slider) is the
+  heaviest bar it can clean and press: lift from the floor to the
+  shoulders, then press overhead. The default woman is reasonably fit
+  and presses 36 kg (80 lb); the default man about 1.5 times as much,
+  and Muscle and Weight move the default from there. The scale is
+  calibrated with the solver itself: a stock clean-and-press animation
+  (step 3 makes it with this tool) is solved holding that bar, and the
+  strength is scaled until its hardest frame takes exactly the body's
+  all (an effort of 1). Until the solver exists, a static stand-in
+  holds the bar at the lift's three hardest positions (the bar at the
+  shins, at the shoulders, and locked out overhead). Effort at a joint
+  is its torque over its peak; over 1 is more than the body can do.
+- **Loads**: a mass held in a hand or both (the bar, a bucket, a sword)
+  is part of the model for the frames it is held, so carrying is
+  harder than walking. The calibration needs it, and it is a track on
+  the timeline like the contacts.
+- **Limp joints**: a joint group's strength can be turned down over a
+  span of frames, to nothing for a broken leg or an unconscious body.
+  The solve then has no torque to move it: it swings and drags as its
+  parent moves it, under gravity and its own inertia, and keys on it
+  are ignored there. This is a track on the timeline too (see "Partly
+  ragdolled", below, for the same in a running game).
+- **The rest of the rig**: the spine's, neck's and limbs' twist bones
+  share their part's rotation as the ragdoll already shares it, and the
+  fingers, toes, face and jaw are interpolated from the keys (they have
+  too little mass to matter). The soft tissue and drapes are simulated
+  on top of the result, as now.
+
+### The motion
+
+- **Frames**: a fixed rate, 30 a second. Keys sit on frames.
+- **Keys**: a key is a pose at a frame for some of the body: the root's
+  position and heading, and joint angles for the bone groups it keys
+  (the whole body, or say only the arms, the left leg, the head). Each
+  joint's motion is then a curve through the keys that set it, as each
+  channel is in an animation package: an arm keyed at frames 0 and 30
+  and a leg keyed at 0, 10, 20 and 30 move on their own schedules.
+- **Keys are soft.** A key pulls the body to its pose strongly, not
+  absolutely: where hitting it exactly would take more than the body
+  can do, the solve misses it a little. Each key has a stiffness
+  (default high, or exact), and the miss is always shown: at the
+  playhead on a key, the key's pose is drawn as a ghost skeleton beside
+  the achieved one, and each key's diamond is coloured by how far it was
+  missed (in degrees at the worst joint, and centimetres at the hands
+  and feet).
+- **Contacts**: per foot (and per hand, for crawling or a hand on a
+  wall), the frames where it is planted: its sole on the floor, not
+  sliding. They are proposed from the keys (a foot near the floor and
+  barely moving between neighbouring keys stays planted between them)
+  and shown as bars under the timeline that the artist can drag. A
+  foot planted is a constraint on the motion; outside contacts, the
+  body is in the air, and its centre of mass flies on a parabola.
+- **The first guess**: smooth splines through the keys' joint angles
+  (in the limits' angle space, which interpolates sensibly) and the
+  root's position. This is also what plays until a solve is done.
+- **The solve**: minimize, over the frames between keys,
+  - the effort: the sum over joints and frames of (torque / peak)²,
+  - the floor's forces, lightly, so it doesn't push for no reason,
+  - a little smoothness (accelerations),
+  - each key's miss, weighted by its stiffness,
+  - and penalties for leaving a joint's limits, a planted foot moving,
+    a contact force pulling down or outside its friction cone,
+
+  where the torques and floor forces come from inverse dynamics
+  (recursive Newton-Euler on the 16 parts) at each frame. An exact key
+  is fixed rather than weighted. Each frame's costs involve only it and its neighbours, so the
+  problem is banded; a window of a couple of seconds is a few thousand
+  unknowns, and a quasi-Newton solver (L-BFGS) with local finite
+  differences should take seconds, in the background. An edit
+  re-solves only the spans next to it.
+- **Timing stays the artist's.** The solve moves the body between keys
+  but never moves a key in time. It can say a span is too fast (effort
+  over 1 everywhere in it); retiming is a drag on the timeline.
+
+### Plausibility
+
+Every frame, solved or not, gets inverse dynamics, and the timeline
+shows the worst effort in each frame as a strip from green to red, with
+red past 1. In the 3D view, the bones are tinted by their joints'
+effort, the floor's forces are drawn as arrows at the feet, and the
+centre of mass and the support area under the planted feet are drawn on
+the floor. An implausible frame is where the artist adds a key: **Key
+here** at the playhead takes the pose shown (the solved one) as the new
+key's start, so a correction is a tweak, not a fresh pose.
+
+### Partly ragdolled, in a game
+
+A limp track makes a limp limb in an authored animation. In a running
+game the same need (a leg broken by a hit, a body knocked out
+mid-stride) has to be met live, by simulating forwards, as the
+in-between solve can't: the future isn't known. `lib/figure` gets a
+powered ragdoll: the ragdoll's parts simulated by `lib/physics`, each
+joint's drive pulling it towards the animation's pose with at most the
+joint's strength, and a limp joint's drive off. With all joints strong
+it follows the animation closely (but is pushed by hits); with the legs
+limp it falls, as it should, and the arms still reach. Balance on the
+remaining strength (a hobble) is a controller's job, and later work;
+the ragdoll and its drives exist already.
+
+## The Animate mode
+
+- **Timeline**, along the bottom of the 3D view: a ruler of frames and
+  seconds, the playhead (drag to scrub), keys as diamonds (click to
+  select, drag to retime, right-click to delete), the contact bars for
+  each foot and hand, the load and limp tracks, and the effort strip.
+- **Panel**: the animation (New, Load..., Save, its file and name), its
+  length and rate, play, pause and loop, playback speed, the solve's
+  state (interpolated, solving, solved, and its worst effort), and the
+  selected key: its time, the bone groups it keys (checkboxes), its
+  stiffness and how far it was missed, and the Pose mode's skeleton
+  tree and joint sliders to edit it. Dragging bones in the 3D view (with IK for hands
+  and feet) edits the selected key, as in the Pose mode.
+- **Overlays**: the effort tint, floor forces, centre of mass and
+  support area, and the selected key's ghost skeleton beside the
+  achieved one, each a checkbox; the drapes and soft tissue play along.
+- **Undo** and redo for key edits, as the garment editor has.
+
+## The format
+
+`.anim` files, JSON with a version like the garments' (format changes
+bump it; no back-compatibility), in `data/animations`:
+
+- the rate, the length in frames, and a name;
+- the keys: each a frame, the bone groups it keys, its stiffness, the
+  root's position and heading, and joint angles (A, B, twist in
+  degrees) by bone name, as the presets are;
+- the contacts: per foot and hand, its planted spans;
+- the loads (a mass, the hands holding it, its span) and the limp spans
+  (a bone group, a strength fraction, a span);
+- the solve's settings (the weights above), defaulted.
+
+Keys are joint angles, so they suit any body; the solved in-betweens
+depend on the body's proportions and mass. The file keeps only what the
+artist made. A game either solves on load for its body (seconds), or
+plays a bake: the solved frames for one body, written by the viewer.
+`lib/figure` gets a player: an animation's pose at a time, blended
+between frames, and between two animations.
+
+## Steps
+
+1. **Keys and the timeline.** The format, partial keys by bone group,
+   kinematic interpolation (the splines above), and the Animate mode:
+   keys, scrubbing, playback, editing keys with the Pose mode's tools,
+   load and save, undo. No physics yet; already a usable, if floaty,
+   key-frame animator.
+2. **Plausibility.** The body model (masses, inertias, strength, with
+   the Strength slider and its static calibration, and loads), inverse
+   dynamics with floor contacts, the effort strip and the overlays, on
+   the interpolated motion. This alone points the artist at the frames
+   that need keys.
+3. **The solve.** The effort-minimizing in-betweens, in the background,
+   span by span, with the interpolation as the first guess; soft keys,
+   their misses and the ghost skeleton; contacts proposed from the
+   keys; limp spans. Then the stock clean-and-press, made with the
+   tool, and the calibration moved onto it.
+4. **Contacts and flight.** Editable contact bars, hands as contacts,
+   and jumps (ballistic spans) checked and solved.
+5. **Playback in games.** `lib/figure`'s player, bakes, blending
+   between animations, and `games/figures` playing a few; then the
+   powered ragdoll with limp joints.
+
+## Decided
+
+- Keys are soft, with a stiffness each (exact as an option), and their
+  misses are shown: the ghost skeleton and the diamonds' colours.
+- Contacts are proposed from the keys, then editable.
+- Keys may be partial, by bone group, from the start.
+- Strength is the heaviest clean and press, 36 kg (80 lb) for the
+  default, reasonably fit, woman; a BodyParams slider.
+- Broken or limp limbs: limp spans in authored animations, a powered
+  ragdoll in games.
+
+## State
+
+- [ ] Keys and the timeline
+- [ ] Plausibility
+- [ ] The solve
+- [ ] Contacts and flight
+- [ ] Playback in games, and the powered ragdoll
