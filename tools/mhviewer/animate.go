@@ -457,10 +457,26 @@ func (v *viewer) animateMode(ui *imui.Context) {
 	ui.SameLine()
 	loops := doc.Loops
 	if ui.Checkbox("Loops", &loops) {
-		v.animEdit(func(d *anim.Animation) { d.Loops = loops })
+		v.animEdit(func(d *anim.Animation) {
+			d.Loops = loops
+			if !loops {
+				d.Travel = [3]float64{}
+			}
+		})
 		a.editing = false
 	}
 	ui.SetItemTooltip("A cycle (a walk, an idle): the last frame runs on into the first, smoothly")
+	if doc.Loops {
+		travel := doc.Travel[2] * 100
+		if ui.Slider("Travel", &travel, -200, 200, imui.SliderOpts{
+			Default: 0, Snap: 1, Reset: 0,
+			Format: func(x float64) string { return fmt.Sprintf("%.0f cm", x) },
+			Bright: travel != 0,
+		}) {
+			v.animEdit(func(d *anim.Animation) { d.Travel[2] = math.Round(travel) / 100 })
+		}
+		ui.SetItemTooltip("How far forward the cycle goes in a round (a walk's two strides): each round starts where the last ended")
+	}
 	ui.Slider("Speed", &a.speed, 0.1, 2, imui.SliderOpts{
 		Default: 1, Snap: 0.05, Reset: 1,
 		Format: func(x float64) string { return fmt.Sprintf("%.2f×", x) },

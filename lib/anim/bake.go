@@ -12,7 +12,7 @@ import (
 
 // BakeVersion is the bake format's version; a file of another is
 // refused.
-const BakeVersion = 1
+const BakeVersion = 2
 
 // BakeExt is a bake's extension.
 const BakeExt = ".bake"
@@ -28,6 +28,8 @@ type Bake struct {
 	Of    string  `json:"of"`
 	Rate  float64 `json:"rate"`
 	Loops bool    `json:"loops,omitempty"`
+	// Travel is how far a loop goes in a round (the animation's).
+	Travel [3]float64 `json:"travel,omitzero"`
 	// Body is the modifier values of the body it was solved for.
 	Body map[string]float64 `json:"body"`
 	// Bones are the bones the frames turn, by name; every other bone is

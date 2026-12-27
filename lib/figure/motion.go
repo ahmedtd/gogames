@@ -17,14 +17,17 @@ type Motion struct {
 	Name  string
 	Rate  float64
 	Loops bool
-	bones []int
-	turns [][]quat.T // by frame, then by bones
-	place []mh.V3
+	// Travel is how far a loop goes in a round: At carries the place on
+	// by it each round.
+	Travel mh.V3
+	bones  []int
+	turns  [][]quat.T // by frame, then by bones
+	place  []mh.V3
 }
 
 // MotionOf binds bake b to skeleton s.
 func MotionOf(s *mh.Skeleton, b *anim.Bake) (*Motion, error) {
-	m := &Motion{Name: b.Name, Rate: b.Rate, Loops: b.Loops}
+	m := &Motion{Name: b.Name, Rate: b.Rate, Loops: b.Loops, Travel: mh.V3(b.Travel)}
 	for _, n := range b.Bones {
 		i := s.Bone(n)
 		if i < 0 {
@@ -55,19 +58,23 @@ func (m *Motion) Seconds() float64 {
 
 // At is the pose and the body's offset from its rest place at t seconds
 // in: between frames, each bone's turn and the offset blend; a loop
-// wraps round, and otherwise the ends hold.
+// wraps round, gone on by its travel each round, and otherwise the ends
+// hold.
 func (m *Motion) At(t float64) (mh.Pose, mh.V3) {
 	n := len(m.turns)
 	f := t * m.Rate
 	var i0, i1 int
 	var u float64
+	var on, last mh.V3 // the travel of the rounds before, and to i1's
 	if m.Loops {
-		f = math.Mod(f, float64(n))
-		if f < 0 {
-			f += float64(n)
-		}
-		i0 = int(math.Floor(f))
+		rounds := math.Floor(f / float64(n))
+		f -= rounds * float64(n)
+		i0 = min(int(math.Floor(f)), n-1)
 		i1, u = (i0+1)%n, f-float64(i0)
+		on = m.Travel.Scale(rounds)
+		if i1 == 0 {
+			last = m.Travel
+		}
 	} else {
 		f = min(max(f, 0), float64(n-1))
 		i0 = int(math.Floor(f))
@@ -77,8 +84,8 @@ func (m *Motion) At(t float64) (mh.Pose, mh.V3) {
 	for k, b := range m.bones {
 		pose[b] = toM3(nlerp(m.turns[i0][k], m.turns[i1][k], u))
 	}
-	a, c := m.place[i0], m.place[i1]
-	return pose, a.Add(c.Sub(a).Scale(u))
+	a, c := m.place[i0], m.place[i1].Add(last)
+	return pose, on.Add(a.Add(c.Sub(a).Scale(u)))
 }
 
 // BlendPoses is a blended a fraction w of the way to b, with each
@@ -116,34 +123,51 @@ func toM3(q quat.T) mh.M3   { return mh.M3(quat.Mat33(q)) }
 func fromM3(r mh.M3) quat.T { return quat.FromMat33(mat33.T(r)) }
 
 // Player plays motions one after another, fading each into the next.
+// The ground a loop travels is kept: a motion played after it starts
+// where its last round ended.
 type Player struct {
 	cur, prev     *Motion
 	t, prevT      float64
 	fade, fadeFor float64
+	// base is the place the playing motion starts from, and prevBase the
+	// last's.
+	base, prevBase mh.V3
 }
 
 // Play starts m from its start, the motion playing until now fading out
-// over fade seconds.
+// over fade seconds; m starts from where that one's rounds took the
+// body.
 func (p *Player) Play(m *Motion, fade float64) {
+	on := mh.V3{}
+	if c := p.cur; c != nil && c.Loops {
+		// Done at a round's end: the round ended is in, to a frame.
+		on = c.Travel.Scale(math.Floor(p.t/c.Seconds() + 0.5/float64(len(c.turns))))
+	}
+	p.cut(fade)
+	p.base = p.base.Add(on)
+	p.cur, p.t = m, 0
+}
+
+// cut starts fading the motion playing out over fade seconds.
+func (p *Player) cut(fade float64) {
 	if p.cur != nil && fade > 0 {
-		p.prev, p.prevT = p.cur, p.t
+		p.prev, p.prevT, p.prevBase = p.cur, p.t, p.base
 		p.fade, p.fadeFor = 0, fade
 	} else {
 		p.prev = nil
 	}
-	p.cur, p.t = m, 0
 }
 
 // Swap replaces the motion playing with m at the same time into it (a
 // solve of it finished, say), fading over fade seconds.
 func (p *Player) Swap(m *Motion, fade float64) {
-	t := p.t
-	p.Play(m, fade)
-	p.t = t
-	if p.prev != nil {
-		p.prevT = t
-	}
+	p.cut(fade)
+	p.cur = m
 }
+
+// Place is where the playing motion starts from: the ground the loops
+// played before it travelled.
+func (p *Player) Place() mh.V3 { return p.base }
 
 // Motion is the motion playing, and Time how far into it.
 func (p *Player) Motion() *Motion { return p.cur }
@@ -172,12 +196,13 @@ func (p *Player) Pose() (mh.Pose, mh.V3) {
 		return mh.Pose{}, mh.V3{}
 	}
 	pose, place := p.cur.At(p.t)
+	place = place.Add(p.base)
 	if p.prev == nil {
 		return pose, place
 	}
 	pp, ppl := p.prev.At(p.prevT)
 	w := p.fade / p.fadeFor
-	return BlendPoses(pp, ppl, pose, place, w*w*(3-2*w))
+	return BlendPoses(pp, ppl.Add(p.prevBase), pose, place, w*w*(3-2*w))
 }
 
 // Mechanism is the figure's body as lib/biomech's model, for solving

@@ -1,7 +1,7 @@
 {
-  "version": 1,
+  "version": 2,
   "name": "jump",
-  "of": "e88c050c17c594d319a38588",
+  "of": "f75478f5dd966f95471767cd",
   "rate": 30,
   "body": {
     "macrodetails/Gender": 0

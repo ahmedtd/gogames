@@ -25,7 +25,7 @@ import (
 )
 
 // Version is the format's version; a file of another is refused.
-const Version = 5
+const Version = 6
 
 // Ext is an animation file's extension.
 const Ext = ".anim"
@@ -42,9 +42,13 @@ type Animation struct {
 	// Frames is the length: frames 0 to Frames-1 play.
 	Frames int `json:"frames"`
 	// Loops: the last frame runs on into the first, as a cycle (a walk,
-	// an idle), and the curves join smoothly across the seam. The body's
-	// place loops too: a cycle that travels comes back to where it began.
+	// an idle), and the curves join smoothly across the seam.
 	Loops bool `json:"loops,omitempty"`
+	// Travel is how far (m) a loop's root goes in a round: each round
+	// starts where the last ended, its place keyed from that of the round
+	// before plus Travel (a walk's two strides, forward). Zero, a loop
+	// comes back to where it began.
+	Travel [3]float64 `json:"travel,omitzero"`
 	// Keys are in frame order, one a frame.
 	Keys []Key `json:"keys"`
 	// Loads are masses held in the hands over spans of frames.
@@ -407,6 +411,14 @@ func (a *Animation) Check(s *mh.Skeleton, lim mh.Limits) error {
 			if !slices.Contains(Limbs, c.Limb) || c.From < 0 || c.From > c.To || c.To >= a.Frames {
 				return fmt.Errorf("contact of %q from frame %d to %d", c.Limb, c.From, c.To)
 			}
+		}
+	}
+	if a.Travel != ([3]float64{}) && !a.Loops {
+		return fmt.Errorf("travel %v in an animation that doesn't loop", a.Travel)
+	}
+	for _, v := range a.Travel {
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			return fmt.Errorf("travel %v", a.Travel)
 		}
 	}
 	if st := a.Settings; !(st.Smoothness >= 0) || !(st.Support >= 0) || !(st.Follow >= 0) {

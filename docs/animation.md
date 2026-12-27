@@ -119,8 +119,9 @@ Solved on the ragdoll's 16 parts, not on all of the rig's bones:
   speed through it; a Stop key also fixes the speed at zero.
 - **Loops**: an animation may be a cycle (a walk, an idle), its last
   frame running on into its first with the curves joined smoothly
-  across the seam. A cycle that travels comes back to its start: carrying
-  the place on from one cycle to the next is the game player's (step 5).
+  across the seam. A cycle may travel (a walk): its travel is how far
+  the root goes in a round, each round starting where the last ended,
+  and the game player carries the place on from round to round.
 - **Keys are soft.** A key pulls the body to its pose strongly, not
   absolutely: where hitting it exactly would take more than the body
   can do, the solve misses it a little. Each key has a stiffness
@@ -217,7 +218,8 @@ the ragdoll and its drives exist already.
 `.anim` files, JSON with a version like the garments' (format changes
 bump it; no back-compatibility), in `data/animations`:
 
-- the rate, the length in frames, a name, and whether it loops;
+- the rate, the length in frames, a name, whether it loops, and a
+  loop's travel (m a round);
 - the keys: each a frame, the bone groups it keys, its motion (Auto,
   Pass, Stop), its stiffness and whether it is exact, the
   root's position and heading, and joint angles (A, B, twist in
@@ -236,8 +238,8 @@ plays a bake: the solved frames for one body, written by the viewer.
 `lib/figure` gets a player: an animation's pose at a time, blended
 between frames, and between two animations.
 
-A bake (`.bake`, beside its animation, version 1) is JSON: the
-animation's name, rate and looping, its fingerprint (a hash of the
+A bake (`.bake`, beside its animation, version 2) is JSON: the
+animation's name, rate, looping and travel, its fingerprint (a hash of the
 animation but its name: a bake of an animation since changed is
 stale), the body's modifier values, the bones it turns, and a frame a
 line: the body's offset and each bone's turn as a quaternion.
@@ -390,3 +392,33 @@ line: the body's offset and each bone's turn as a quaternion.
   K (or `-limp T`) knocks the figures out, legs limp, the arms still
   playing; K again stands them back up. No balance controller yet: a
   figure with weakened legs falls rather than hobbles.
+- [x] Loops that travel (format 6, bakes 2): `Animation.Travel`, the
+  curves, the solve (a frame's neighbour across the seam a round on) and
+  the contacts proposed across it; `Motion.At` goes on by the travel each
+  round, and `Player` starts a motion where the last one's rounds
+  ended. The viewer's Travel slider (forward, with Loops).
+- [x] A walk, the first of a library (below).
+
+## The library
+
+The stock animations, in `data/animations`, each with a bake for the
+viewer's default woman: starting points for an artist to tune.
+
+- `wave`: a wave of the right hand, by hand.
+- `clean-and-press`: the strength calibration's lift (made by
+  `cleanAndPress` in `lib/biomech`, BIOMECH_CLEAN_ANIM).
+- `jump`: a standing jump (`jump`, BIOMECH_JUMP_ANIM).
+- `walk`: a woman's walk cycle with a little swing of the hips, 1.1 m/s
+  (`walk` in `lib/biomech`'s walk_test.go, BIOMECH_WALK_ANIM). Eight keys
+  a round: each step's contact, down, passing and up poses, looping,
+  travelling 1.2 m (two steps) a round in 32 frames. The generator
+  places the feet (planted where they strike, rolling from the heel onto
+  the ball and off the toes, nearer one line than the hips' width, and
+  swinging through) and reaches them with the legs' IK; the pelvis goes
+  forward evenly, rises and falls through each step, sways out over the
+  stance foot, turns with the stride and drops on the side swinging; the
+  chest is held level and turned a little against the pelvis; the arms
+  swing against the legs. The contacts are set. Solved for the default
+  woman the keys are missed by about a degree, nothing pushes from
+  nowhere, the planted feet don't slip (across the seam too), and the
+  hardest frame is the calf's push-off, at 0.6.

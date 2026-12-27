@@ -571,6 +571,25 @@ func (p *problem) addLin(idx []int, coef []float64) {
 	p.lin = append(p.lin, linRow{idx: idx, coef: coef})
 }
 
+// beside is g, the transforms of frame f+dir's index (nb's), as they
+// are beside frame f: across the seam of a loop that travels, moved a
+// round's travel on (or back).
+func (p *problem) beside(f, dir int, g []mh.Affine) []mh.Affine {
+	n := f + dir
+	if !p.loops || p.a.Travel == ([3]float64{}) || (n >= 0 && n < p.n) {
+		return g
+	}
+	t := mh.V3(p.a.Travel)
+	if n < 0 {
+		t = t.Scale(-1)
+	}
+	out := make([]mh.Affine, len(g))
+	for i, a := range g {
+		out[i] = mh.Affine{R: a.R, T: a.T.Add(t)}
+	}
+	return out
+}
+
 // nb is frame f's index: across the seam of a loop, or held at the ends.
 func (p *problem) nb(f int) int {
 	if p.loops {
@@ -733,7 +752,7 @@ func (p *problem) eval(x []float64) *state {
 		s.frames[f] = p.frames[f]
 		s.frames[f].warm = nil
 		s.r[f] = make([]float64, p.rows)
-		s.res[f] = p.physics(f, s.g[p.nb(f-1)], s.g[f], s.g[p.nb(f+1)], x[f*p.d:(f+1)*p.d], &s.frames[f], s.r[f])
+		s.res[f] = p.physics(f, p.beside(f, -1, s.g[p.nb(f-1)]), s.g[f], p.beside(f, 1, s.g[p.nb(f+1)]), x[f*p.d:(f+1)*p.d], &s.frames[f], s.r[f])
 	}
 	for _, r := range s.r {
 		for _, v := range r {
@@ -813,7 +832,7 @@ func (p *problem) jacobian(s *state, workers int, stop func() bool) *jacobian {
 						if f == c {
 							xf = xp
 						}
-						p.physics(f, at(p.nb(f-1)), at(f), at(p.nb(f+1)), xf, &fr, out)
+						p.physics(f, p.beside(f, -1, at(p.nb(f-1))), at(f), p.beside(f, 1, at(p.nb(f+1))), xf, &fr, out)
 						b := J.blk[f][slot]
 						if b == nil {
 							continue
@@ -879,6 +898,7 @@ func (p *problem) shootLimp(x []float64) {
 			next[i] = 2*cur[i] - prev[i]
 		}
 		p.solveFrame(p.nb(f-1), prev, g[0])
+		g[0] = p.beside(f, -1, g[0])
 		p.solveFrame(f, cur, g[1])
 		torques := func() []float64 {
 			p.solveFrame(f+1, next, g[2])
@@ -1291,7 +1311,11 @@ func ProposeContacts(m *Model, a *anim.Animation, clip *anim.Clip) [4][]bool {
 			if !keys[nk][fi].down {
 				continue
 			}
-			d := keys[nk][fi].pos.Sub(keys[ki][fi].pos)
+			to := keys[nk][fi].pos
+			if last { // the next round's, gone on by the travel
+				to = to.Add(mh.V3(a.Travel))
+			}
+			d := to.Sub(keys[ki][fi].pos)
 			if math.Hypot(d[0], d[2]) > plantDrift {
 				continue
 			}

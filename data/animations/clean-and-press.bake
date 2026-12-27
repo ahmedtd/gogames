@@ -1,7 +1,7 @@
 {
-  "version": 1,
+  "version": 2,
   "name": "clean and press",
-  "of": "d564a879e5bb5d328b3cacdd",
+  "of": "95c33deebbf5ae36d1866561",
   "rate": 30,
   "body": {
     "macrodetails/Gender": 0

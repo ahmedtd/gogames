@@ -13,7 +13,7 @@ import (
 // Bake is the solution s of animation a, as a bake for the body of the
 // modifier values body (the model's).
 func (m *Model) Bake(a *anim.Animation, s *Solution, body map[string]float64) *anim.Bake {
-	b := &anim.Bake{Version: anim.BakeVersion, Name: a.Name, Of: a.Fingerprint(), Rate: a.Rate, Loops: a.Loops, Body: maps.Clone(body)}
+	b := &anim.Bake{Version: anim.BakeVersion, Name: a.Name, Of: a.Fingerprint(), Rate: a.Rate, Loops: a.Loops, Travel: a.Travel, Body: maps.Clone(body)}
 	if b.Body == nil {
 		b.Body = map[string]float64{}
 	}

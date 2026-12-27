@@ -25,8 +25,10 @@ type curve struct {
 	motion []Motion
 	m      [][]float64 // the tangents, per frame
 	// period is the animation's length when it loops (its last frame
-	// runs on into its first), else 0.
+	// runs on into its first), else 0; shift is how far the values go on
+	// in a period (the place's, by the travel), nil for none.
 	period float64
+	shift  []float64
 }
 
 // Bind makes the animation's curves for the skeleton. The animation
@@ -44,6 +46,9 @@ func Bind(a *Animation, s *mh.Skeleton, lim mh.Limits) *Clip {
 		period = float64(a.Frames)
 	}
 	c.place.period = period
+	if a.Loops && a.Travel != ([3]float64{}) {
+		c.place.shift = []float64{a.Travel[0], a.Travel[1], a.Travel[2], 0, 0, 0}
+	}
 	groups := GroupBones(s, lim)
 	for _, k := range a.Keys {
 		t := float64(k.Frame)
@@ -89,10 +94,23 @@ func (c *curve) neighbour(i, dir int) (t float64, y []float64, ok bool) {
 	case c.period == 0:
 		return 0, nil, false
 	case j < 0:
-		return c.t[n-1] - c.period, c.y[n-1], true
+		return c.t[n-1] - c.period, c.shifted(n-1, -1), true
 	default:
-		return c.t[0] + c.period, c.y[0], true
+		return c.t[0] + c.period, c.shifted(0, 1), true
 	}
+}
+
+// shifted is key i's value rounds periods on (the next round's, or the
+// last's for -1).
+func (c *curve) shifted(i int, rounds float64) []float64 {
+	if c.shift == nil {
+		return c.y[i]
+	}
+	y := slices.Clone(c.y[i])
+	for d := range y {
+		y[d] += rounds * c.shift[d]
+	}
+	return y
 }
 
 // tangents are each key's velocities, by its motion:
@@ -147,26 +165,34 @@ func (c *curve) tangents() {
 
 // at is the curve's value at t into out. A curve that doesn't loop is
 // held before its first key and after its last; one that loops runs
-// from its last key across the seam into its first.
+// from its last key across the seam into its first, and on (or back)
+// by its shift a round, for t outside the first round.
 func (c *curve) at(t float64, out []float64) {
 	n := len(c.t)
-	if n == 1 {
+	rounds := 0.0
+	if c.period > 0 {
+		rounds = math.Floor(t / c.period)
+		t -= rounds * c.period
+	}
+	defer func() {
+		for d := range c.shift {
+			out[d] += rounds * c.shift[d]
+		}
+	}()
+	if n == 1 && c.shift == nil {
 		copy(out, c.y[0])
 		return
 	}
-	if c.period > 0 {
-		t = math.Mod(t, c.period)
-		if t < 0 {
-			t += c.period
-		}
-	}
+	ya, yb := []float64(nil), []float64(nil)
 	var ta, tb float64
 	var a, b int
 	switch {
 	case c.period > 0 && t < c.t[0]:
 		a, b, ta, tb = n-1, 0, c.t[n-1]-c.period, c.t[0] // across the seam
+		ya = c.shifted(a, -1)
 	case c.period > 0 && t > c.t[n-1]:
 		a, b, ta, tb = n-1, 0, c.t[n-1], c.t[0]+c.period
+		yb = c.shifted(b, 1)
 	case t <= c.t[0]:
 		copy(out, c.y[0])
 		return
@@ -178,12 +204,18 @@ func (c *curve) at(t float64, out []float64) {
 		a, b = i-1, i // c.t[i-1] < t <= c.t[i]
 		ta, tb = c.t[a], c.t[b]
 	}
+	if ya == nil {
+		ya = c.y[a]
+	}
+	if yb == nil {
+		yb = c.y[b]
+	}
 	h := tb - ta
 	u := (t - ta) / h
 	u2, u3 := u*u, u*u*u
 	h00, h10, h01, h11 := 2*u3-3*u2+1, u3-2*u2+u, -2*u3+3*u2, u3-u2
 	for d := range out {
-		out[d] = h00*c.y[a][d] + h10*h*c.m[a][d] + h01*c.y[b][d] + h11*h*c.m[b][d]
+		out[d] = h00*ya[d] + h10*h*c.m[a][d] + h01*yb[d] + h11*h*c.m[b][d]
 	}
 }
 

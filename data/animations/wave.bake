@@ -1,7 +1,7 @@
 {
-  "version": 1,
+  "version": 2,
   "name": "wave",
-  "of": "771dc5c6ddbcfa55598249eb",
+  "of": "125e8e6b842b0fecd3ca3174",
   "rate": 30,
   "body": {
     "macrodetails/Gender": 0

@@ -370,6 +370,36 @@ func TestLoops(t *testing.T) {
 	if x := at(35); math.Abs(x+10) > 1e-6 {
 		t.Errorf("%.3f° at frame 35 without the loop, want the last key's -10°", x)
 	}
+
+	// Travelling, the place goes on a round's travel each round, and on
+	// smoothly across the seam into the next.
+	a.Loops = true
+	a.Travel = [3]float64{0, 0, 1}
+	a.Insert(Key{Frame: 5, Groups: []string{"root"}, Root: Root{Pos: [3]float64{0, 0, 0.2}}})
+	a.Insert(Key{Frame: 25, Groups: []string{"root"}, Root: Root{Pos: [3]float64{0, 0, 0.7}}})
+	if err := a.Check(s, lim); err != nil {
+		t.Fatal(err)
+	}
+	c = Bind(a, s, lim)
+	z := func(f float64) float64 { _, r := c.Sample(f); return r.Pos[2] }
+	if d := z(40) - z(0); math.Abs(d-1) > 1e-9 {
+		t.Errorf("a round on, the place is %.3f m on, want the travel's 1", d)
+	}
+	if d := z(-3) - z(37); math.Abs(d+1) > 1e-9 {
+		t.Errorf("a round back, the place is %.3f m on, want -1", d)
+	}
+	if math.Abs(z(39.999)-z(40)) > 1e-3 {
+		t.Errorf("a jump across the seam: %.4f before, %.4f after", z(39.999), z(40))
+	}
+	// Half way from the key at 25 to the one at 5 a round on: half way
+	// from 0.7 to 1.2.
+	if math.Abs(z(35)-0.95) > 1e-9 {
+		t.Errorf("place %.4f at frame 35, want 0.95", z(35))
+	}
+	a.Loops = false
+	if a.Check(s, lim) == nil {
+		t.Error("travel without the loop accepted")
+	}
 }
 
 // TestLoads: loads are held over their spans, and a bad one is refused.

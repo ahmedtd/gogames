@@ -157,6 +157,29 @@ func TestMotion(t *testing.T) {
 	if !p.Done() {
 		t.Error("not done after a round")
 	}
+
+	// A loop that travels: a round on, half a metre on; played again
+	// after a round, it goes on from there, without a jump.
+	tr := swing(true)
+	tr.Travel = [3]float64{0, 0, 0.5}
+	walker := bake(t, bm, s, tr)
+	_, p0 := walker.At(0)
+	if _, p1 := walker.At(walker.Seconds()); p1.Sub(p0).Sub(mh.V3{0, 0, 0.5}).Len() > 1e-9 {
+		t.Errorf("a round on, the place %v from %v", p1, p0)
+	}
+	var w Player
+	w.Play(walker, 0.3)
+	w.Step(walker.Seconds())
+	_, before := w.Pose()
+	w.Play(walker, 0.3)
+	if _, after := w.Pose(); after.Sub(before).Len() > 1e-9 {
+		t.Errorf("played again, the place jumps from %v to %v", before, after)
+	}
+	w.Step(0.5)
+	_, now := w.Pose()
+	if _, want := walker.At(0.5); now.Sub(want.Add(mh.V3{0, 0, 0.5})).Len() > 1e-9 || w.Place() != (mh.V3{0, 0, 0.5}) {
+		t.Errorf("the second round at %v, want %v on from the first's", now, want)
+	}
 }
 
 func bake(t *testing.T, bm *biomech.Model, s *mh.Skeleton, a *anim.Animation) *Motion {
