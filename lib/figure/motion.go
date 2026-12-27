@@ -20,9 +20,12 @@ type Motion struct {
 	// Travel is how far a loop goes in a round: At carries the place on
 	// by it each round.
 	Travel mh.V3
-	bones  []int
-	turns  [][]quat.T // by frame, then by bones
-	place  []mh.V3
+	// Feet are, by frame, whether each foot (left, right) is planted, as
+	// the animation's contacts say (SetContacts); nil, it is not known.
+	Feet  [2][]bool
+	bones []int
+	turns [][]quat.T // by frame, then by bones
+	place []mh.V3
 }
 
 // MotionOf binds bake b to skeleton s.
@@ -44,6 +47,33 @@ func MotionOf(s *mh.Skeleton, b *anim.Bake) (*Motion, error) {
 		m.place = append(m.place, mh.V3(f.Place))
 	}
 	return m, nil
+}
+
+// SetContacts takes the feet's planted frames from an animation's
+// contacts (nil, they are not known).
+func (m *Motion) SetContacts(c *anim.Contacts) {
+	m.Feet = [2][]bool{}
+	if c == nil {
+		return
+	}
+	p := c.Planted(len(m.turns))
+	m.Feet = [2][]bool{p[0], p[1]}
+}
+
+// Planted reports whether each foot (left, right) is planted at t
+// seconds in, by the frame t is in; ok is false when that is not known.
+func (m *Motion) Planted(t float64) (feet [2]bool, ok bool) {
+	n := len(m.turns)
+	if m.Feet[0] == nil || n == 0 {
+		return feet, false
+	}
+	f := int(math.Floor(t * m.Rate))
+	if m.Loops {
+		f = ((f % n) + n) % n
+	} else {
+		f = min(max(f, 0), n-1)
+	}
+	return [2]bool{m.Feet[0][f], m.Feet[1][f]}, true
 }
 
 // Seconds is the motion's length: to its last frame, or for a loop
@@ -237,7 +267,11 @@ func (f *Figure) Interpolated(a *anim.Animation) (*Motion, error) {
 	if err != nil {
 		return nil, err
 	}
-	return MotionOf(f.Skeleton(), b)
+	m, err := MotionOf(f.Skeleton(), b)
+	if err == nil {
+		m.SetContacts(a.Contacts)
+	}
+	return m, err
 }
 
 // Fits reports whether bake b is of animation a as it is, solved for

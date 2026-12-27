@@ -131,7 +131,9 @@ woman's), else the keys' interpolation while the animation is solved
 for her body in the background (a second or so each, one at a time),
 faded into when done; `-nosolve` skips the solves. K knocks them out:
 each falls as her powered ragdoll, legs limp, the arms still holding
-the pose (docs/animation.md); K again stands them up. It is ray traced
+the pose (docs/animation.md); K again stands them up. F lets the
+planted feet slide as the motions alone put them, to compare, and F
+again holds them. It is ray traced
 where the GPU has ray queries, else rastered (`-render`); R toggles.
 `-capture` renders a frame offscreen to a PNG, after the solves and
 `-time` seconds of motion (knocked out at `-limp` seconds, if given);

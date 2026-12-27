@@ -80,10 +80,11 @@ type Tuning struct {
 	// Accel is the most the body's velocity changes a second (m/s²), and
 	// Decel how hard it slows on arrival.
 	Accel, Decel float64
-	// TurnRate is the fastest the body turns (rad/s), TurnAccel how fast
+	// TurnRate is the fastest the body turns (rad/s) going, and
+	// TurnInPlace standing (stepping round as it turns); TurnAccel how fast
 	// that rate changes (rad/s²), and TurnGain how fast it closes on the
 	// heading it wants (1/s).
-	TurnRate, TurnAccel, TurnGain float64
+	TurnRate, TurnInPlace, TurnAccel, TurnGain float64
 	// Start is how far off the target must be to set out for it, and
 	// Arrive how near it counts as there.
 	Start, Arrive float64
@@ -103,6 +104,19 @@ type Tuning struct {
 	Torso, Head, HeadUp, HeadDown, Eyes, EyesPitch, HeadEasy float64
 	TorsoTime, HeadTime, EyesTime                            float64
 	TorsoRate, HeadRate, EyesRate                            float64
+	// LockFeet holds the planted feet (see feet.go). A held foot may
+	// turn Pivot from the motion's and be Slide from it before it
+	// slides. In the air it comes to the motion's foot with time constant
+	// SwingTime. Standing, a foot steps when it is StepDist or StepTurn
+	// from where the idle puts it, taking StepTime and lifting
+	// StepHeight, to where the idle will put it once the body has turned
+	// the rest of the way (at most StepLead of the turn ahead); and the
+	// other follows if it is StepAfter of that far.
+	LockFeet                        bool
+	Pivot, Slide, SwingTime         float64
+	StepDist, StepTurn              float64
+	StepTime, StepHeight, StepAfter float64
+	StepLead                        float64
 }
 
 const deg = math.Pi / 180
@@ -111,7 +125,7 @@ const deg = math.Pi / 180
 func DefaultTuning() Tuning {
 	return Tuning{
 		Accel: 1.6, Decel: 1.2,
-		TurnRate: 160 * deg, TurnAccel: 600 * deg, TurnGain: 5,
+		TurnRate: 160 * deg, TurnInPlace: 100 * deg, TurnAccel: 600 * deg, TurnGain: 5,
 		Start: 0.3, Arrive: 0.06,
 		Bias:        [numGaits]float64{0, 30, 50, 30},
 		Switch:      15,
@@ -120,6 +134,9 @@ func DefaultTuning() Tuning {
 		Eyes: 35 * deg, EyesPitch: 25 * deg, HeadEasy: 45 * deg,
 		TorsoTime: 0.45, HeadTime: 0.18, EyesTime: 0.025,
 		TorsoRate: 100 * deg, HeadRate: 300 * deg, EyesRate: 900 * deg,
+		LockFeet: true, Pivot: 60 * deg, Slide: 0.35, SwingTime: 0.08,
+		StepDist: 0.2, StepTurn: 45 * deg,
+		StepTime: 0.35, StepHeight: 0.07, StepAfter: 0.3, StepLead: 75 * deg,
 	}
 }
 
@@ -139,6 +156,7 @@ type Rig struct {
 
 	pos              mh.V3 // on the floor (y 0)
 	heading, turning float64
+	want             float64 // the heading it is turning to
 	vel              mh.V3
 	move, focus      mh.V3
 	hasMove          bool
@@ -152,6 +170,9 @@ type Rig struct {
 	blend   Blend
 
 	att Attention
+
+	feet    [2]foot
+	stepped int // the foot that last stepped standing, while the other may follow; or -1
 }
 
 // Attention is where the tiers of attention are turned, from the pose
@@ -213,6 +234,10 @@ func New(b Body, m Motions, at mh.V3, heading float64) (*Rig, error) {
 			return nil, err
 		}
 	}
+	if err := r.newFeet(); err != nil {
+		return nil, err
+	}
+	r.stepped = -1
 	r.move = r.pos
 	return r, nil
 }
@@ -286,6 +311,7 @@ func (r *Rig) Attention() Attention { return r.att }
 func (r *Rig) Step(dt float64) (mh.Pose, mh.V3) {
 	r.locomote(dt)
 	pose, off := r.motionPose(dt)
+	r.plant(pose, off, dt)
 	r.attend(pose, off, dt)
 	return pose, off
 }
@@ -314,11 +340,13 @@ func (r *Rig) locomote(dt float64) {
 	to := r.move.Sub(r.pos)
 	to[1] = 0
 	dist := to.Len()
+	setOut := false
 	switch {
 	case !r.hasMove:
 		r.going = false
 	case !r.going && dist > tn.Start:
 		r.going = true
+		setOut = r.vel.Len() < 0.05
 	case r.going && dist < tn.Arrive:
 		r.going = false
 	}
@@ -327,6 +355,14 @@ func (r *Rig) locomote(dt float64) {
 	if r.going {
 		toYaw := yawOf(to)
 		r.gait = r.chooseGait(toYaw)
+		if setOut {
+			// The foot on the side it goes to steps first.
+			lead := 1
+			if math.Sin(toYaw-r.heading) > 0.1 {
+				lead = 0
+			}
+			r.phase = startPhase(r.motions.Gaits[r.gait], lead)
+		}
 		want = toYaw - gaitDir[r.gait]
 		r.turnFor = false
 		// Go the way the gait goes from the way the body faces now (it
@@ -352,8 +388,13 @@ func (r *Rig) locomote(dt float64) {
 	}
 	// The heading: its rate of turn closes on what closes the heading,
 	// within its own limits.
+	r.want = want
 	e := wrap(want - r.heading)
-	wantRate := clamp(e*tn.TurnGain, -tn.TurnRate, tn.TurnRate)
+	most := tn.TurnRate
+	if !r.going {
+		most = tn.TurnInPlace
+	}
+	wantRate := clamp(e*tn.TurnGain, -most, most)
 	r.turning += clamp(wantRate-r.turning, -tn.TurnAccel*dt, tn.TurnAccel*dt)
 	r.heading = wrap(r.heading + r.turning*dt)
 	// The velocity: momentum.

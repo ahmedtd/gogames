@@ -44,6 +44,11 @@ func testRig(t *testing.T, heading float64) *Rig {
 			if mo, loadErr = figure.MotionOf(m.Skeleton, b); loadErr != nil {
 				return
 			}
+			var a *anim.Animation
+			if a, loadErr = anim.Load(filepath.Join("..", "..", "data", "animations", n+anim.Ext), m.Skeleton, m.Skeleton.Limits(body.Joints)); loadErr != nil {
+				return
+			}
+			mo.SetContacts(a.Contacts)
 			if loadErr = motions.Set(n, mo); loadErr != nil {
 				return
 			}

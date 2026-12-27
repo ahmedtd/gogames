@@ -76,7 +76,8 @@ the spot.
 
 **Turning to the focus.** Standing, she turns to face the focus once it
 is more than `TurnToFocus` (75°) off. She stops turning within `Faced`
-(5°).
+(5°). On the spot she turns at most `TurnInPlace` (100°/s), slower than
+going, so her feet can step round (below).
 
 **Blending the motions.** The motions are mixed from her velocity in
 her own frame:
@@ -116,6 +117,60 @@ and each starts from where it was:
 `Attention()` reports each tier's turn, and `Off`, how far the eyes'
 aim is from the focus.
 
+### The feet
+
+The motions alone slide the feet. As she turns, the planted foot swings
+round with the body. As the gaits and the idle blend, at a start, a
+stop or low speed, the blend glides the feet between the motions'
+places. So the rig holds the planted feet (`LockFeet`), between the
+motion pose and attending:
+
+- **When a foot is planted** comes from the motions' contacts (their
+  animations', put on each `figure.Motion` by `SetContacts`). Going, it
+  is the heavier blended gait's at the phase; nearly still, the idle's
+  (both feet).
+- **A held foot** is the motion's foot, moved on the floor and turned
+  about the up axis, so that the ball of the foot (the head of
+  `toe3-1`) stays where it was planted, and so does its yaw. Its height
+  and its roll are still the motion's, so the heel still rises. The leg
+  reaches it by two-bone IK (`Skeleton.SolveLimb`), and the foot then
+  takes the held turn.
+- **Limits.** A held foot turns at most `Pivot` (60°) from the motion's
+  and sits at most `Slide` (0.35 m) from it. Past that it slides, and it
+  also slides to wherever the leg can reach.
+- **In the air**, a foot comes back to the motion's with time constant
+  `SwingTime` (80 ms), so it lands where the motion puts it.
+- **Setting out** from a stand, the gait starts at the double support
+  before the foot on the side she goes to lifts (`startPhase`). So a
+  strafe left leads with the left foot, rather than holding the left
+  foot planted while the body crosses over it.
+
+**Stepping.** Standing, a held foot gets left behind as she turns on
+the spot or settles from a stop. It tolerates a good deal of twist
+through the foot and leg first. When it is `StepDist` (20 cm) or
+`StepTurn` (45°) from where the idle puts it, it steps:
+
+- **Where it lands.** It steps to where the idle will put it once the
+  body has turned the rest of the way to the heading it wants, at most
+  `StepLead` (75°) of the turn ahead. So each step goes well into the
+  turn.
+- **When it is fine.** A foot near either place, where the idle puts it
+  now or where a step would put it, doesn't step. So a foot that has
+  stepped ahead waits while the body turns over it.
+- **The step** takes `StepTime` (0.35 s), lifts `StepHeight` (7 cm),
+  and eases the foot's offset to its landing.
+- **Order.** The farther foot steps first, and one foot at a time. After
+  a step, the other foot follows if it is `StepAfter` (0.3) of that far
+  off.
+
+So a turn about on the spot takes three steps, left and right in turn.
+Following a focus round her at 45°/s takes about eight steps a turn.
+The feet end near where the idle has them, within a few centimeters
+and degrees. That is under what would make them step, so they stay.
+
+`Feet()` reports each foot: planted, stepping, and its offset and turn
+from the motion's. In the testbed, F lets the feet slide, to compare.
+
 ### Tests (`lib/humanrig`)
 
 The tests use the base body and the stock bakes:
@@ -128,6 +183,16 @@ The tests use the base body and the stock bakes:
   and she arcs round rather than stopping dead.
 - The eyes lead the head. The torso helps past the head's easy reach.
   A focus behind turns her to face it, standing where she is.
+- The planted feet's balls barely slide. Walking, turning as she walks,
+  strafing, setting out and stopping, and turning on the spot, they
+  slide at most a few centimeters all told, against about a meter
+  each with `LockFeet` off. The legs reach their held feet.
+- Turning about on the spot, the feet take two to four steps, in turn
+  and never both at once. They end planted near where the idle puts
+  them, facing the focus.
+- Following a focus round her, she takes four to ten steps a turn.
+- Every stock gait sets out at its double support, leading with either
+  foot.
 
 ## The testbed: `games/figures`
 
@@ -158,10 +223,9 @@ driven towards the rig's last pose. The rig waits meanwhile.
   blending the gaits by direction and speed.
 - [x] Tiered attention: eyes, head, torso, body.
 - [x] The testbed's targets and dragging.
-- [ ] Turning on the spot steps: the feet slide for now.
+- [x] Holding the planted feet, and stepping round on the spot.
 - [ ] Running: the run cycle is in the library, but not yet a gait the
   rig uses.
 - [ ] Breathing that follows exertion.
 - [ ] IK blended with the motions (a held item).
-- [ ] Foot locking: the blends slip a little, between gaits and at low
-  speed.
+- [ ] Uneven ground: the held feet keep the motions' heights.

@@ -16,11 +16,12 @@
 //
 // Drag a ball over the floor with the left button, or a handle along its
 // axis; dragging elsewhere orbits. The wheel zooms, and WASD move the
-// camera's target over the floor. R toggles ray tracing, where the GPU
-// has ray queries. -capture renders a frame offscreen to a PNG, after
-// the solves and -time seconds of motion (the legs limp from -limp
-// seconds on, if given), and exits; -move and -focus place the targets
-// for it.
+// camera's target over the floor. F toggles holding the planted feet
+// (letting them slide as the motions alone put them, to compare). R
+// toggles ray tracing, where the GPU has ray queries. -capture renders a
+// frame offscreen to a PNG, after the solves and -time seconds of motion
+// (the legs limp from -limp seconds on, if given), and exits; -move and
+// -focus place the targets for it.
 package main
 
 import (
@@ -158,7 +159,7 @@ func run(o options) error {
 	if !ok {
 		return fmt.Errorf("-at %q: want x,y,z", o.camAt)
 	}
-	g := &game{o: o, a: a, cam: camera{yaw: o.camYaw, pitch: o.camPitch, dist: o.camDist, target: [3]float64(at), fovY: 0.62}}
+	g := &game{o: o, a: a, lockFeet: true, cam: camera{yaw: o.camYaw, pitch: o.camPitch, dist: o.camDist, target: [3]float64(at), fovY: 0.62}}
 	if o.capture != "" {
 		return g.runHeadless()
 	}
@@ -234,9 +235,11 @@ type game struct {
 	a      *figure.Assets
 	r      *fr.Renderer
 	actors []*actor
-	floor  *fr.Mesh
-	cam    camera
-	t      float64
+	// lockFeet is whether the rigs hold the planted feet (F toggles it).
+	lockFeet bool
+	floor    *fr.Mesh
+	cam      camera
+	t        float64
 
 	targets []*target
 
@@ -387,7 +390,9 @@ func (g *game) load(f *figure.Figure, path string) (*play, error) {
 	}
 	pl := &play{a: a}
 	if b, err := anim.LoadBake(anim.BakePath(path)); err == nil && f.Fits(b, a) {
-		pl.motion, err = figure.MotionOf(f.Skeleton(), b)
+		if pl.motion, err = figure.MotionOf(f.Skeleton(), b); err == nil {
+			pl.motion.SetContacts(a.Contacts)
+		}
 		return pl, err
 	}
 	if pl.motion, err = f.Interpolated(a); err != nil {
@@ -403,7 +408,9 @@ func (g *game) load(f *figure.Figure, path string) (*play, error) {
 		b, err := f.SolveMotion(a, biomech.SolveOptions{Workers: max(1, runtime.NumCPU()/3)})
 		var m *figure.Motion
 		if err == nil {
-			m, err = figure.MotionOf(f.Skeleton(), b)
+			if m, err = figure.MotionOf(f.Skeleton(), b); err == nil {
+				m.SetContacts(a.Contacts)
+			}
 		}
 		if err != nil {
 			log.Printf("solving %s: %v", a.Name, err)
@@ -560,6 +567,13 @@ func (g *game) input(in *input.State, dt float64) {
 	move(input.KeyA, right, -1)
 	if kb.JustPressed(input.KeyK) {
 		g.knock()
+	}
+	if kb.JustPressed(input.KeyF) {
+		g.lockFeet = !g.lockFeet
+		for _, ac := range g.actors {
+			ac.rig.Tuning.LockFeet = g.lockFeet
+		}
+		log.Printf("feet held: %v", g.lockFeet)
 	}
 	if kb.JustPressed(input.KeyR) && g.r.CanRayTrace() {
 		if err := g.r.SetRayTraced(!g.r.RayTraced()); err != nil {

@@ -365,7 +365,9 @@ line: the body's offset and each bone's turn as a quaternion.
   saved) writes one beside the animation for the body shown. In
   `lib/figure`: `Motion` (a bake bound to the skeleton: each bone's turn
   blended between frames by quaternion, the offset linearly, a loop
-  wrapping its seam), `Player` (motions in turn, each faded into the
+  wrapping its seam; `SetContacts` gives it the animation's planted
+  feet, which a bake doesn't carry, and `Planted` says which are planted
+  at a time), `Player` (motions in turn, each faded into the
   next, and `Swap` to fade the playing one into its solve), and on a
   figure `Fits` (a bake of the animation as it is, for this body: every
   modifier and the Strength alike), `SolveMotion` and `Interpolated`.
