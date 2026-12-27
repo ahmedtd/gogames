@@ -306,3 +306,34 @@ func TestHSV(t *testing.T) {
 		}
 	}
 }
+
+// TestCanvas: a press on a canvas holds it while the pointer leaves it,
+// a right press over it is reported, and the release ends the hold.
+func TestCanvas(t *testing.T) {
+	c := newTestContext(t)
+	var cv Canvas
+	ui := func() { cv = c.Canvas("strip", 0, 40) }
+	frame(c, Input{}, ui)
+	if cv.Rect.H() != 40 || cv.Rect.W() <= 0 {
+		t.Fatalf("canvas %+v", cv.Rect)
+	}
+	x, y := mid(cv.Rect)
+	frame(c, at(x, y, true), ui)
+	if !cv.Held || !cv.Pressed[MouseLeft] || !c.WantMouse() {
+		t.Fatalf("after a press: %+v", cv)
+	}
+	frame(c, at(x, y+300, true), ui)
+	if !cv.Held || cv.Hover || cv.MouseY != y+300 {
+		t.Fatalf("dragged off it: %+v", cv)
+	}
+	frame(c, at(x, y+300, false), ui)
+	if cv.Held || !cv.Released {
+		t.Fatalf("after the release: %+v", cv)
+	}
+	in := Input{MouseX: x, MouseY: y}
+	in.Down[MouseRight] = true
+	frame(c, in, ui)
+	if !cv.Pressed[MouseRight] || cv.Held {
+		t.Fatalf("after a right press: %+v", cv)
+	}
+}

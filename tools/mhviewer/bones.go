@@ -51,7 +51,22 @@ func (v *viewer) restPos(p v3) mh.V3 { return mh.V3{p[0], p[1] + v.ground, p[2]}
 // setPose replaces the pose and re-skins the body.
 func (v *viewer) setPose(p mh.Pose) {
 	v.pose = p
+	if v.animating() {
+		v.animEdited()
+	}
 	v.requestMorph()
+}
+
+// solve is the bone transforms for pose, at the body's place.
+func (v *viewer) solve(pose mh.Pose) []mh.Affine {
+	g := v.model.Skeleton.Solve(v.joints, pose)
+	if v.place != (mh.V3{}) {
+		shift := mh.Affine{R: mh.Identity3(), T: v.place}
+		for i := range g {
+			g[i] = g[i].Then(shift)
+		}
+	}
+	return g
 }
 
 // pickBone returns the shown bone nearest framebuffer point (x, y) on
@@ -61,7 +76,7 @@ func (v *viewer) pickBone(x, y float64, vp fr.Viewport) int {
 		return -1
 	}
 	s := v.model.Skeleton
-	heads, tails := s.BoneEnds(v.joints, s.Solve(v.joints, v.pose))
+	heads, tails := s.BoneEnds(v.joints, v.solve(v.pose))
 	best, bestD := -1, 10*v.devScale
 	for _, b := range v.shown {
 		hx, hy, ok1 := v.cam.project(v.renderPos(heads[b]), vp)
@@ -89,7 +104,7 @@ func segmentDist(px, py, ax, ay, bx, by float64) float64 {
 func (v *viewer) startGrab(b int, x, y float64, vp fr.Viewport) {
 	s := v.model.Skeleton
 	g := &boneGrab{bone: b, lastX: x}
-	heads, _ := s.BoneEnds(v.joints, s.Solve(v.joints, v.pose))
+	heads, _ := s.BoneEnds(v.joints, v.solve(v.pose))
 	for _, l := range v.limbs {
 		if l.End == b {
 			g.limb = &l
@@ -133,9 +148,9 @@ func (v *viewer) moveGrab(x, y float64, vp fr.Viewport, twist bool) {
 		if !ok {
 			return
 		}
-		s.SolveLimb(v.joints, pose, v.activeLimits(), *g.limb, v.restPos(hit.add(g.offset)), true)
+		s.SolveLimb(v.joints, pose, v.activeLimits(), *g.limb, v.restPos(hit.add(g.offset)).Sub(v.place), true)
 	case twist:
-		heads, tails := s.BoneEnds(v.joints, s.Solve(v.joints, pose))
+		heads, tails := s.BoneEnds(v.joints, v.solve(pose))
 		axis := tails[g.bone].Sub(heads[g.bone])
 		s.Rotate(v.joints, pose, g.bone, axis, (x-g.lastX)*0.01/v.devScale)
 		v.activeLimits().Clamp(pose, g.bone)
@@ -221,7 +236,7 @@ func (v *viewer) updateBones() error {
 	s := v.model.Skeleton
 	g := v.jig.xf // the swinging tissue's bones
 	if g == nil {
-		g = s.Solve(v.joints, v.pose)
+		g = v.solve(v.pose)
 	}
 	heads, tails := s.BoneEnds(v.joints, g)
 	var all, sel []byte

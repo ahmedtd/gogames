@@ -1,0 +1,778 @@
+package main
+
+// The Animate mode (docs/animation.md): keys on a timeline, the poses
+// between them sampled from lib/anim's curves, and playback.
+//
+// Edits are always at the playhead. Posing the body there (the joint
+// sliders, dragging bones, the place sliders) changes the key at the
+// playhead, or makes one: a key keys the groups of the bones it was
+// given, so an edit to a bone of another group adds that group to it,
+// with the rest of the group as it was shown. The key's diamond on the
+// timeline moves the playhead to it, drags to retime it, and a right
+// click deletes it.
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"math"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/ahmedtd/gogames/lib/anim"
+	"github.com/ahmedtd/gogames/lib/imui"
+	mh "github.com/ahmedtd/gogames/lib/makehuman"
+	"github.com/gogpu/gogpu/input"
+)
+
+const (
+	defaultAnimDir = "data/animations"
+	newAnimFrames  = 60
+	maxAnimFrames  = 1800
+	animUndo       = 200
+)
+
+// animState is the Animate mode's state.
+type animState struct {
+	doc  *anim.Animation // nil until the mode is first opened
+	path string          // its file; "" until saved
+	clip *anim.Clip
+	// frame is the playhead; whole while not playing.
+	frame   float64
+	playing bool
+	loop    bool
+	speed   float64
+	// shown is the doc and frame the shown pose was sampled for: the
+	// pose is resampled when either changes. sampled is that pose and
+	// place, to tell what an edit changed.
+	gen, shownGen int
+	shownFrame    float64
+	sampled       mh.Pose
+	sampledPlace  mh.V3
+	// undo holds the animation before each edit; editing is set while a
+	// gesture's edits run together into one step.
+	undo, redo []*anim.Animation
+	editing    bool
+	modified   bool
+	// The timeline: the key being dragged (-1 none), and scrubbing.
+	drag      int
+	scrubbing bool
+	// The file browser.
+	browsing bool
+	dir      string
+	pathText string
+	confirm  string // the action awaiting "discard changes?"
+	msg      string
+	// load is a file to open when the mode starts (-anim).
+	load string
+}
+
+// animating reports whether the Animate mode drives the pose.
+func (v *viewer) animating() bool { return v.panel.mode == modeAnimate && v.anim.doc != nil }
+
+// openAnimate starts the mode: a new animation the first time, keyed at
+// frame 0 with the pose shown.
+func (v *viewer) openAnimate() {
+	a := &v.anim
+	if a.speed == 0 {
+		a.speed, a.loop, a.drag = 1, true, -1
+	}
+	if a.dir == "" {
+		a.dir = defaultAnimDir
+	}
+	if a.doc == nil && a.load != "" {
+		frame := a.frame
+		v.loadAnimation(a.load)
+		a.frame, a.load = frame, ""
+	}
+	if a.doc == nil {
+		v.newAnimation()
+	}
+	a.shownGen = -1 // show the playhead's pose
+}
+
+// closeAnimate leaves the mode: the pose shown stays, at rest's place.
+func (v *viewer) closeAnimate() {
+	v.anim.playing = false
+	if v.place != (mh.V3{}) {
+		v.place = mh.V3{}
+		v.requestMorph()
+	}
+}
+
+// newAnimation replaces the animation with a new one, keyed at frame 0
+// with the body's pose.
+func (v *viewer) newAnimation() {
+	a := &v.anim
+	doc := anim.New("untitled", newAnimFrames)
+	if v.limits != nil {
+		doc.Insert(anim.KeyFrom(v.model.Skeleton, v.limits, 0, anim.Groups, v.pose, v.place))
+	}
+	a.doc, a.path, a.frame, a.playing = doc, "", 0, false
+	a.undo, a.redo, a.modified, a.msg = nil, nil, false, ""
+	a.gen++
+}
+
+// loadAnimation opens an animation file.
+func (v *viewer) loadAnimation(path string) {
+	a := &v.anim
+	doc, err := anim.Load(path, v.model.Skeleton, v.limits)
+	if err != nil {
+		a.msg = err.Error()
+		return
+	}
+	a.doc, a.path, a.frame, a.playing = doc, path, 0, false
+	a.undo, a.redo, a.modified, a.msg = nil, nil, false, "loaded "+path
+	a.browsing = false
+	a.gen++
+}
+
+// saveAnimation writes the animation to path, making its folder.
+func (v *viewer) saveAnimation(path string) {
+	a := &v.anim
+	if !strings.HasSuffix(path, anim.Ext) {
+		path += anim.Ext
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		a.msg = "save failed: " + err.Error()
+		return
+	}
+	if err := a.doc.Save(path); err != nil {
+		a.msg = "save failed: " + err.Error()
+		return
+	}
+	a.path, a.modified, a.msg = path, false, "saved "+path
+}
+
+// stepAnim advances playback and shows the playhead's pose when it or
+// the animation changed.
+func (v *viewer) stepAnim(dt float64, mouseDown bool) {
+	a := &v.anim
+	if v.panel.mode != modeAnimate || v.limits == nil || v.joints == nil {
+		return
+	}
+	if a.doc == nil {
+		v.openAnimate() // started in the mode
+	}
+	if !mouseDown {
+		a.editing = false
+	}
+	last := float64(a.doc.Frames - 1)
+	if a.playing {
+		a.frame += dt * a.doc.Rate * a.speed
+		if a.frame > last {
+			if a.loop && last > 0 {
+				a.frame = math.Mod(a.frame, last+1)
+			} else {
+				a.frame, a.playing = last, false
+			}
+		}
+	}
+	if !a.playing {
+		a.frame = min(max(math.Round(a.frame), 0), last)
+	}
+	if a.shownGen == a.gen && a.shownFrame == a.frame {
+		return
+	}
+	if a.shownGen != a.gen || a.clip == nil {
+		a.clip = anim.Bind(a.doc, v.model.Skeleton, v.limits)
+	}
+	pose, root := a.clip.Sample(a.frame)
+	a.shownGen, a.shownFrame = a.gen, a.frame
+	a.sampled, a.sampledPlace = pose, mh.V3(root.Pos)
+	v.pose, v.place = maps2(pose), mh.V3(root.Pos)
+	v.requestMorph()
+}
+
+// animEdited follows an edit of the pose (or place) shown at the
+// playhead into the animation: the key there takes the groups of the
+// bones that changed, or a key is made there for them.
+func (v *viewer) animEdited() {
+	a := &v.anim
+	if a.playing {
+		a.playing = false
+	}
+	s := v.model.Skeleton
+	var changed []string
+	add := func(b int) {
+		if g := anim.GroupOf(s, v.limits, b); g != "" && !slices.Contains(changed, g) {
+			changed = append(changed, g)
+		}
+	}
+	for b := range s.Bones {
+		m, ok := v.pose[b]
+		n, ok2 := a.sampled[b]
+		if !ok {
+			m = mh.Identity3()
+		}
+		if !ok2 {
+			n = mh.Identity3()
+		}
+		if m != n {
+			add(b)
+		}
+	}
+	if v.place != a.sampledPlace {
+		add(rootBone(s))
+	}
+	if len(changed) == 0 {
+		return
+	}
+	frame := int(math.Round(a.frame))
+	groups := changed
+	var motion anim.Motion
+	if i := a.doc.KeyAt(frame); i >= 0 {
+		motion = a.doc.Keys[i].Motion
+		groups = slices.Clone(a.doc.Keys[i].Groups)
+		for _, g := range changed {
+			if !slices.Contains(groups, g) {
+				groups = append(groups, g)
+			}
+		}
+	}
+	v.animEdit(func(doc *anim.Animation) {
+		k := anim.KeyFrom(s, v.limits, frame, groups, v.pose, v.place)
+		k.Motion = motion
+		doc.Insert(k)
+	})
+	// What is shown is what was keyed: no resample.
+	a.shownGen, a.sampled, a.sampledPlace = a.gen, maps2(v.pose), v.place
+	a.clip = anim.Bind(a.doc, s, v.limits)
+}
+
+// animEdit applies an edit to the animation, as an undo step (one with
+// the edits before it in the same gesture).
+func (v *viewer) animEdit(edit func(*anim.Animation)) {
+	a := &v.anim
+	if !a.editing {
+		a.undo = append(a.undo, a.doc.Clone())
+		if len(a.undo) > animUndo {
+			a.undo = a.undo[1:]
+		}
+		a.redo = nil
+		a.editing = true
+	}
+	edit(a.doc)
+	a.modified = true
+	a.gen++
+}
+
+// animUndoEdit undoes the last edit (redo: redoes the last undone).
+func (v *viewer) animUndoEdit(redo bool) {
+	a := &v.anim
+	from, to := &a.undo, &a.redo
+	if redo {
+		from, to = to, from
+	}
+	if len(*from) == 0 {
+		a.msg = "nothing to " + map[bool]string{false: "undo", true: "redo"}[redo]
+		return
+	}
+	*to = append(*to, a.doc)
+	a.doc = (*from)[len(*from)-1]
+	*from = (*from)[:len(*from)-1]
+	a.modified, a.editing, a.msg = true, false, ""
+	a.gen++
+}
+
+// rootBone is the skeleton's root.
+func rootBone(s *mh.Skeleton) int {
+	for b, bone := range s.Bones {
+		if bone.Parent < 0 {
+			return b
+		}
+	}
+	return 0
+}
+
+// animKeys handles the Animate mode's keys. It reports whether it used
+// the key pressed.
+func (v *viewer) animKeys(kb *input.KeyboardState) bool {
+	a := &v.anim
+	ctrl := kb.Modifier(input.ModControl)
+	switch {
+	case ctrl && kb.JustPressed(input.KeyZ) && kb.Modifier(input.ModShift), ctrl && kb.JustPressed(input.KeyY):
+		v.animUndoEdit(true)
+	case ctrl && kb.JustPressed(input.KeyZ):
+		v.animUndoEdit(false)
+	case ctrl && kb.JustPressed(input.KeyS):
+		v.saveAnimation(v.animSavePath())
+	case kb.JustPressed(input.KeyLeft):
+		a.playing = false
+		a.frame = max(math.Round(a.frame)-1, 0)
+	case kb.JustPressed(input.KeyRight):
+		a.playing = false
+		a.frame = min(math.Round(a.frame)+1, float64(a.doc.Frames-1))
+	case kb.JustPressed(input.KeyEnter):
+		a.playing = !a.playing
+	default:
+		return false
+	}
+	return true
+}
+
+// animSavePath is where Save writes: the file, or one named for the
+// animation in the browser's folder.
+func (v *viewer) animSavePath() string {
+	a := &v.anim
+	if a.path != "" {
+		return a.path
+	}
+	name := strings.Map(func(r rune) rune {
+		if r == '/' || r == '\\' || r == ' ' {
+			return '-'
+		}
+		return r
+	}, a.doc.Name)
+	return filepath.Join(a.dir, name+anim.Ext)
+}
+
+// animateMode is the Animate mode's panel.
+func (v *viewer) animateMode(ui *imui.Context) {
+	a := &v.anim
+	if a.doc == nil {
+		ui.TextDisabled("Waiting for the body")
+		return
+	}
+	doc := a.doc
+	v.animFile(ui)
+
+	ui.SeparatorText("Timeline")
+	frames := float64(doc.Frames)
+	if ui.Slider("Length", &frames, 2, maxAnimFrames, imui.SliderOpts{
+		Default: newAnimFrames, Snap: 1, Reset: newAnimFrames,
+		Format: func(x float64) string { return fmt.Sprintf("%.0f", x) },
+	}) {
+		n := int(frames)
+		if last := len(doc.Keys); last > 0 {
+			n = max(n, doc.Keys[last-1].Frame+1) // keys stay
+		}
+		if n != doc.Frames {
+			v.animEdit(func(d *anim.Animation) { d.Frames = n })
+		}
+	}
+	ui.SetItemTooltip(fmt.Sprintf("In frames, at %g a second; not shorter than the last key", doc.Rate))
+	label := "Play"
+	if a.playing {
+		label = "Pause"
+	}
+	if ui.Button(label + "##anim") {
+		a.playing = !a.playing
+		if a.playing && !a.loop && a.frame >= float64(doc.Frames-1) {
+			a.frame = 0
+		}
+	}
+	ui.SetItemTooltip("Enter; Left and Right step a frame")
+	ui.SameLine()
+	ui.Checkbox("Repeat", &a.loop)
+	ui.SetItemTooltip("Play again from the start at the end")
+	ui.SameLine()
+	loops := doc.Loops
+	if ui.Checkbox("Loops", &loops) {
+		v.animEdit(func(d *anim.Animation) { d.Loops = loops })
+		a.editing = false
+	}
+	ui.SetItemTooltip("A cycle (a walk, an idle): the last frame runs on into the first, smoothly")
+	ui.Slider("Speed", &a.speed, 0.1, 2, imui.SliderOpts{
+		Default: 1, Snap: 0.05, Reset: 1,
+		Format: func(x float64) string { return fmt.Sprintf("%.2f×", x) },
+		Bright: a.speed != 1,
+	})
+	ui.TextDisabled(fmt.Sprintf("Frame %.0f of %d, %.2fs; %d keys", math.Floor(a.frame), doc.Frames, a.frame/doc.Rate, len(doc.Keys)))
+	if ui.Button("< Key") {
+		v.seekKey(-1)
+	}
+	ui.SameLine()
+	if ui.Button("Key >") {
+		v.seekKey(1)
+	}
+	ui.SameLine()
+	if ui.Button("Undo##anim") {
+		v.animUndoEdit(false)
+	}
+	ui.SetItemTooltip("Ctrl+Z")
+	ui.SameLine()
+	if ui.Button("Redo##anim") {
+		v.animUndoEdit(true)
+	}
+	ui.SetItemTooltip("Ctrl+Shift+Z or Ctrl+Y")
+
+	v.animKey(ui)
+	v.animPlace(ui)
+
+	ui.SeparatorText("Pose")
+	limits := v.useLimits
+	if ui.Checkbox("Joint limits", &limits) {
+		v.setLimits(limits)
+	}
+	ui.SetItemTooltip("L: keep the joints in their range of motion")
+	bones := v.showBones
+	if ui.Checkbox("Show bones", &bones) {
+		v.setShowBones(bones)
+	}
+	ui.SetItemTooltip("B: drag a bone in the view to pose it; a hand or foot moves its whole limb")
+	v.skeletonTree(ui)
+}
+
+// animFile is the file controls: the name, New, Load and Save.
+func (v *viewer) animFile(ui *imui.Context) {
+	a := &v.anim
+	name := a.doc.Name
+	if ui.InputText("Name##anim", &name) && name != a.doc.Name {
+		v.animEdit(func(d *anim.Animation) { d.Name = name })
+	}
+	file := a.path
+	if file == "" {
+		file = "not saved"
+	}
+	if a.modified {
+		file += ", modified"
+	}
+	ui.TextDisabled(file)
+	confirmed := func(action string) bool {
+		if !a.modified || a.confirm == action {
+			a.confirm = ""
+			return true
+		}
+		a.confirm = action
+		return false
+	}
+	newLabel := "New##anim"
+	if a.confirm == "new" {
+		newLabel = "Discard changes?##new"
+	}
+	if ui.Button(newLabel) && confirmed("new") {
+		v.newAnimation()
+	}
+	ui.SetItemTooltip("A new animation, keyed at frame 0 with the pose shown")
+	ui.SameLine()
+	if ui.Button("Load...##anim") {
+		a.browsing = !a.browsing
+	}
+	ui.SameLine()
+	if ui.Button("Save##anim") {
+		v.saveAnimation(v.animSavePath())
+	}
+	ui.SetItemTooltip("Ctrl+S, to " + v.animSavePath())
+	if a.browsing {
+		v.animBrowser(ui, confirmed)
+	}
+	if a.msg != "" {
+		ui.TextWrappedColored(ui.Style.Colors.TextDim, a.msg)
+	}
+}
+
+// animBrowser lists a folder's animations to load, and takes a path to
+// save or load.
+func (v *viewer) animBrowser(ui *imui.Context, confirmed func(string) bool) {
+	a := &v.anim
+	ents, err := os.ReadDir(a.dir)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		ui.TextWrappedColored(ui.Style.Colors.TextDim, err.Error())
+	}
+	ui.TextWrappedColored(ui.Style.Colors.TextDim, "In "+a.dir+":")
+	if ui.TreeNode("..##animbrowse", imui.TreeOpts{Leaf: true, Select: true}).Clicked {
+		a.dir = filepath.Dir(a.dir)
+	}
+	for _, d := range ents {
+		name := d.Name()
+		if d.IsDir() {
+			name += "/"
+		} else if !strings.HasSuffix(name, anim.Ext) {
+			continue
+		}
+		path := filepath.Join(a.dir, d.Name())
+		label := name + "##animbrowse"
+		if a.confirm == "load "+path {
+			label = name + ": discard changes?##animbrowse"
+		}
+		if ui.TreeNode(label, imui.TreeOpts{Leaf: true, Select: true, Dim: d.IsDir(), Selected: path == a.path}).Clicked {
+			if d.IsDir() {
+				a.dir = path
+			} else if confirmed("load " + path) {
+				v.loadAnimation(path)
+			}
+		}
+	}
+	ui.InputText("Path##animbrowse", &a.pathText)
+	ui.SetItemTooltip("A file to load, or to save to")
+	if ui.Button("Load path") && a.pathText != "" && confirmed("load "+a.pathText) {
+		v.loadAnimation(a.pathText)
+	}
+	ui.SameLine()
+	if ui.Button("Save to path") && a.pathText != "" {
+		v.saveAnimation(a.pathText)
+	}
+}
+
+// seekKey moves the playhead to the next key in direction dir.
+func (v *viewer) seekKey(dir int) {
+	a := &v.anim
+	a.playing = false
+	f := int(math.Round(a.frame))
+	keys := a.doc.Keys
+	if dir < 0 {
+		for i := len(keys) - 1; i >= 0; i-- {
+			if keys[i].Frame < f {
+				a.frame = float64(keys[i].Frame)
+				return
+			}
+		}
+		return
+	}
+	for _, k := range keys {
+		if k.Frame > f {
+			a.frame = float64(k.Frame)
+			return
+		}
+	}
+}
+
+// animKey is the key at the playhead: its groups, or a button to key
+// there.
+func (v *viewer) animKey(ui *imui.Context) {
+	a := &v.anim
+	frame := int(math.Round(a.frame))
+	i := -1
+	if !a.playing {
+		i = a.doc.KeyAt(frame)
+	}
+	if i < 0 {
+		ui.SeparatorText("No key here")
+		if a.playing {
+			return
+		}
+		if ui.Button("Key here") {
+			s := v.model.Skeleton
+			v.animEdit(func(d *anim.Animation) {
+				d.Insert(anim.KeyFrom(s, v.limits, frame, anim.Groups, v.pose, v.place))
+			})
+			a.shownGen = a.gen
+		}
+		ui.SetItemTooltip("Key the whole body as shown; posing it here keys just the groups posed")
+		return
+	}
+	k := a.doc.Keys[i]
+	ui.SeparatorText(fmt.Sprintf("Key at frame %d", k.Frame))
+	ui.BeginFlow()
+	for _, g := range anim.Groups {
+		on := slices.Contains(k.Groups, g)
+		if ui.Checkbox(g+"##keygroup", &on) {
+			groups := slices.DeleteFunc(slices.Clone(k.Groups), func(x string) bool { return x == g })
+			if on {
+				groups = append(groups, g)
+			}
+			s := v.model.Skeleton
+			v.animEdit(func(d *anim.Animation) {
+				// The pose shown is the key's for the groups it kept; a
+				// group added takes the pose shown.
+				nk := anim.KeyFrom(s, v.limits, frame, groups, v.pose, v.place)
+				nk.Motion = k.Motion
+				d.Keys[i] = nk
+			})
+		}
+	}
+	ui.EndFlow()
+	ui.SetItemTooltip("The bone groups this key sets; the others move on their own keys through it")
+	names := make([]string, len(anim.Motions))
+	for j, m := range anim.Motions {
+		names[j] = m.Name()
+	}
+	sel := slices.Index(anim.Motions, k.Motion)
+	if ui.Combo("Motion##key", &sel, names) && anim.Motions[sel] != k.Motion {
+		m := anim.Motions[sel]
+		v.animEdit(func(d *anim.Animation) { d.Keys[i].Motion = m })
+		a.editing = false
+	}
+	ui.SetItemTooltip("How the body moves through the key. Auto: on through it, but a joint that turns back here stops at it. Pass: on through it, even turning back (a pose mid-swing). Stop: the joints this key sets come to rest; two Stop keys with one pose hold it")
+	if ui.Button("Delete key") {
+		v.animEdit(func(d *anim.Animation) { d.Keys = slices.Delete(d.Keys, i, i+1) })
+	}
+	ui.SetItemTooltip("A right click on its diamond does too")
+}
+
+// animPlace is the body's place at the playhead, as sliders.
+func (v *viewer) animPlace(ui *imui.Context) {
+	if v.anim.playing {
+		return
+	}
+	ui.SeparatorText("Place")
+	s := v.model.Skeleton
+	rb := rootBone(s)
+	var r anim.Root
+	r.Pos = v.place
+	if m, ok := v.pose[rb]; ok {
+		r.SetRotation(m)
+	}
+	changed := false
+	metres := func(label string, x *float64, tip string) {
+		if ui.Slider(label+"##place", x, -5, 5, imui.SliderOpts{
+			Default: 0, Snap: 0.001, Reset: 0,
+			Format: func(x float64) string { return fmt.Sprintf("%.3f m", math.Round(x*1000)/1000+0) },
+			Bright: *x != 0,
+		}) {
+			changed = true
+		}
+		ui.SetItemTooltip(tip)
+	}
+	degrees := func(label string, x *float64, lo, hi float64, tip string) {
+		if ui.Slider(label+"##place", x, lo, hi, imui.SliderOpts{
+			Default: 0, Snap: 0.1, Reset: 0,
+			Format: func(x float64) string { return fmt.Sprintf("%.1f°", math.Round(x*10)/10+0) },
+			Bright: math.Abs(*x) > 0.05,
+		}) {
+			changed = true
+		}
+		ui.SetItemTooltip(tip)
+	}
+	metres("Left", &r.Pos[0], "The body's offset to its left, as it faces at rest")
+	metres("Up", &r.Pos[1], "The body's offset up")
+	metres("Forward", &r.Pos[2], "The body's offset forward, as it faces at rest")
+	degrees("Heading", &r.Heading, -180, 180, "Turns the body to its left")
+	degrees("Pitch", &r.Pitch, -90, 90, "Leans the body forward")
+	degrees("Roll", &r.Roll, -180, 180, "Leans the body to its left")
+	if changed {
+		pose := maps2(v.pose)
+		if r.Heading == 0 && r.Pitch == 0 && r.Roll == 0 {
+			delete(pose, rb)
+		} else {
+			pose[rb] = r.Rotation()
+		}
+		v.place = r.Pos
+		v.setPose(pose)
+	}
+}
+
+// Timeline geometry, at scale 1.
+const (
+	timelineHeight = 64
+	timelinePad    = 14 // either side of the frames
+)
+
+// timelineHeightPx is the timeline's height on screen, or 0 outside the
+// Animate mode.
+func (v *viewer) timelineHeightPx() int {
+	if v.panel.mode != modeAnimate || v.anim.doc == nil {
+		return 0
+	}
+	return int(v.ui.Px(timelineHeight))
+}
+
+// timeline draws the timeline in r and handles the pointer over it.
+func (v *viewer) timeline(ui *imui.Context, r imui.Rect) {
+	a := &v.anim
+	doc := a.doc
+	ui.Begin("##timeline", r, 0)
+	defer ui.End()
+	cv := ui.Canvas("##timelinecanvas", 0, r.H()-2*ui.Px(ui.Style.WindowPadding))
+	dl := ui.DrawList()
+	cols := ui.Style.Colors
+	pad := ui.Px(timelinePad)
+	x0, x1 := cv.Rect.X0+pad, cv.Rect.X1-pad
+	last := float64(max(doc.Frames-1, 1))
+	xOf := func(f float64) float32 { return x0 + float32(f/last)*(x1-x0) }
+	frameAt := func(x float32) float64 {
+		return min(max(math.Round(float64((x-x0)/(x1-x0))*last), 0), float64(doc.Frames-1))
+	}
+	font := ui.Font()
+	lh := ui.LineHeight()
+	rulerY := cv.Rect.Y0 + lh + ui.Px(2)
+	keyY := rulerY + (cv.Rect.Y1-rulerY)/2
+
+	// The ruler: a tick a frame where they fit, labelled in steps.
+	dl.Line(x0, rulerY, x1, rulerY, ui.Px(1), cols.Separator)
+	px := (x1 - x0) / float32(last)
+	step := 1
+	for _, s := range []int{1, 2, 5, 10, 15, 30, 60, 150, 300, 600} {
+		step = s
+		if float32(s)*px >= ui.TextWidth("0000")+ui.Px(6) {
+			break
+		}
+	}
+	for f := 0; f < doc.Frames; f++ {
+		x := xOf(float64(f))
+		switch {
+		case f%step == 0:
+			dl.Line(x, rulerY-ui.Px(5), x, rulerY, ui.Px(1), cols.TextDim)
+			lbl := fmt.Sprint(f)
+			if f > 0 && f%int(doc.Rate) == 0 {
+				lbl = fmt.Sprintf("%gs", float64(f)/doc.Rate)
+			}
+			dl.Text(x-ui.TextWidth(lbl)/2, cv.Rect.Y0+float32(font.Ascent), lbl, cols.TextDim)
+		case px >= ui.Px(4):
+			dl.Line(x, rulerY-ui.Px(2), x, rulerY, ui.Px(1), cols.Separator)
+		}
+	}
+
+	// The keys: diamonds, a whole-body key larger.
+	frame := int(math.Round(a.frame))
+	hit := -1
+	ds := ui.Px(6)
+	for i, k := range doc.Keys {
+		x := xOf(float64(k.Frame))
+		d := ds
+		if len(k.Groups) < len(anim.Groups) {
+			d = ds * 0.75
+		}
+		col := cols.Knob
+		if k.Frame == frame && !a.playing {
+			col = cols.Check
+		}
+		// Auto a diamond, Pass a circle, Stop a square.
+		switch k.Motion {
+		case anim.MotionPass:
+			dl.CircleFilled(x, keyY, d*0.85, col)
+		case anim.MotionStop:
+			e := d * 0.75
+			dl.RectFilled(imui.Rect{X0: x - e, Y0: keyY - e, X1: x + e, Y1: keyY + e}, col)
+		default:
+			dl.Triangle(x, keyY-d, x+d, keyY, x-d, keyY, col)
+			dl.Triangle(x-d, keyY, x+d, keyY, x, keyY+d, col)
+		}
+		if cv.Hover && math.Abs(float64(cv.MouseX-x)) <= float64(ds) && math.Abs(float64(cv.MouseY-keyY)) <= float64(ds)*1.5 {
+			hit = i
+		}
+	}
+
+	// The playhead.
+	hx := xOf(a.frame)
+	dl.Line(hx, cv.Rect.Y0, hx, cv.Rect.Y1, ui.Px(1.5), cols.Fill)
+
+	// The pointer.
+	switch {
+	case cv.Pressed[imui.MouseRight] && hit >= 0:
+		v.animEdit(func(d *anim.Animation) { d.Keys = slices.Delete(d.Keys, hit, hit+1) })
+		a.editing = false
+		hit = -1
+	case cv.Pressed[imui.MouseLeft]:
+		a.playing = false
+		if hit >= 0 {
+			a.drag = hit
+			a.frame = float64(doc.Keys[hit].Frame)
+		} else {
+			a.scrubbing = true
+			a.frame = frameAt(cv.MouseX)
+		}
+	case cv.Held && a.drag >= 0 && a.drag < len(doc.Keys):
+		if f := int(frameAt(cv.MouseX)); f != doc.Keys[a.drag].Frame {
+			i := a.drag
+			v.animEdit(func(d *anim.Animation) { d.Retime(i, f) })
+			a.frame = float64(doc.Keys[i].Frame)
+		}
+	case cv.Held && a.scrubbing:
+		a.frame = frameAt(cv.MouseX)
+	case !cv.Held:
+		a.drag, a.scrubbing = -1, false
+	}
+	if hit >= 0 && !cv.Held {
+		k := doc.Keys[hit]
+		ui.SetItemTooltip(fmt.Sprintf("Key at frame %d (%s): %s. Drag to retime, right-click to delete", k.Frame, k.Motion.Name(), strings.Join(k.Groups, ", ")))
+	}
+}
+
+// anyButton reports whether a mouse button is held.
+func anyButton(ms *input.MouseState) bool {
+	return ms.Pressed(input.MouseButtonLeft) || ms.Pressed(input.MouseButtonRight) || ms.Pressed(input.MouseButtonMiddle)
+}

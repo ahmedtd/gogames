@@ -61,7 +61,7 @@ type compileResult struct {
 func (v *viewer) layout(fbW, fbH int) (vp fr.Viewport, uvX, uvW int) {
 	w := fbW - v.panelW
 	if !v.con.on || v.con.ed == nil {
-		return fr.Viewport{W: float32(w), H: float32(fbH)}, w, 0
+		return fr.Viewport{W: float32(w), H: float32(fbH - v.timelineHeightPx())}, w, 0
 	}
 	left := w * 2 / 5
 	return fr.Viewport{W: float32(left), H: float32(fbH)}, left, w - left
@@ -639,11 +639,11 @@ func (v *viewer) changeMode(from, to viewMode) {
 	if from != modeGarment {
 		v.lastMode = from
 	}
-	if to == modePose && !v.showBones {
+	if (to == modePose || to == modeAnimate) && !v.showBones {
 		v.setShowBones(true)
 		v.bonesForPose = true
 	}
-	if from == modePose && v.bonesForPose {
+	if (from == modePose || from == modeAnimate) && to != modePose && to != modeAnimate && v.bonesForPose {
 		v.setShowBones(false)
 		v.bonesForPose = false
 	}
@@ -653,6 +653,12 @@ func (v *viewer) changeMode(from, to viewMode) {
 	}
 	if from == modeGarment {
 		v.con.on = false
+	}
+	if from == modeAnimate {
+		v.closeAnimate()
+	}
+	if to == modeAnimate {
+		v.openAnimate()
 	}
 }
 

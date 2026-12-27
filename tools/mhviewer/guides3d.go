@@ -64,7 +64,7 @@ func (v *viewer) updateGuides() error {
 	skel := v.model.Skeleton
 	var xf []mh.Affine
 	if v.rag == nil {
-		xf = skel.Solve(v.joints, v.pose)
+		xf = v.solve(v.pose)
 	}
 	at := func(p clothing.SurfacePoint) v3 {
 		t := s.Tris[p.Tri]

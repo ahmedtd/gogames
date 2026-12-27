@@ -108,6 +108,19 @@ Solved on the ragdoll's 16 parts, not on all of the rig's bones:
   joint's motion is then a curve through the keys that set it, as each
   channel is in an animation package: an arm keyed at frames 0 and 30
   and a leg keyed at 0, 10, 20 and 30 move on their own schedules.
+- **A key's motion**: a key is a pose to pass through, not a pose to
+  stop in. Auto (the default) keeps the joints moving through it, but a
+  joint that turns back there stops at it, so the keyed pose is the
+  extreme of its move and never overshot. Pass keeps every joint moving,
+  a joint turning back going on a little past the pose first: a pose
+  mid-swing, say in a sword stroke. Stop brings the joints the key sets
+  to rest there; two Stop keys with one pose hold it. In the solve (step
+  3) Auto and Pass keys fix only the pose, and the solve chooses the
+  speed through it; a Stop key also fixes the speed at zero.
+- **Loops**: an animation may be a cycle (a walk, an idle), its last
+  frame running on into its first with the curves joined smoothly
+  across the seam. A cycle that travels comes back to its start: carrying
+  the place on from one cycle to the next is the game player's (step 5).
 - **Keys are soft.** A key pulls the body to its pose strongly, not
   absolutely: where hitting it exactly would take more than the body
   can do, the solve misses it a little. Each key has a stiffness
@@ -193,8 +206,9 @@ the ragdoll and its drives exist already.
 `.anim` files, JSON with a version like the garments' (format changes
 bump it; no back-compatibility), in `data/animations`:
 
-- the rate, the length in frames, and a name;
-- the keys: each a frame, the bone groups it keys, its stiffness, the
+- the rate, the length in frames, a name, and whether it loops;
+- the keys: each a frame, the bone groups it keys, its motion (Auto,
+  Pass, Stop), its stiffness, the
   root's position and heading, and joint angles (A, B, twist in
   degrees) by bone name, as the presets are;
 - the contacts: per foot and hand, its planted spans;
@@ -245,7 +259,18 @@ between frames, and between two animations.
 
 ## State
 
-- [ ] Keys and the timeline
+- [x] Keys and the timeline. `lib/anim` has the format, the bone
+  groups (root, torso, head, and each side's arm, hand and leg; the
+  face, toes and soft tissue have no joint frame and aren't keyed) and
+  the curves: cubic Hermite per joint angle through the keys that set
+  it, with Catmull-Rom tangents clamped so a key is its channel's
+  extreme (no overshoot), flat at the ends, held outside the keys, and
+  clamped to the joint limits; a key's motion (Auto, Pass, Stop) and
+  the animation's Loops shape the curves. The root's place is offset, heading,
+  pitch and roll, curved likewise. The viewer's Animate mode edits at
+  the playhead (posing makes or extends the key there), with the
+  timeline, playback, files and undo; `data/animations/wave.anim` is an
+  example.
 - [ ] Plausibility
 - [ ] The solve
 - [ ] Contacts and flight

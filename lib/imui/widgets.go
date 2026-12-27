@@ -240,3 +240,41 @@ func (c *Context) Image(tex TextureID, w, h, u0, v0, u1, v1 float32) {
 	r := c.place(w, h)
 	c.dl.Image(tex, r, u0, v0, u1, v1, color.RGBA{255, 255, 255, 255})
 }
+
+// Canvas is an area laid out by Context.Canvas, to draw on and point at.
+type Canvas struct {
+	ID   ID
+	Rect Rect
+	// Hover: the pointer is over it.
+	Hover bool
+	// Held: the left button went down over it and is still down,
+	// wherever the pointer has gone since.
+	Held bool
+	// Pressed: a button went down over it this frame (MouseLeft and so
+	// on).
+	Pressed [3]bool
+	// Released: the left button came up this frame, ending a hold.
+	Released bool
+	// MouseX and MouseY are the pointer's position.
+	MouseX, MouseY float32
+}
+
+// Canvas lays out a w by h area (w <= 0: the rest of the row) that the
+// caller draws on and reads the pointer over, for a widget of its own.
+// A left press on it holds it, as a slider is held, so a drag goes on
+// off its edge.
+func (c *Context) Canvas(label string, w, h float32) Canvas {
+	id := c.GetID(label)
+	if w <= 0 {
+		w = c.avail()
+	}
+	r := c.place(w, h)
+	c.item(id, label, r)
+	was := c.active == id
+	hover, held, _ := c.press(id, r)
+	cv := Canvas{ID: id, Rect: r, Hover: hover, Held: held, Released: was && !held, MouseX: c.in.MouseX, MouseY: c.in.MouseY}
+	if hover {
+		cv.Pressed = c.pressed
+	}
+	return cv
+}

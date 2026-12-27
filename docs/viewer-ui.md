@@ -6,7 +6,7 @@ state; open items are at the end.
 
 ## Layout
 
-The tool panel at the right has four mode buttons at its top, a short
+The tool panel at the right has five mode buttons at its top, a short
 status line under them, and the mode's content below, scrolling.
 
 - **BodyParams.** The preset (female, male) and Reset sliders, then a
@@ -31,6 +31,17 @@ status line under them, and the mode's content below, scrolling.
   garment's file and name, undo, redo, save, mirror and fit buttons, the
   tool palette (on a drape's panel, only its tools), the current tool's
   settings, and its help. The editor's messages are in the status line.
+- **Animate.** Keys on a timeline along the bottom of the 3D view
+  (docs/animation.md): the animation's file (New, Load..., Save), its
+  length, play, repeat, Loops (a cycle) and speed, stepping between
+  keys, undo and redo; the key at the playhead (the bone groups it keys,
+  its motion, delete) or Key here;
+  the body's place (offset, heading, pitch, roll); and the Pose mode's
+  joint limits, bones and skeleton tree. Posing the body edits the key at
+  the playhead, or makes one there keying just the groups posed. On the
+  timeline a click moves the playhead, a key (a diamond for Auto, a
+  circle for Pass, a square for Stop) drags to retime it, and a right
+  click deletes it.
 
 Loading has no native dialog (no CGO): Load... opens a file browser in
 the panel, starting in the first loaded garment's folder (or
@@ -47,7 +58,8 @@ Each mode's key help is in a collapsed "Keys" node.
 `-mode` picks the starting mode (was `-tab`). `-construct` starts in the
 Garment mode editing `-edit`: a worn garment (`-garment`) with that path,
 else the file loaded, else a new garment there; without `-edit`, a new
-untitled one. `-uvfocus` and `-panel` imply `-construct`.
+untitled one. `-uvfocus` and `-panel` imply `-construct`. `-anim` starts
+in the Animate mode with an animation, at `-frame`.
 
 ## State
 

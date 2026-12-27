@@ -50,7 +50,7 @@ func (v *viewer) startRagdoll() error {
 	}
 	w := physics.NewWorld()
 	w.Planes = []physics.Plane{{Normal: vec3.T{0, 1, 0}, Offset: v.ground}}
-	g := s.Solve(v.joints, v.pose)
+	g := v.solve(v.pose)
 	if v.hold == "ankles" {
 		g = v.flipped(g)
 	}
@@ -124,10 +124,13 @@ func (v *viewer) boneTransforms() []mh.Affine {
 	if v.jig.xf != nil {
 		return v.jig.xf
 	}
-	if v.rag == nil {
-		return nil
+	if v.rag != nil {
+		return v.rag.xf
 	}
-	return v.rag.xf
+	if v.place != (mh.V3{}) {
+		return v.solve(v.pose)
+	}
+	return nil
 }
 
 // handleRagdollInput grabs and drags parts. It reports whether it used

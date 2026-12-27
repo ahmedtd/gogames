@@ -42,7 +42,7 @@ func (v *viewer) animated() []mh.Affine {
 	if v.rag != nil {
 		return v.rag.xf
 	}
-	g := v.model.Skeleton.Solve(v.joints, v.pose)
+	g := v.solve(v.pose)
 	if v.jig.hop >= 0 {
 		// A bounce: |sin| rises and falls like a ball's flight, with a
 		// sharp landing.

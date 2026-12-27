@@ -231,7 +231,7 @@ func (v *viewer) drapePose() []mh.Affine {
 	if g := v.boneTransforms(); g != nil {
 		return g
 	}
-	return v.model.Skeleton.Solve(v.joints, v.pose)
+	return v.solve(v.pose)
 }
 
 // placeDrapes sets each drape's targets from the body's pose: its top on

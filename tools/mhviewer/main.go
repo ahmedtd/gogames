@@ -62,7 +62,7 @@ func main() {
 	height := flag.Int("height", 900, "window height")
 	var o options
 	flag.StringVar(&o.set, "set", "", "initial modifier values, as id=value,id=value (ids as in the slider JSON, e.g. macrodetails/Age)")
-	flag.StringVar(&o.mode, "mode", "", "initial panel mode: bodyparams, pose, view or garment")
+	flag.StringVar(&o.mode, "mode", "", "initial panel mode: bodyparams, pose, view, garment or animate")
 	flag.Float64Var(&o.yaw, "yaw", 0, "initial camera yaw in degrees (90 shows the body's left side)")
 	flag.Float64Var(&o.pitch, "pitch", 0, "initial camera pitch in degrees, looking down (0: nearly level)")
 	flag.BoolVar(&o.male, "male", false, "start from the male preset")
@@ -85,6 +85,8 @@ func main() {
 	flag.Float64Var(&o.hop, "hop", 0, "hop in place this many seconds, then hold still (for -capture)")
 	flag.StringVar(&o.hold, "hold", "", "with -ragdoll: hang the body by its ankles (ankles) or drag it by its wrists (wrists)")
 	flag.BoolVar(&o.noJiggle, "nojiggle", false, "start with the soft tissue's swing off")
+	flag.StringVar(&o.anim, "anim", "", "start in the Animate mode with this .anim file")
+	flag.Float64Var(&o.frame, "frame", 0, "with -anim: the frame to show")
 	flag.Parse()
 	if err := run(*dataDir, *width, *height, o); err != nil {
 		log.Fatal(err)
@@ -106,6 +108,11 @@ type viewer struct {
 	panelW   int            // the panel's width at the UI's scale
 	vals     mh.Values
 	baseline mh.Values
+
+	// place is the body's offset from where it stands at rest, after
+	// the bones (the Animate mode's root position).
+	place mh.V3
+	anim  animState
 
 	eyes    *mh.Proxy
 	wear    *wardrobe // worn garments
@@ -221,6 +228,8 @@ type options struct {
 	yaw, pitch, uiScale, dist, lookAt, ragdoll, hop float64
 	male, bones, noJiggle, construct, panel         bool
 	hold                                            string
+	anim                                            string
+	frame                                           float64
 }
 
 func run(dataDir string, width, height int, o options) error {
@@ -348,6 +357,7 @@ func run(dataDir string, width, height int, o options) error {
 	v.panel.modeUI[modePose] = v.poseMode
 	v.panel.modeUI[modeView] = v.viewMode
 	v.panel.modeUI[modeGarment] = v.garmentMode
+	v.panel.modeUI[modeAnimate] = v.animateMode
 	v.panel.onMode = v.changeMode
 	if err := parseSettings(v.panel, v.vals, o.set); err != nil {
 		return err
@@ -358,7 +368,7 @@ func run(dataDir string, width, height int, o options) error {
 			return fmt.Errorf("no mode %q; modes are %q", o.mode, modeNames)
 		}
 		v.panel.mode = m
-		if m == modePose && !o.bones {
+		if (m == modePose || m == modeAnimate) && !o.bones {
 			v.showBones = true
 		}
 	}
@@ -382,6 +392,11 @@ func run(dataDir string, width, height int, o options) error {
 		return fmt.Errorf("-hold %q: want ankles or wrists", o.hold)
 	}
 	v.jig.off = o.noJiggle
+	if o.anim != "" {
+		v.panel.mode = modeAnimate
+		v.anim.load, v.anim.frame = o.anim, o.frame
+		v.showBones = true
+	}
 	if o.texture != "" {
 		if v.skinTex, err = figure.LoadImage(o.texture); err != nil {
 			return fmt.Errorf("texture: %w", err)
@@ -560,6 +575,9 @@ func (v *viewer) buildUI(fbW, fbH int, in *input.State) {
 		r := imui.Rect{X0: float32(uvX), Y0: 0, X1: float32(uvX + uvW), Y1: float32(fbH)}
 		v.ui.DrawList().Image(v.con.uvID, r, 0, 0, r.W(), r.H(), color.RGBA{255, 255, 255, 255})
 	}
+	if th := v.timelineHeightPx(); th > 0 {
+		v.timeline(v.ui, imui.Rect{X0: 0, Y0: float32(fbH - th), X1: float32(fbW - v.panelW), Y1: float32(fbH)})
+	}
 	pw := float32(v.panelW)
 	before := copyValues(v.vals)
 	status, keys := v.infoLines()
@@ -679,6 +697,7 @@ func (v *viewer) update(fbW, fbH int, dt float64, in *input.State) (bool, error)
 	if err := v.takePaint(); err != nil {
 		return false, err
 	}
+	v.stepAnim(dt, in != nil && anyButton(in.Mouse()))
 	v.stepRagdoll(dt)
 	v.stepJiggle(dt)
 	if err := v.syncDrapes(); err != nil {
@@ -869,6 +888,9 @@ func (v *viewer) handleInput(in *input.State, scale float32, fbW, fbH int, dt fl
 		return
 	}
 	if constructing && kb.Modifier(input.ModControl) {
+		return
+	}
+	if v.animating() && v.animKeys(kb) {
 		return
 	}
 	switch {
