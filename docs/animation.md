@@ -397,19 +397,28 @@ line: the body's offset and each bone's turn as a quaternion.
   the contacts proposed across it; `Motion.At` goes on by the travel each
   round, and `Player` starts a motion where the last one's rounds
   ended. The viewer's Travel slider (forward, with Loops).
-- [x] A walk, the first of a library (below).
+- [x] A library for walking around (below): walk, run, walk-back,
+  strafes, idles.
 
 ## The library
 
 The stock animations, in `data/animations`, each with a bake for the
-viewer's default woman: starting points for an artist to tune.
+viewer's default woman: starting points for an artist to tune. The
+walking-around ones are made by two generators in `lib/biomech`'s
+gait_test.go (BIOMECH_GAITS set to a directory writes them there), each
+a set of named settings: gaits (walking, running, backwards and
+sideways: the feet placed through the step and the legs reaching them
+by IK) and idles (standing: both feet planted, the pelvis, chest and
+head moved by curves sampled every so many frames). Their tests solve
+each and check it: the floor holds the body up, the keys are met, the
+efforts are plausible and the planted feet don't slip.
 
 - `wave`: a wave of the right hand, by hand.
 - `clean-and-press`: the strength calibration's lift (made by
   `cleanAndPress` in `lib/biomech`, BIOMECH_CLEAN_ANIM).
 - `jump`: a standing jump (`jump`, BIOMECH_JUMP_ANIM).
 - `walk`: a woman's walk cycle with a little swing of the hips, 1.1 m/s
-  (`walkGait` in `lib/biomech`'s gait_test.go, BIOMECH_WALK_ANIM). Eight keys
+  (`walkGait` in `lib/biomech`'s gait_test.go). Eight keys
   a round: each step's contact, down, passing and up poses, looping,
   travelling 1.2 m (two steps) a round in 32 frames. The generator
   places the feet (planted where they strike, rolling from the heel onto
@@ -424,7 +433,7 @@ viewer's default woman: starting points for an artist to tune.
   hardest frame is the calf's push-off, at about 0.6. The feet land about
   20 cm apart, centre to centre, and the arms hang out from the sides
   enough that the hands clear the hips.
-- `run`: a woman's jog at 2.5 m/s (`runGait`, BIOMECH_RUN_ANIM), the
+- `run`: a woman's jog at 2.5 m/s (`runGait`), the
   walk's generator with a running gait: 24 frames and 2 m (two
   strides) a round, a cadence of 150 steps a minute. Each foot is down
   for 9 frames (0.3 s), striking just ahead on the heel, rolling onto
@@ -440,3 +449,30 @@ viewer's default woman: starting points for an artist to tune.
   air), nothing pushes from nowhere on the ground, and the planted feet
   don't slip; the hardest frames are the calves' push-off, near their
   all (0.96).
+- `walk-back`: walking backwards, 0.75 m/s (`walkBackGait`): shorter
+  and slower steps than forwards (two of 0.4 m a round of 32 frames).
+  Each foot reaches back and lands on its toes, rolls back onto the heel
+  as the body goes back over it, and leaves the floor heel last, lifted
+  by the knee; the arms swing less, forward with the leg reaching back.
+  Not the walk played backwards: the weight lands on the toes and the
+  push is off the heel. Worst effort 0.43.
+- `strafe-left` and `strafe-right`: walking sideways (`strafeGait`),
+  0.84 m/s: the hips and chest turned 30° towards the way she goes, the
+  feet 45°, the strides straight to the side, the head facing ahead
+  (the neck and head twisted against the turn). The gait is made in the
+  hips' frame (the stride 60° to their side, the feet 15°) and turned.
+  Stepping across the hips' ahead, the legs cross over every other step,
+  the feet's lines spread 4 cm so the crossing leg passes clear; the
+  hips' side muscles work hardest, at about 0.8.
+- `idle`: standing and breathing, a breath every 4 s (the back
+  straightening and the shoulders lifting a little), the weight a little
+  on the left foot.
+- `idle-shift`: shifting the weight from foot to foot over 8 s, holding
+  on each: the pelvis out over the foot (5 cm), the other hip dropping
+  4° and its knee easing, the shoulders tilting a little against the
+  hips; breathing.
+- `idle-look`: looking about over 6 s: to the left (40°, the chest
+  turning a quarter of it), back, a glance to the right and a little
+  down, back; breathing.
+  The idles' feet are planted throughout, turned out 7°, the knees just
+  soft; their hardest effort is under 0.2.

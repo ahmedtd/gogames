@@ -1,0 +1,821 @@
+{
+  "version": 6,
+  "name": "strafe-right",
+  "rate": 30,
+  "frames": 32,
+  "loops": true,
+  "travel": [
+    -0.9,
+    0,
+    0
+  ],
+  "keys": [
+    {
+      "frame": 0,
+      "groups": [
+        "root",
+        "torso",
+        "head",
+        "arm.L",
+        "arm.R",
+        "hand.L",
+        "hand.R",
+        "leg.L",
+        "leg.R"
+      ],
+      "root": {
+        "pos": [
+          0.225,
+          -0.035,
+          0
+        ],
+        "heading": -33,
+        "pitch": 2,
+        "roll": -1.24
+      },
+      "joints": {
+        "foot.L": {
+          "a": 13.18,
+          "b": 3.55,
+          "twist": 19.3
+        },
+        "foot.R": {
+          "a": -12.76,
+          "b": 17.85,
+          "twist": 13.03
+        },
+        "head": {
+          "a": 0,
+          "twist": 18.93
+        },
+        "lowerarm01.L": {
+          "a": -14
+        },
+        "lowerarm01.R": {
+          "a": -9
+        },
+        "lowerleg01.L": {
+          "a": -3
+        },
+        "lowerleg01.R": {
+          "a": 9.02
+        },
+        "neck01": {
+          "a": 0,
+          "twist": 12.62
+        },
+        "spine01": {
+          "a": 0,
+          "b": 0.26,
+          "twist": 0.64
+        },
+        "spine02": {
+          "a": 0,
+          "b": 0.26,
+          "twist": 0.64
+        },
+        "spine03": {
+          "a": 0,
+          "b": 0.26,
+          "twist": 0.64
+        },
+        "spine04": {
+          "a": 0,
+          "b": 0.26,
+          "twist": 0.64
+        },
+        "spine05": {
+          "a": 0,
+          "b": 0.26,
+          "twist": 0.64
+        },
+        "upperarm01.L": {
+          "a": -36,
+          "b": -6
+        },
+        "upperarm01.R": {
+          "a": -36,
+          "b": 6
+        },
+        "upperleg01.L": {
+          "a": 18.1,
+          "b": 20.66,
+          "twist": -2.84
+        },
+        "upperleg01.R": {
+          "a": -9.53,
+          "b": 21.51,
+          "twist": -10.2
+        }
+      }
+    },
+    {
+      "frame": 4,
+      "groups": [
+        "root",
+        "torso",
+        "head",
+        "arm.L",
+        "arm.R",
+        "hand.L",
+        "hand.R",
+        "leg.L",
+        "leg.R"
+      ],
+      "root": {
+        "pos": [
+          0.1125,
+          -0.04,
+          0.0106
+        ],
+        "heading": -32.12,
+        "pitch": 2,
+        "roll": -3.56
+      },
+      "joints": {
+        "foot.L": {
+          "a": 9.62,
+          "b": -0.65,
+          "twist": 15.64
+        },
+        "foot.R": {
+          "a": -9.29,
+          "b": 19.02,
+          "twist": 12.88
+        },
+        "head": {
+          "a": 0,
+          "twist": 18.93
+        },
+        "lowerarm01.L": {
+          "a": -14
+        },
+        "lowerarm01.R": {
+          "a": -10.46
+        },
+        "lowerleg01.L": {
+          "a": 7.19
+        },
+        "lowerleg01.R": {
+          "a": 26.83
+        },
+        "neck01": {
+          "a": 0,
+          "twist": 12.62
+        },
+        "spine01": {
+          "a": 0,
+          "b": 0.75,
+          "twist": 0.47
+        },
+        "spine02": {
+          "a": 0,
+          "b": 0.75,
+          "twist": 0.47
+        },
+        "spine03": {
+          "a": 0,
+          "b": 0.75,
+          "twist": 0.47
+        },
+        "spine04": {
+          "a": 0,
+          "b": 0.75,
+          "twist": 0.47
+        },
+        "spine05": {
+          "a": 0,
+          "b": 0.75,
+          "twist": 0.47
+        },
+        "upperarm01.L": {
+          "a": -36,
+          "b": -4.24
+        },
+        "upperarm01.R": {
+          "a": -36,
+          "b": 4.24
+        },
+        "upperleg01.L": {
+          "a": 18.47,
+          "b": 16.77,
+          "twist": -4
+        },
+        "upperleg01.R": {
+          "a": -2.81,
+          "b": 23.15,
+          "twist": -14.6
+        }
+      }
+    },
+    {
+      "frame": 8,
+      "groups": [
+        "root",
+        "torso",
+        "head",
+        "arm.L",
+        "arm.R",
+        "hand.L",
+        "hand.R",
+        "leg.L",
+        "leg.R"
+      ],
+      "root": {
+        "pos": [
+          0,
+          -0.02,
+          0.015
+        ],
+        "heading": -30,
+        "pitch": 2,
+        "roll": -3.8
+      },
+      "joints": {
+        "foot.L": {
+          "a": 5.28,
+          "b": -7.91,
+          "twist": 12.1
+        },
+        "foot.R": {
+          "a": -20.54,
+          "b": 14.58,
+          "twist": -4.81
+        },
+        "head": {
+          "a": 0,
+          "twist": 18.93
+        },
+        "lowerarm01.L": {
+          "a": -14
+        },
+        "lowerarm01.R": {
+          "a": -14
+        },
+        "lowerleg01.L": {
+          "a": 6.59
+        },
+        "lowerleg01.R": {
+          "a": 48.6
+        },
+        "neck01": {
+          "a": 0,
+          "twist": 12.62
+        },
+        "spine01": {
+          "a": 0,
+          "b": 0.8,
+          "twist": 0.03
+        },
+        "spine02": {
+          "a": 0,
+          "b": 0.8,
+          "twist": 0.03
+        },
+        "spine03": {
+          "a": 0,
+          "b": 0.8,
+          "twist": 0.03
+        },
+        "spine04": {
+          "a": 0,
+          "b": 0.8,
+          "twist": 0.03
+        },
+        "spine05": {
+          "a": 0,
+          "b": 0.8,
+          "twist": 0.03
+        },
+        "upperarm01.L": {
+          "a": -36
+        },
+        "upperarm01.R": {
+          "a": -36
+        },
+        "upperleg01.L": {
+          "a": 12.89,
+          "b": 10.65,
+          "twist": -3.03
+        },
+        "upperleg01.R": {
+          "a": 17.8,
+          "b": 4.87,
+          "twist": -3.82
+        }
+      }
+    },
+    {
+      "frame": 12,
+      "groups": [
+        "root",
+        "torso",
+        "head",
+        "arm.L",
+        "arm.R",
+        "hand.L",
+        "hand.R",
+        "leg.L",
+        "leg.R"
+      ],
+      "root": {
+        "pos": [
+          -0.1125,
+          -0.014,
+          0.0106
+        ],
+        "heading": -27.88,
+        "pitch": 2,
+        "roll": -1.82
+      },
+      "joints": {
+        "foot.L": {
+          "a": 2.66,
+          "b": -14.24,
+          "twist": 9.08
+        },
+        "foot.R": {
+          "a": -16.22,
+          "b": 12.29,
+          "twist": -15.38
+        },
+        "head": {
+          "a": 0,
+          "twist": 18.93
+        },
+        "lowerarm01.L": {
+          "a": -10.46
+        },
+        "lowerarm01.R": {
+          "a": -14
+        },
+        "lowerleg01.L": {
+          "a": 14.81
+        },
+        "lowerleg01.R": {
+          "a": 28.15
+        },
+        "neck01": {
+          "a": 0,
+          "twist": 12.62
+        },
+        "spine01": {
+          "a": 0,
+          "b": 0.38,
+          "twist": -0.43
+        },
+        "spine02": {
+          "a": 0,
+          "b": 0.38,
+          "twist": -0.43
+        },
+        "spine03": {
+          "a": 0,
+          "b": 0.38,
+          "twist": -0.43
+        },
+        "spine04": {
+          "a": 0,
+          "b": 0.38,
+          "twist": -0.43
+        },
+        "spine05": {
+          "a": 0,
+          "b": 0.38,
+          "twist": -0.43
+        },
+        "upperarm01.L": {
+          "a": -36,
+          "b": 4.24
+        },
+        "upperarm01.R": {
+          "a": -36,
+          "b": -4.24
+        },
+        "upperleg01.L": {
+          "a": 13.82,
+          "b": 1.99,
+          "twist": -1.04
+        },
+        "upperleg01.R": {
+          "a": 15.73,
+          "b": -6.73,
+          "twist": 2.7
+        }
+      }
+    },
+    {
+      "frame": 16,
+      "groups": [
+        "root",
+        "torso",
+        "head",
+        "arm.L",
+        "arm.R",
+        "hand.L",
+        "hand.R",
+        "leg.L",
+        "leg.R"
+      ],
+      "root": {
+        "pos": [
+          -0.225,
+          -0.035,
+          0
+        ],
+        "heading": -27,
+        "pitch": 2,
+        "roll": 1.24
+      },
+      "joints": {
+        "foot.L": {
+          "a": -1.94,
+          "b": -19.96,
+          "twist": 6.83
+        },
+        "foot.R": {
+          "a": -13.93,
+          "b": 13.94,
+          "twist": -14.66
+        },
+        "head": {
+          "a": 0,
+          "twist": 18.93
+        },
+        "lowerarm01.L": {
+          "a": -9
+        },
+        "lowerarm01.R": {
+          "a": -14
+        },
+        "lowerleg01.L": {
+          "a": 36.78
+        },
+        "lowerleg01.R": {
+          "a": 21.85
+        },
+        "neck01": {
+          "a": 0,
+          "twist": 12.62
+        },
+        "spine01": {
+          "a": 0,
+          "b": -0.26,
+          "twist": -0.64
+        },
+        "spine02": {
+          "a": 0,
+          "b": -0.26,
+          "twist": -0.64
+        },
+        "spine03": {
+          "a": 0,
+          "b": -0.26,
+          "twist": -0.64
+        },
+        "spine04": {
+          "a": 0,
+          "b": -0.26,
+          "twist": -0.64
+        },
+        "spine05": {
+          "a": 0,
+          "b": -0.26,
+          "twist": -0.64
+        },
+        "upperarm01.L": {
+          "a": -36,
+          "b": 6
+        },
+        "upperarm01.R": {
+          "a": -36,
+          "b": -6
+        },
+        "upperleg01.L": {
+          "a": 23.66,
+          "b": -7.72,
+          "twist": 3.17
+        },
+        "upperleg01.R": {
+          "a": 12.49,
+          "b": -3.49,
+          "twist": 1.12
+        }
+      }
+    },
+    {
+      "frame": 20,
+      "groups": [
+        "root",
+        "torso",
+        "head",
+        "arm.L",
+        "arm.R",
+        "hand.L",
+        "hand.R",
+        "leg.L",
+        "leg.R"
+      ],
+      "root": {
+        "pos": [
+          -0.3375,
+          -0.04,
+          -0.0106
+        ],
+        "heading": -27.88,
+        "pitch": 2,
+        "roll": 3.56
+      },
+      "joints": {
+        "foot.L": {
+          "a": 6.62,
+          "b": -19.82,
+          "twist": 6.82
+        },
+        "foot.R": {
+          "a": -15.37,
+          "b": 15.5,
+          "twist": -8.38
+        },
+        "head": {
+          "a": 0,
+          "twist": 18.93
+        },
+        "lowerarm01.L": {
+          "a": -10.46
+        },
+        "lowerarm01.R": {
+          "a": -14
+        },
+        "lowerleg01.L": {
+          "a": 49.81
+        },
+        "lowerleg01.R": {
+          "a": 26.85
+        },
+        "neck01": {
+          "a": 0,
+          "twist": 12.62
+        },
+        "spine01": {
+          "a": 0,
+          "b": -0.75,
+          "twist": -0.47
+        },
+        "spine02": {
+          "a": 0,
+          "b": -0.75,
+          "twist": -0.47
+        },
+        "spine03": {
+          "a": 0,
+          "b": -0.75,
+          "twist": -0.47
+        },
+        "spine04": {
+          "a": 0,
+          "b": -0.75,
+          "twist": -0.47
+        },
+        "spine05": {
+          "a": 0,
+          "b": -0.75,
+          "twist": -0.47
+        },
+        "upperarm01.L": {
+          "a": -36,
+          "b": 4.24
+        },
+        "upperarm01.R": {
+          "a": -36,
+          "b": -4.24
+        },
+        "upperleg01.L": {
+          "a": 31.32,
+          "b": -14.6,
+          "twist": 8.16
+        },
+        "upperleg01.R": {
+          "a": 12.08,
+          "b": 5.82,
+          "twist": -3.05
+        }
+      }
+    },
+    {
+      "frame": 24,
+      "groups": [
+        "root",
+        "torso",
+        "head",
+        "arm.L",
+        "arm.R",
+        "hand.L",
+        "hand.R",
+        "leg.L",
+        "leg.R"
+      ],
+      "root": {
+        "pos": [
+          -0.45,
+          -0.02,
+          -0.015
+        ],
+        "heading": -30,
+        "pitch": 2,
+        "roll": 3.8
+      },
+      "joints": {
+        "foot.L": {
+          "a": 2.52,
+          "b": -7.58,
+          "twist": 14.54
+        },
+        "foot.R": {
+          "a": -12.5,
+          "b": 16.4,
+          "twist": 0.96
+        },
+        "head": {
+          "a": 0,
+          "twist": 18.93
+        },
+        "lowerarm01.L": {
+          "a": -14
+        },
+        "lowerarm01.R": {
+          "a": -14
+        },
+        "lowerleg01.L": {
+          "a": 45.41
+        },
+        "lowerleg01.R": {
+          "a": 7.99
+        },
+        "neck01": {
+          "a": 0,
+          "twist": 12.62
+        },
+        "spine01": {
+          "a": 0,
+          "b": -0.8,
+          "twist": -0.03
+        },
+        "spine02": {
+          "a": 0,
+          "b": -0.8,
+          "twist": -0.03
+        },
+        "spine03": {
+          "a": 0,
+          "b": -0.8,
+          "twist": -0.03
+        },
+        "spine04": {
+          "a": 0,
+          "b": -0.8,
+          "twist": -0.03
+        },
+        "spine05": {
+          "a": 0,
+          "b": -0.8,
+          "twist": -0.03
+        },
+        "upperarm01.L": {
+          "a": -36
+        },
+        "upperarm01.R": {
+          "a": -36
+        },
+        "upperleg01.L": {
+          "a": 36.92,
+          "b": 2.74,
+          "twist": -2.37
+        },
+        "upperleg01.R": {
+          "a": -0.96,
+          "b": 13.52,
+          "twist": -5.22
+        }
+      }
+    },
+    {
+      "frame": 28,
+      "groups": [
+        "root",
+        "torso",
+        "head",
+        "arm.L",
+        "arm.R",
+        "hand.L",
+        "hand.R",
+        "leg.L",
+        "leg.R"
+      ],
+      "root": {
+        "pos": [
+          -0.5625,
+          -0.014,
+          -0.0106
+        ],
+        "heading": -32.12,
+        "pitch": 2,
+        "roll": 1.82
+      },
+      "joints": {
+        "foot.L": {
+          "a": 15.48,
+          "b": 2.83,
+          "twist": 20.36
+        },
+        "foot.R": {
+          "a": -8.61,
+          "b": 16.3,
+          "twist": 8.52
+        },
+        "head": {
+          "a": 0,
+          "twist": 18.93
+        },
+        "lowerarm01.L": {
+          "a": -14
+        },
+        "lowerarm01.R": {
+          "a": -10.46
+        },
+        "lowerleg01.L": {
+          "a": -3
+        },
+        "lowerleg01.R": {
+          "a": -3
+        },
+        "neck01": {
+          "a": 0,
+          "twist": 12.62
+        },
+        "spine01": {
+          "a": 0,
+          "b": -0.38,
+          "twist": 0.43
+        },
+        "spine02": {
+          "a": 0,
+          "b": -0.38,
+          "twist": 0.43
+        },
+        "spine03": {
+          "a": 0,
+          "b": -0.38,
+          "twist": 0.43
+        },
+        "spine04": {
+          "a": 0,
+          "b": -0.38,
+          "twist": 0.43
+        },
+        "spine05": {
+          "a": 0,
+          "b": -0.38,
+          "twist": 0.43
+        },
+        "upperarm01.L": {
+          "a": -36,
+          "b": -4.24
+        },
+        "upperarm01.R": {
+          "a": -36,
+          "b": 4.24
+        },
+        "upperleg01.L": {
+          "a": 18.88,
+          "b": 18.22,
+          "twist": -2.48
+        },
+        "upperleg01.R": {
+          "a": -10.74,
+          "b": 18.42,
+          "twist": -6.52
+        }
+      }
+    }
+  ],
+  "contacts": {
+    "spans": [
+      {
+        "limb": "foot.L",
+        "from": 0,
+        "to": 19
+      },
+      {
+        "limb": "foot.R",
+        "from": 16,
+        "to": 31
+      },
+      {
+        "limb": "foot.R",
+        "from": 0,
+        "to": 3
+      }
+    ]
+  }
+}

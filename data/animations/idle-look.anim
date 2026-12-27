@@ -1,0 +1,3357 @@
+{
+  "version": 6,
+  "name": "idle-look",
+  "rate": 30,
+  "frames": 180,
+  "loops": true,
+  "keys": [
+    {
+      "frame": 0,
+      "groups": [
+        "root",
+        "torso",
+        "head",
+        "arm.L",
+        "arm.R",
+        "hand.L",
+        "hand.R",
+        "leg.L",
+        "leg.R"
+      ],
+      "root": {
+        "pos": [
+          -0.01,
+          -0.0095,
+          0
+        ],
+        "heading": -0.4,
+        "pitch": 1,
+        "roll": 0.8
+      },
+      "joints": {
+        "finger1-2.L": {
+          "a": 6
+        },
+        "finger1-2.R": {
+          "a": 6
+        },
+        "finger1-3.L": {
+          "a": 6
+        },
+        "finger1-3.R": {
+          "a": 6
+        },
+        "finger2-1.L": {
+          "a": 10.5
+        },
+        "finger2-1.R": {
+          "a": 10.5
+        },
+        "finger2-2.L": {
+          "a": 15
+        },
+        "finger2-2.R": {
+          "a": 15
+        },
+        "finger2-3.L": {
+          "a": 9
+        },
+        "finger2-3.R": {
+          "a": 9
+        },
+        "finger3-1.L": {
+          "a": 10.5
+        },
+        "finger3-1.R": {
+          "a": 10.5
+        },
+        "finger3-2.L": {
+          "a": 15
+        },
+        "finger3-2.R": {
+          "a": 15
+        },
+        "finger3-3.L": {
+          "a": 9
+        },
+        "finger3-3.R": {
+          "a": 9
+        },
+        "finger4-1.L": {
+          "a": 10.5
+        },
+        "finger4-1.R": {
+          "a": 10.5
+        },
+        "finger4-2.L": {
+          "a": 15
+        },
+        "finger4-2.R": {
+          "a": 15
+        },
+        "finger4-3.L": {
+          "a": 9
+        },
+        "finger4-3.R": {
+          "a": 9
+        },
+        "finger5-1.L": {
+          "a": 10.5
+        },
+        "finger5-1.R": {
+          "a": 10.5
+        },
+        "finger5-2.L": {
+          "a": 15
+        },
+        "finger5-2.R": {
+          "a": 15
+        },
+        "finger5-3.L": {
+          "a": 9
+        },
+        "finger5-3.R": {
+          "a": 9
+        },
+        "foot.L": {
+          "a": -3.31,
+          "b": 6.28,
+          "twist": -3.84
+        },
+        "foot.R": {
+          "a": -2.89,
+          "b": 6.5,
+          "twist": -1.99
+        },
+        "lowerarm01.L": {
+          "a": -10
+        },
+        "lowerarm01.R": {
+          "a": -10
+        },
+        "lowerleg01.L": {
+          "a": 7.7
+        },
+        "lowerleg01.R": {
+          "a": 6.56
+        },
+        "spine01": {
+          "a": 0,
+          "b": -0.23,
+          "twist": 0.08
+        },
+        "spine02": {
+          "a": 0,
+          "b": -0.23,
+          "twist": 0.08
+        },
+        "spine03": {
+          "a": 0,
+          "b": -0.23,
+          "twist": 0.08
+        },
+        "spine04": {
+          "a": 0,
+          "b": -0.23,
+          "twist": 0.08
+        },
+        "spine05": {
+          "a": 0,
+          "b": -0.23,
+          "twist": 0.08
+        },
+        "upperarm01.L": {
+          "a": -42,
+          "b": 2
+        },
+        "upperarm01.R": {
+          "a": -42,
+          "b": 2
+        },
+        "upperleg01.L": {
+          "a": 4.98,
+          "b": -0.7,
+          "twist": 0.09
+        },
+        "upperleg01.R": {
+          "a": 4.47,
+          "b": 2.37,
+          "twist": -0.89
+        }
+      }
+    },
+    {
+      "frame": 10,
+      "groups": [
+        "root",
+        "torso",
+        "head",
+        "arm.L",
+        "arm.R",
+        "hand.L",
+        "hand.R",
+        "leg.L",
+        "leg.R"
+      ],
+      "root": {
+        "pos": [
+          -0.01,
+          -0.0095,
+          0
+        ],
+        "heading": -0.4,
+        "pitch": 1,
+        "roll": 0.8
+      },
+      "joints": {
+        "clavicle.L": {
+          "a": 0.45
+        },
+        "clavicle.R": {
+          "a": 0.45
+        },
+        "finger1-2.L": {
+          "a": 6
+        },
+        "finger1-2.R": {
+          "a": 6
+        },
+        "finger1-3.L": {
+          "a": 6
+        },
+        "finger1-3.R": {
+          "a": 6
+        },
+        "finger2-1.L": {
+          "a": 10.5
+        },
+        "finger2-1.R": {
+          "a": 10.5
+        },
+        "finger2-2.L": {
+          "a": 15
+        },
+        "finger2-2.R": {
+          "a": 15
+        },
+        "finger2-3.L": {
+          "a": 9
+        },
+        "finger2-3.R": {
+          "a": 9
+        },
+        "finger3-1.L": {
+          "a": 10.5
+        },
+        "finger3-1.R": {
+          "a": 10.5
+        },
+        "finger3-2.L": {
+          "a": 15
+        },
+        "finger3-2.R": {
+          "a": 15
+        },
+        "finger3-3.L": {
+          "a": 9
+        },
+        "finger3-3.R": {
+          "a": 9
+        },
+        "finger4-1.L": {
+          "a": 10.5
+        },
+        "finger4-1.R": {
+          "a": 10.5
+        },
+        "finger4-2.L": {
+          "a": 15
+        },
+        "finger4-2.R": {
+          "a": 15
+        },
+        "finger4-3.L": {
+          "a": 9
+        },
+        "finger4-3.R": {
+          "a": 9
+        },
+        "finger5-1.L": {
+          "a": 10.5
+        },
+        "finger5-1.R": {
+          "a": 10.5
+        },
+        "finger5-2.L": {
+          "a": 15
+        },
+        "finger5-2.R": {
+          "a": 15
+        },
+        "finger5-3.L": {
+          "a": 9
+        },
+        "finger5-3.R": {
+          "a": 9
+        },
+        "foot.L": {
+          "a": -3.31,
+          "b": 6.28,
+          "twist": -3.84
+        },
+        "foot.R": {
+          "a": -2.89,
+          "b": 6.5,
+          "twist": -1.99
+        },
+        "lowerarm01.L": {
+          "a": -10
+        },
+        "lowerarm01.R": {
+          "a": -10
+        },
+        "lowerleg01.L": {
+          "a": 7.7
+        },
+        "lowerleg01.R": {
+          "a": 6.56
+        },
+        "spine01": {
+          "a": -0.11,
+          "b": -0.23,
+          "twist": 0.08
+        },
+        "spine02": {
+          "a": -0.38,
+          "b": -0.23,
+          "twist": 0.08
+        },
+        "spine03": {
+          "a": -0.38,
+          "b": -0.23,
+          "twist": 0.08
+        },
+        "spine04": {
+          "a": -0.11,
+          "b": -0.23,
+          "twist": 0.08
+        },
+        "spine05": {
+          "a": -0.11,
+          "b": -0.23,
+          "twist": 0.08
+        },
+        "upperarm01.L": {
+          "a": -42,
+          "b": 2
+        },
+        "upperarm01.R": {
+          "a": -42,
+          "b": 2
+        },
+        "upperleg01.L": {
+          "a": 4.98,
+          "b": -0.7,
+          "twist": 0.09
+        },
+        "upperleg01.R": {
+          "a": 4.47,
+          "b": 2.37,
+          "twist": -0.89
+        }
+      }
+    },
+    {
+      "frame": 20,
+      "groups": [
+        "root",
+        "torso",
+        "head",
+        "arm.L",
+        "arm.R",
+        "hand.L",
+        "hand.R",
+        "leg.L",
+        "leg.R"
+      ],
+      "root": {
+        "pos": [
+          -0.01,
+          -0.0095,
+          0
+        ],
+        "heading": -0.4,
+        "pitch": 1,
+        "roll": 0.8
+      },
+      "joints": {
+        "clavicle.L": {
+          "a": 1.47
+        },
+        "clavicle.R": {
+          "a": 1.47
+        },
+        "finger1-2.L": {
+          "a": 6
+        },
+        "finger1-2.R": {
+          "a": 6
+        },
+        "finger1-3.L": {
+          "a": 6
+        },
+        "finger1-3.R": {
+          "a": 6
+        },
+        "finger2-1.L": {
+          "a": 10.5
+        },
+        "finger2-1.R": {
+          "a": 10.5
+        },
+        "finger2-2.L": {
+          "a": 15
+        },
+        "finger2-2.R": {
+          "a": 15
+        },
+        "finger2-3.L": {
+          "a": 9
+        },
+        "finger2-3.R": {
+          "a": 9
+        },
+        "finger3-1.L": {
+          "a": 10.5
+        },
+        "finger3-1.R": {
+          "a": 10.5
+        },
+        "finger3-2.L": {
+          "a": 15
+        },
+        "finger3-2.R": {
+          "a": 15
+        },
+        "finger3-3.L": {
+          "a": 9
+        },
+        "finger3-3.R": {
+          "a": 9
+        },
+        "finger4-1.L": {
+          "a": 10.5
+        },
+        "finger4-1.R": {
+          "a": 10.5
+        },
+        "finger4-2.L": {
+          "a": 15
+        },
+        "finger4-2.R": {
+          "a": 15
+        },
+        "finger4-3.L": {
+          "a": 9
+        },
+        "finger4-3.R": {
+          "a": 9
+        },
+        "finger5-1.L": {
+          "a": 10.5
+        },
+        "finger5-1.R": {
+          "a": 10.5
+        },
+        "finger5-2.L": {
+          "a": 15
+        },
+        "finger5-2.R": {
+          "a": 15
+        },
+        "finger5-3.L": {
+          "a": 9
+        },
+        "finger5-3.R": {
+          "a": 9
+        },
+        "foot.L": {
+          "a": -3.31,
+          "b": 6.28,
+          "twist": -3.84
+        },
+        "foot.R": {
+          "a": -2.89,
+          "b": 6.5,
+          "twist": -1.99
+        },
+        "head": {
+          "a": 0,
+          "twist": 1.96
+        },
+        "lowerarm01.L": {
+          "a": -10
+        },
+        "lowerarm01.R": {
+          "a": -10
+        },
+        "lowerleg01.L": {
+          "a": 7.7
+        },
+        "lowerleg01.R": {
+          "a": 6.56
+        },
+        "neck01": {
+          "a": 0,
+          "twist": 1.31
+        },
+        "spine01": {
+          "a": -0.35,
+          "b": -0.24,
+          "twist": 0.29
+        },
+        "spine02": {
+          "a": -1.23,
+          "b": -0.24,
+          "twist": 0.29
+        },
+        "spine03": {
+          "a": -1.23,
+          "b": -0.24,
+          "twist": 0.29
+        },
+        "spine04": {
+          "a": -0.35,
+          "b": -0.24,
+          "twist": 0.29
+        },
+        "spine05": {
+          "a": -0.35,
+          "b": -0.24,
+          "twist": 0.29
+        },
+        "upperarm01.L": {
+          "a": -42,
+          "b": 2
+        },
+        "upperarm01.R": {
+          "a": -42,
+          "b": 2
+        },
+        "upperleg01.L": {
+          "a": 4.98,
+          "b": -0.7,
+          "twist": 0.09
+        },
+        "upperleg01.R": {
+          "a": 4.47,
+          "b": 2.37,
+          "twist": -0.89
+        }
+      }
+    },
+    {
+      "frame": 30,
+      "groups": [
+        "root",
+        "torso",
+        "head",
+        "arm.L",
+        "arm.R",
+        "hand.L",
+        "hand.R",
+        "leg.L",
+        "leg.R"
+      ],
+      "root": {
+        "pos": [
+          -0.01,
+          -0.0095,
+          0
+        ],
+        "heading": -0.4,
+        "pitch": 1,
+        "roll": 0.8
+      },
+      "joints": {
+        "clavicle.L": {
+          "a": 2.33
+        },
+        "clavicle.R": {
+          "a": 2.33
+        },
+        "finger1-2.L": {
+          "a": 6
+        },
+        "finger1-2.R": {
+          "a": 6
+        },
+        "finger1-3.L": {
+          "a": 6
+        },
+        "finger1-3.R": {
+          "a": 6
+        },
+        "finger2-1.L": {
+          "a": 10.5
+        },
+        "finger2-1.R": {
+          "a": 10.5
+        },
+        "finger2-2.L": {
+          "a": 15
+        },
+        "finger2-2.R": {
+          "a": 15
+        },
+        "finger2-3.L": {
+          "a": 9
+        },
+        "finger2-3.R": {
+          "a": 9
+        },
+        "finger3-1.L": {
+          "a": 10.5
+        },
+        "finger3-1.R": {
+          "a": 10.5
+        },
+        "finger3-2.L": {
+          "a": 15
+        },
+        "finger3-2.R": {
+          "a": 15
+        },
+        "finger3-3.L": {
+          "a": 9
+        },
+        "finger3-3.R": {
+          "a": 9
+        },
+        "finger4-1.L": {
+          "a": 10.5
+        },
+        "finger4-1.R": {
+          "a": 10.5
+        },
+        "finger4-2.L": {
+          "a": 15
+        },
+        "finger4-2.R": {
+          "a": 15
+        },
+        "finger4-3.L": {
+          "a": 9
+        },
+        "finger4-3.R": {
+          "a": 9
+        },
+        "finger5-1.L": {
+          "a": 10.5
+        },
+        "finger5-1.R": {
+          "a": 10.5
+        },
+        "finger5-2.L": {
+          "a": 15
+        },
+        "finger5-2.R": {
+          "a": 15
+        },
+        "finger5-3.L": {
+          "a": 9
+        },
+        "finger5-3.R": {
+          "a": 9
+        },
+        "foot.L": {
+          "a": -3.31,
+          "b": 6.28,
+          "twist": -3.84
+        },
+        "foot.R": {
+          "a": -2.89,
+          "b": 6.5,
+          "twist": -1.99
+        },
+        "head": {
+          "a": 0,
+          "twist": 12.18
+        },
+        "lowerarm01.L": {
+          "a": -10
+        },
+        "lowerarm01.R": {
+          "a": -10
+        },
+        "lowerleg01.L": {
+          "a": 7.7
+        },
+        "lowerleg01.R": {
+          "a": 6.56
+        },
+        "neck01": {
+          "a": 0,
+          "twist": 8.12
+        },
+        "spine01": {
+          "a": -0.56,
+          "b": -0.3,
+          "twist": 1.42
+        },
+        "spine02": {
+          "a": -1.96,
+          "b": -0.3,
+          "twist": 1.42
+        },
+        "spine03": {
+          "a": -1.96,
+          "b": -0.3,
+          "twist": 1.42
+        },
+        "spine04": {
+          "a": -0.56,
+          "b": -0.3,
+          "twist": 1.42
+        },
+        "spine05": {
+          "a": -0.56,
+          "b": -0.3,
+          "twist": 1.42
+        },
+        "upperarm01.L": {
+          "a": -42,
+          "b": 2
+        },
+        "upperarm01.R": {
+          "a": -42,
+          "b": 2
+        },
+        "upperleg01.L": {
+          "a": 4.98,
+          "b": -0.7,
+          "twist": 0.09
+        },
+        "upperleg01.R": {
+          "a": 4.47,
+          "b": 2.37,
+          "twist": -0.89
+        }
+      }
+    },
+    {
+      "frame": 40,
+      "groups": [
+        "root",
+        "torso",
+        "head",
+        "arm.L",
+        "arm.R",
+        "hand.L",
+        "hand.R",
+        "leg.L",
+        "leg.R"
+      ],
+      "root": {
+        "pos": [
+          -0.01,
+          -0.0095,
+          0
+        ],
+        "heading": -0.4,
+        "pitch": 1,
+        "roll": 0.8
+      },
+      "joints": {
+        "clavicle.L": {
+          "a": 2.47
+        },
+        "clavicle.R": {
+          "a": 2.47
+        },
+        "finger1-2.L": {
+          "a": 6
+        },
+        "finger1-2.R": {
+          "a": 6
+        },
+        "finger1-3.L": {
+          "a": 6
+        },
+        "finger1-3.R": {
+          "a": 6
+        },
+        "finger2-1.L": {
+          "a": 10.5
+        },
+        "finger2-1.R": {
+          "a": 10.5
+        },
+        "finger2-2.L": {
+          "a": 15
+        },
+        "finger2-2.R": {
+          "a": 15
+        },
+        "finger2-3.L": {
+          "a": 9
+        },
+        "finger2-3.R": {
+          "a": 9
+        },
+        "finger3-1.L": {
+          "a": 10.5
+        },
+        "finger3-1.R": {
+          "a": 10.5
+        },
+        "finger3-2.L": {
+          "a": 15
+        },
+        "finger3-2.R": {
+          "a": 15
+        },
+        "finger3-3.L": {
+          "a": 9
+        },
+        "finger3-3.R": {
+          "a": 9
+        },
+        "finger4-1.L": {
+          "a": 10.5
+        },
+        "finger4-1.R": {
+          "a": 10.5
+        },
+        "finger4-2.L": {
+          "a": 15
+        },
+        "finger4-2.R": {
+          "a": 15
+        },
+        "finger4-3.L": {
+          "a": 9
+        },
+        "finger4-3.R": {
+          "a": 9
+        },
+        "finger5-1.L": {
+          "a": 10.5
+        },
+        "finger5-1.R": {
+          "a": 10.5
+        },
+        "finger5-2.L": {
+          "a": 15
+        },
+        "finger5-2.R": {
+          "a": 15
+        },
+        "finger5-3.L": {
+          "a": 9
+        },
+        "finger5-3.R": {
+          "a": 9
+        },
+        "foot.L": {
+          "a": -3.31,
+          "b": 6.28,
+          "twist": -3.84
+        },
+        "foot.R": {
+          "a": -2.89,
+          "b": 6.5,
+          "twist": -1.99
+        },
+        "head": {
+          "a": 0,
+          "twist": 18.79
+        },
+        "lowerarm01.L": {
+          "a": -10
+        },
+        "lowerarm01.R": {
+          "a": -10
+        },
+        "lowerleg01.L": {
+          "a": 7.7
+        },
+        "lowerleg01.R": {
+          "a": 6.56
+        },
+        "neck01": {
+          "a": 0,
+          "twist": 12.53
+        },
+        "spine01": {
+          "a": -0.59,
+          "b": -0.33,
+          "twist": 2.16
+        },
+        "spine02": {
+          "a": -2.07,
+          "b": -0.33,
+          "twist": 2.16
+        },
+        "spine03": {
+          "a": -2.07,
+          "b": -0.33,
+          "twist": 2.16
+        },
+        "spine04": {
+          "a": -0.59,
+          "b": -0.33,
+          "twist": 2.16
+        },
+        "spine05": {
+          "a": -0.59,
+          "b": -0.33,
+          "twist": 2.16
+        },
+        "upperarm01.L": {
+          "a": -42,
+          "b": 2
+        },
+        "upperarm01.R": {
+          "a": -42,
+          "b": 2
+        },
+        "upperleg01.L": {
+          "a": 4.98,
+          "b": -0.7,
+          "twist": 0.09
+        },
+        "upperleg01.R": {
+          "a": 4.47,
+          "b": 2.37,
+          "twist": -0.89
+        }
+      }
+    },
+    {
+      "frame": 50,
+      "groups": [
+        "root",
+        "torso",
+        "head",
+        "arm.L",
+        "arm.R",
+        "hand.L",
+        "hand.R",
+        "leg.L",
+        "leg.R"
+      ],
+      "root": {
+        "pos": [
+          -0.01,
+          -0.0095,
+          0
+        ],
+        "heading": -0.4,
+        "pitch": 1,
+        "roll": 0.8
+      },
+      "joints": {
+        "clavicle.L": {
+          "a": 2.11
+        },
+        "clavicle.R": {
+          "a": 2.11
+        },
+        "finger1-2.L": {
+          "a": 6
+        },
+        "finger1-2.R": {
+          "a": 6
+        },
+        "finger1-3.L": {
+          "a": 6
+        },
+        "finger1-3.R": {
+          "a": 6
+        },
+        "finger2-1.L": {
+          "a": 10.5
+        },
+        "finger2-1.R": {
+          "a": 10.5
+        },
+        "finger2-2.L": {
+          "a": 15
+        },
+        "finger2-2.R": {
+          "a": 15
+        },
+        "finger2-3.L": {
+          "a": 9
+        },
+        "finger2-3.R": {
+          "a": 9
+        },
+        "finger3-1.L": {
+          "a": 10.5
+        },
+        "finger3-1.R": {
+          "a": 10.5
+        },
+        "finger3-2.L": {
+          "a": 15
+        },
+        "finger3-2.R": {
+          "a": 15
+        },
+        "finger3-3.L": {
+          "a": 9
+        },
+        "finger3-3.R": {
+          "a": 9
+        },
+        "finger4-1.L": {
+          "a": 10.5
+        },
+        "finger4-1.R": {
+          "a": 10.5
+        },
+        "finger4-2.L": {
+          "a": 15
+        },
+        "finger4-2.R": {
+          "a": 15
+        },
+        "finger4-3.L": {
+          "a": 9
+        },
+        "finger4-3.R": {
+          "a": 9
+        },
+        "finger5-1.L": {
+          "a": 10.5
+        },
+        "finger5-1.R": {
+          "a": 10.5
+        },
+        "finger5-2.L": {
+          "a": 15
+        },
+        "finger5-2.R": {
+          "a": 15
+        },
+        "finger5-3.L": {
+          "a": 9
+        },
+        "finger5-3.R": {
+          "a": 9
+        },
+        "foot.L": {
+          "a": -3.31,
+          "b": 6.28,
+          "twist": -3.84
+        },
+        "foot.R": {
+          "a": -2.89,
+          "b": 6.5,
+          "twist": -1.99
+        },
+        "head": {
+          "a": 0,
+          "twist": 18.82
+        },
+        "lowerarm01.L": {
+          "a": -10
+        },
+        "lowerarm01.R": {
+          "a": -10
+        },
+        "lowerleg01.L": {
+          "a": 7.7
+        },
+        "lowerleg01.R": {
+          "a": 6.56
+        },
+        "neck01": {
+          "a": 0,
+          "twist": 12.55
+        },
+        "spine01": {
+          "a": -0.51,
+          "b": -0.32,
+          "twist": 2.16
+        },
+        "spine02": {
+          "a": -1.77,
+          "b": -0.32,
+          "twist": 2.16
+        },
+        "spine03": {
+          "a": -1.77,
+          "b": -0.32,
+          "twist": 2.16
+        },
+        "spine04": {
+          "a": -0.51,
+          "b": -0.32,
+          "twist": 2.16
+        },
+        "spine05": {
+          "a": -0.51,
+          "b": -0.32,
+          "twist": 2.16
+        },
+        "upperarm01.L": {
+          "a": -42,
+          "b": 2
+        },
+        "upperarm01.R": {
+          "a": -42,
+          "b": 2
+        },
+        "upperleg01.L": {
+          "a": 4.98,
+          "b": -0.7,
+          "twist": 0.09
+        },
+        "upperleg01.R": {
+          "a": 4.47,
+          "b": 2.37,
+          "twist": -0.89
+        }
+      }
+    },
+    {
+      "frame": 60,
+      "groups": [
+        "root",
+        "torso",
+        "head",
+        "arm.L",
+        "arm.R",
+        "hand.L",
+        "hand.R",
+        "leg.L",
+        "leg.R"
+      ],
+      "root": {
+        "pos": [
+          -0.01,
+          -0.0095,
+          0
+        ],
+        "heading": -0.4,
+        "pitch": 1,
+        "roll": 0.8
+      },
+      "joints": {
+        "clavicle.L": {
+          "a": 1.47
+        },
+        "clavicle.R": {
+          "a": 1.47
+        },
+        "finger1-2.L": {
+          "a": 6
+        },
+        "finger1-2.R": {
+          "a": 6
+        },
+        "finger1-3.L": {
+          "a": 6
+        },
+        "finger1-3.R": {
+          "a": 6
+        },
+        "finger2-1.L": {
+          "a": 10.5
+        },
+        "finger2-1.R": {
+          "a": 10.5
+        },
+        "finger2-2.L": {
+          "a": 15
+        },
+        "finger2-2.R": {
+          "a": 15
+        },
+        "finger2-3.L": {
+          "a": 9
+        },
+        "finger2-3.R": {
+          "a": 9
+        },
+        "finger3-1.L": {
+          "a": 10.5
+        },
+        "finger3-1.R": {
+          "a": 10.5
+        },
+        "finger3-2.L": {
+          "a": 15
+        },
+        "finger3-2.R": {
+          "a": 15
+        },
+        "finger3-3.L": {
+          "a": 9
+        },
+        "finger3-3.R": {
+          "a": 9
+        },
+        "finger4-1.L": {
+          "a": 10.5
+        },
+        "finger4-1.R": {
+          "a": 10.5
+        },
+        "finger4-2.L": {
+          "a": 15
+        },
+        "finger4-2.R": {
+          "a": 15
+        },
+        "finger4-3.L": {
+          "a": 9
+        },
+        "finger4-3.R": {
+          "a": 9
+        },
+        "finger5-1.L": {
+          "a": 10.5
+        },
+        "finger5-1.R": {
+          "a": 10.5
+        },
+        "finger5-2.L": {
+          "a": 15
+        },
+        "finger5-2.R": {
+          "a": 15
+        },
+        "finger5-3.L": {
+          "a": 9
+        },
+        "finger5-3.R": {
+          "a": 9
+        },
+        "foot.L": {
+          "a": -3.31,
+          "b": 6.28,
+          "twist": -3.84
+        },
+        "foot.R": {
+          "a": -2.89,
+          "b": 6.5,
+          "twist": -1.99
+        },
+        "head": {
+          "a": 0,
+          "twist": 18.87
+        },
+        "lowerarm01.L": {
+          "a": -10
+        },
+        "lowerarm01.R": {
+          "a": -10
+        },
+        "lowerleg01.L": {
+          "a": 7.7
+        },
+        "lowerleg01.R": {
+          "a": 6.56
+        },
+        "neck01": {
+          "a": 0,
+          "twist": 12.58
+        },
+        "spine01": {
+          "a": -0.35,
+          "b": -0.3,
+          "twist": 2.16
+        },
+        "spine02": {
+          "a": -1.23,
+          "b": -0.3,
+          "twist": 2.16
+        },
+        "spine03": {
+          "a": -1.23,
+          "b": -0.3,
+          "twist": 2.16
+        },
+        "spine04": {
+          "a": -0.35,
+          "b": -0.3,
+          "twist": 2.16
+        },
+        "spine05": {
+          "a": -0.35,
+          "b": -0.3,
+          "twist": 2.16
+        },
+        "upperarm01.L": {
+          "a": -42,
+          "b": 2
+        },
+        "upperarm01.R": {
+          "a": -42,
+          "b": 2
+        },
+        "upperleg01.L": {
+          "a": 4.98,
+          "b": -0.7,
+          "twist": 0.09
+        },
+        "upperleg01.R": {
+          "a": 4.47,
+          "b": 2.37,
+          "twist": -0.89
+        }
+      }
+    },
+    {
+      "frame": 70,
+      "groups": [
+        "root",
+        "torso",
+        "head",
+        "arm.L",
+        "arm.R",
+        "hand.L",
+        "hand.R",
+        "leg.L",
+        "leg.R"
+      ],
+      "root": {
+        "pos": [
+          -0.01,
+          -0.0095,
+          0
+        ],
+        "heading": -0.4,
+        "pitch": 1,
+        "roll": 0.8
+      },
+      "joints": {
+        "clavicle.L": {
+          "a": 0.75
+        },
+        "clavicle.R": {
+          "a": 0.75
+        },
+        "finger1-2.L": {
+          "a": 6
+        },
+        "finger1-2.R": {
+          "a": 6
+        },
+        "finger1-3.L": {
+          "a": 6
+        },
+        "finger1-3.R": {
+          "a": 6
+        },
+        "finger2-1.L": {
+          "a": 10.5
+        },
+        "finger2-1.R": {
+          "a": 10.5
+        },
+        "finger2-2.L": {
+          "a": 15
+        },
+        "finger2-2.R": {
+          "a": 15
+        },
+        "finger2-3.L": {
+          "a": 9
+        },
+        "finger2-3.R": {
+          "a": 9
+        },
+        "finger3-1.L": {
+          "a": 10.5
+        },
+        "finger3-1.R": {
+          "a": 10.5
+        },
+        "finger3-2.L": {
+          "a": 15
+        },
+        "finger3-2.R": {
+          "a": 15
+        },
+        "finger3-3.L": {
+          "a": 9
+        },
+        "finger3-3.R": {
+          "a": 9
+        },
+        "finger4-1.L": {
+          "a": 10.5
+        },
+        "finger4-1.R": {
+          "a": 10.5
+        },
+        "finger4-2.L": {
+          "a": 15
+        },
+        "finger4-2.R": {
+          "a": 15
+        },
+        "finger4-3.L": {
+          "a": 9
+        },
+        "finger4-3.R": {
+          "a": 9
+        },
+        "finger5-1.L": {
+          "a": 10.5
+        },
+        "finger5-1.R": {
+          "a": 10.5
+        },
+        "finger5-2.L": {
+          "a": 15
+        },
+        "finger5-2.R": {
+          "a": 15
+        },
+        "finger5-3.L": {
+          "a": 9
+        },
+        "finger5-3.R": {
+          "a": 9
+        },
+        "foot.L": {
+          "a": -3.31,
+          "b": 6.28,
+          "twist": -3.84
+        },
+        "foot.R": {
+          "a": -2.89,
+          "b": 6.5,
+          "twist": -1.99
+        },
+        "head": {
+          "a": 0,
+          "twist": 4.89
+        },
+        "lowerarm01.L": {
+          "a": -10
+        },
+        "lowerarm01.R": {
+          "a": -10
+        },
+        "lowerleg01.L": {
+          "a": 7.7
+        },
+        "lowerleg01.R": {
+          "a": 6.56
+        },
+        "neck01": {
+          "a": 0,
+          "twist": 3.26
+        },
+        "spine01": {
+          "a": -0.18,
+          "b": -0.25,
+          "twist": 0.62
+        },
+        "spine02": {
+          "a": -0.63,
+          "b": -0.25,
+          "twist": 0.62
+        },
+        "spine03": {
+          "a": -0.63,
+          "b": -0.25,
+          "twist": 0.62
+        },
+        "spine04": {
+          "a": -0.18,
+          "b": -0.25,
+          "twist": 0.62
+        },
+        "spine05": {
+          "a": -0.18,
+          "b": -0.25,
+          "twist": 0.62
+        },
+        "upperarm01.L": {
+          "a": -42,
+          "b": 2
+        },
+        "upperarm01.R": {
+          "a": -42,
+          "b": 2
+        },
+        "upperleg01.L": {
+          "a": 4.98,
+          "b": -0.7,
+          "twist": 0.09
+        },
+        "upperleg01.R": {
+          "a": 4.47,
+          "b": 2.37,
+          "twist": -0.89
+        }
+      }
+    },
+    {
+      "frame": 80,
+      "groups": [
+        "root",
+        "torso",
+        "head",
+        "arm.L",
+        "arm.R",
+        "hand.L",
+        "hand.R",
+        "leg.L",
+        "leg.R"
+      ],
+      "root": {
+        "pos": [
+          -0.01,
+          -0.0095,
+          0
+        ],
+        "heading": -0.4,
+        "pitch": 1,
+        "roll": 0.8
+      },
+      "joints": {
+        "clavicle.L": {
+          "a": 0.21
+        },
+        "clavicle.R": {
+          "a": 0.21
+        },
+        "finger1-2.L": {
+          "a": 6
+        },
+        "finger1-2.R": {
+          "a": 6
+        },
+        "finger1-3.L": {
+          "a": 6
+        },
+        "finger1-3.R": {
+          "a": 6
+        },
+        "finger2-1.L": {
+          "a": 10.5
+        },
+        "finger2-1.R": {
+          "a": 10.5
+        },
+        "finger2-2.L": {
+          "a": 15
+        },
+        "finger2-2.R": {
+          "a": 15
+        },
+        "finger2-3.L": {
+          "a": 9
+        },
+        "finger2-3.R": {
+          "a": 9
+        },
+        "finger3-1.L": {
+          "a": 10.5
+        },
+        "finger3-1.R": {
+          "a": 10.5
+        },
+        "finger3-2.L": {
+          "a": 15
+        },
+        "finger3-2.R": {
+          "a": 15
+        },
+        "finger3-3.L": {
+          "a": 9
+        },
+        "finger3-3.R": {
+          "a": 9
+        },
+        "finger4-1.L": {
+          "a": 10.5
+        },
+        "finger4-1.R": {
+          "a": 10.5
+        },
+        "finger4-2.L": {
+          "a": 15
+        },
+        "finger4-2.R": {
+          "a": 15
+        },
+        "finger4-3.L": {
+          "a": 9
+        },
+        "finger4-3.R": {
+          "a": 9
+        },
+        "finger5-1.L": {
+          "a": 10.5
+        },
+        "finger5-1.R": {
+          "a": 10.5
+        },
+        "finger5-2.L": {
+          "a": 15
+        },
+        "finger5-2.R": {
+          "a": 15
+        },
+        "finger5-3.L": {
+          "a": 9
+        },
+        "finger5-3.R": {
+          "a": 9
+        },
+        "foot.L": {
+          "a": -3.31,
+          "b": 6.28,
+          "twist": -3.84
+        },
+        "foot.R": {
+          "a": -2.89,
+          "b": 6.5,
+          "twist": -1.99
+        },
+        "lowerarm01.L": {
+          "a": -10
+        },
+        "lowerarm01.R": {
+          "a": -10
+        },
+        "lowerleg01.L": {
+          "a": 7.7
+        },
+        "lowerleg01.R": {
+          "a": 6.56
+        },
+        "spine01": {
+          "a": -0.05,
+          "b": -0.23,
+          "twist": 0.08
+        },
+        "spine02": {
+          "a": -0.17,
+          "b": -0.23,
+          "twist": 0.08
+        },
+        "spine03": {
+          "a": -0.17,
+          "b": -0.23,
+          "twist": 0.08
+        },
+        "spine04": {
+          "a": -0.05,
+          "b": -0.23,
+          "twist": 0.08
+        },
+        "spine05": {
+          "a": -0.05,
+          "b": -0.23,
+          "twist": 0.08
+        },
+        "upperarm01.L": {
+          "a": -42,
+          "b": 2
+        },
+        "upperarm01.R": {
+          "a": -42,
+          "b": 2
+        },
+        "upperleg01.L": {
+          "a": 4.98,
+          "b": -0.7,
+          "twist": 0.09
+        },
+        "upperleg01.R": {
+          "a": 4.47,
+          "b": 2.37,
+          "twist": -0.89
+        }
+      }
+    },
+    {
+      "frame": 90,
+      "groups": [
+        "root",
+        "torso",
+        "head",
+        "arm.L",
+        "arm.R",
+        "hand.L",
+        "hand.R",
+        "leg.L",
+        "leg.R"
+      ],
+      "root": {
+        "pos": [
+          -0.01,
+          -0.0095,
+          0
+        ],
+        "heading": -0.4,
+        "pitch": 1,
+        "roll": 0.8
+      },
+      "joints": {
+        "finger1-2.L": {
+          "a": 6
+        },
+        "finger1-2.R": {
+          "a": 6
+        },
+        "finger1-3.L": {
+          "a": 6
+        },
+        "finger1-3.R": {
+          "a": 6
+        },
+        "finger2-1.L": {
+          "a": 10.5
+        },
+        "finger2-1.R": {
+          "a": 10.5
+        },
+        "finger2-2.L": {
+          "a": 15
+        },
+        "finger2-2.R": {
+          "a": 15
+        },
+        "finger2-3.L": {
+          "a": 9
+        },
+        "finger2-3.R": {
+          "a": 9
+        },
+        "finger3-1.L": {
+          "a": 10.5
+        },
+        "finger3-1.R": {
+          "a": 10.5
+        },
+        "finger3-2.L": {
+          "a": 15
+        },
+        "finger3-2.R": {
+          "a": 15
+        },
+        "finger3-3.L": {
+          "a": 9
+        },
+        "finger3-3.R": {
+          "a": 9
+        },
+        "finger4-1.L": {
+          "a": 10.5
+        },
+        "finger4-1.R": {
+          "a": 10.5
+        },
+        "finger4-2.L": {
+          "a": 15
+        },
+        "finger4-2.R": {
+          "a": 15
+        },
+        "finger4-3.L": {
+          "a": 9
+        },
+        "finger4-3.R": {
+          "a": 9
+        },
+        "finger5-1.L": {
+          "a": 10.5
+        },
+        "finger5-1.R": {
+          "a": 10.5
+        },
+        "finger5-2.L": {
+          "a": 15
+        },
+        "finger5-2.R": {
+          "a": 15
+        },
+        "finger5-3.L": {
+          "a": 9
+        },
+        "finger5-3.R": {
+          "a": 9
+        },
+        "foot.L": {
+          "a": -3.31,
+          "b": 6.28,
+          "twist": -3.84
+        },
+        "foot.R": {
+          "a": -2.89,
+          "b": 6.5,
+          "twist": -1.99
+        },
+        "lowerarm01.L": {
+          "a": -10
+        },
+        "lowerarm01.R": {
+          "a": -10
+        },
+        "lowerleg01.L": {
+          "a": 7.7
+        },
+        "lowerleg01.R": {
+          "a": 6.56
+        },
+        "spine01": {
+          "a": 0,
+          "b": -0.23,
+          "twist": 0.08
+        },
+        "spine02": {
+          "a": 0,
+          "b": -0.23,
+          "twist": 0.08
+        },
+        "spine03": {
+          "a": 0,
+          "b": -0.23,
+          "twist": 0.08
+        },
+        "spine04": {
+          "a": 0,
+          "b": -0.23,
+          "twist": 0.08
+        },
+        "spine05": {
+          "a": 0,
+          "b": -0.23,
+          "twist": 0.08
+        },
+        "upperarm01.L": {
+          "a": -42,
+          "b": 2
+        },
+        "upperarm01.R": {
+          "a": -42,
+          "b": 2
+        },
+        "upperleg01.L": {
+          "a": 4.98,
+          "b": -0.7,
+          "twist": 0.09
+        },
+        "upperleg01.R": {
+          "a": 4.47,
+          "b": 2.37,
+          "twist": -0.89
+        }
+      }
+    },
+    {
+      "frame": 100,
+      "groups": [
+        "root",
+        "torso",
+        "head",
+        "arm.L",
+        "arm.R",
+        "hand.L",
+        "hand.R",
+        "leg.L",
+        "leg.R"
+      ],
+      "root": {
+        "pos": [
+          -0.01,
+          -0.0095,
+          0
+        ],
+        "heading": -0.4,
+        "pitch": 1,
+        "roll": 0.8
+      },
+      "joints": {
+        "clavicle.L": {
+          "a": 0.45
+        },
+        "clavicle.R": {
+          "a": 0.45
+        },
+        "finger1-2.L": {
+          "a": 6
+        },
+        "finger1-2.R": {
+          "a": 6
+        },
+        "finger1-3.L": {
+          "a": 6
+        },
+        "finger1-3.R": {
+          "a": 6
+        },
+        "finger2-1.L": {
+          "a": 10.5
+        },
+        "finger2-1.R": {
+          "a": 10.5
+        },
+        "finger2-2.L": {
+          "a": 15
+        },
+        "finger2-2.R": {
+          "a": 15
+        },
+        "finger2-3.L": {
+          "a": 9
+        },
+        "finger2-3.R": {
+          "a": 9
+        },
+        "finger3-1.L": {
+          "a": 10.5
+        },
+        "finger3-1.R": {
+          "a": 10.5
+        },
+        "finger3-2.L": {
+          "a": 15
+        },
+        "finger3-2.R": {
+          "a": 15
+        },
+        "finger3-3.L": {
+          "a": 9
+        },
+        "finger3-3.R": {
+          "a": 9
+        },
+        "finger4-1.L": {
+          "a": 10.5
+        },
+        "finger4-1.R": {
+          "a": 10.5
+        },
+        "finger4-2.L": {
+          "a": 15
+        },
+        "finger4-2.R": {
+          "a": 15
+        },
+        "finger4-3.L": {
+          "a": 9
+        },
+        "finger4-3.R": {
+          "a": 9
+        },
+        "finger5-1.L": {
+          "a": 10.5
+        },
+        "finger5-1.R": {
+          "a": 10.5
+        },
+        "finger5-2.L": {
+          "a": 15
+        },
+        "finger5-2.R": {
+          "a": 15
+        },
+        "finger5-3.L": {
+          "a": 9
+        },
+        "finger5-3.R": {
+          "a": 9
+        },
+        "foot.L": {
+          "a": -3.31,
+          "b": 6.28,
+          "twist": -3.84
+        },
+        "foot.R": {
+          "a": -2.89,
+          "b": 6.5,
+          "twist": -1.99
+        },
+        "head": {
+          "a": 5.93,
+          "twist": -10.28
+        },
+        "lowerarm01.L": {
+          "a": -10
+        },
+        "lowerarm01.R": {
+          "a": -10
+        },
+        "lowerleg01.L": {
+          "a": 7.7
+        },
+        "lowerleg01.R": {
+          "a": 6.56
+        },
+        "neck01": {
+          "a": 0,
+          "twist": -6.85
+        },
+        "spine01": {
+          "a": -0.11,
+          "b": -0.21,
+          "twist": -1.09
+        },
+        "spine02": {
+          "a": -0.38,
+          "b": -0.21,
+          "twist": -1.09
+        },
+        "spine03": {
+          "a": -0.38,
+          "b": -0.21,
+          "twist": -1.09
+        },
+        "spine04": {
+          "a": -0.11,
+          "b": -0.21,
+          "twist": -1.09
+        },
+        "spine05": {
+          "a": -0.11,
+          "b": -0.21,
+          "twist": -1.09
+        },
+        "upperarm01.L": {
+          "a": -42,
+          "b": 2
+        },
+        "upperarm01.R": {
+          "a": -42,
+          "b": 2
+        },
+        "upperleg01.L": {
+          "a": 4.98,
+          "b": -0.7,
+          "twist": 0.09
+        },
+        "upperleg01.R": {
+          "a": 4.47,
+          "b": 2.37,
+          "twist": -0.89
+        }
+      }
+    },
+    {
+      "frame": 110,
+      "groups": [
+        "root",
+        "torso",
+        "head",
+        "arm.L",
+        "arm.R",
+        "hand.L",
+        "hand.R",
+        "leg.L",
+        "leg.R"
+      ],
+      "root": {
+        "pos": [
+          -0.01,
+          -0.0095,
+          0
+        ],
+        "heading": -0.4,
+        "pitch": 1,
+        "roll": 0.8
+      },
+      "joints": {
+        "clavicle.L": {
+          "a": 1.47
+        },
+        "clavicle.R": {
+          "a": 1.47
+        },
+        "finger1-2.L": {
+          "a": 6
+        },
+        "finger1-2.R": {
+          "a": 6
+        },
+        "finger1-3.L": {
+          "a": 6
+        },
+        "finger1-3.R": {
+          "a": 6
+        },
+        "finger2-1.L": {
+          "a": 10.5
+        },
+        "finger2-1.R": {
+          "a": 10.5
+        },
+        "finger2-2.L": {
+          "a": 15
+        },
+        "finger2-2.R": {
+          "a": 15
+        },
+        "finger2-3.L": {
+          "a": 9
+        },
+        "finger2-3.R": {
+          "a": 9
+        },
+        "finger3-1.L": {
+          "a": 10.5
+        },
+        "finger3-1.R": {
+          "a": 10.5
+        },
+        "finger3-2.L": {
+          "a": 15
+        },
+        "finger3-2.R": {
+          "a": 15
+        },
+        "finger3-3.L": {
+          "a": 9
+        },
+        "finger3-3.R": {
+          "a": 9
+        },
+        "finger4-1.L": {
+          "a": 10.5
+        },
+        "finger4-1.R": {
+          "a": 10.5
+        },
+        "finger4-2.L": {
+          "a": 15
+        },
+        "finger4-2.R": {
+          "a": 15
+        },
+        "finger4-3.L": {
+          "a": 9
+        },
+        "finger4-3.R": {
+          "a": 9
+        },
+        "finger5-1.L": {
+          "a": 10.5
+        },
+        "finger5-1.R": {
+          "a": 10.5
+        },
+        "finger5-2.L": {
+          "a": 15
+        },
+        "finger5-2.R": {
+          "a": 15
+        },
+        "finger5-3.L": {
+          "a": 9
+        },
+        "finger5-3.R": {
+          "a": 9
+        },
+        "foot.L": {
+          "a": -3.31,
+          "b": 6.28,
+          "twist": -3.84
+        },
+        "foot.R": {
+          "a": -2.89,
+          "b": 6.5,
+          "twist": -1.99
+        },
+        "head": {
+          "a": 8,
+          "twist": -13.83
+        },
+        "lowerarm01.L": {
+          "a": -10
+        },
+        "lowerarm01.R": {
+          "a": -10
+        },
+        "lowerleg01.L": {
+          "a": 7.7
+        },
+        "lowerleg01.R": {
+          "a": 6.56
+        },
+        "neck01": {
+          "a": 0,
+          "twist": -9.22
+        },
+        "spine01": {
+          "a": -0.35,
+          "b": -0.18,
+          "twist": -1.49
+        },
+        "spine02": {
+          "a": -1.23,
+          "b": -0.18,
+          "twist": -1.49
+        },
+        "spine03": {
+          "a": -1.23,
+          "b": -0.18,
+          "twist": -1.49
+        },
+        "spine04": {
+          "a": -0.35,
+          "b": -0.18,
+          "twist": -1.49
+        },
+        "spine05": {
+          "a": -0.35,
+          "b": -0.18,
+          "twist": -1.49
+        },
+        "upperarm01.L": {
+          "a": -42,
+          "b": 2
+        },
+        "upperarm01.R": {
+          "a": -42,
+          "b": 2
+        },
+        "upperleg01.L": {
+          "a": 4.98,
+          "b": -0.7,
+          "twist": 0.09
+        },
+        "upperleg01.R": {
+          "a": 4.47,
+          "b": 2.37,
+          "twist": -0.89
+        }
+      }
+    },
+    {
+      "frame": 120,
+      "groups": [
+        "root",
+        "torso",
+        "head",
+        "arm.L",
+        "arm.R",
+        "hand.L",
+        "hand.R",
+        "leg.L",
+        "leg.R"
+      ],
+      "root": {
+        "pos": [
+          -0.01,
+          -0.0095,
+          0
+        ],
+        "heading": -0.4,
+        "pitch": 1,
+        "roll": 0.8
+      },
+      "joints": {
+        "clavicle.L": {
+          "a": 2.33
+        },
+        "clavicle.R": {
+          "a": 2.33
+        },
+        "finger1-2.L": {
+          "a": 6
+        },
+        "finger1-2.R": {
+          "a": 6
+        },
+        "finger1-3.L": {
+          "a": 6
+        },
+        "finger1-3.R": {
+          "a": 6
+        },
+        "finger2-1.L": {
+          "a": 10.5
+        },
+        "finger2-1.R": {
+          "a": 10.5
+        },
+        "finger2-2.L": {
+          "a": 15
+        },
+        "finger2-2.R": {
+          "a": 15
+        },
+        "finger2-3.L": {
+          "a": 9
+        },
+        "finger2-3.R": {
+          "a": 9
+        },
+        "finger3-1.L": {
+          "a": 10.5
+        },
+        "finger3-1.R": {
+          "a": 10.5
+        },
+        "finger3-2.L": {
+          "a": 15
+        },
+        "finger3-2.R": {
+          "a": 15
+        },
+        "finger3-3.L": {
+          "a": 9
+        },
+        "finger3-3.R": {
+          "a": 9
+        },
+        "finger4-1.L": {
+          "a": 10.5
+        },
+        "finger4-1.R": {
+          "a": 10.5
+        },
+        "finger4-2.L": {
+          "a": 15
+        },
+        "finger4-2.R": {
+          "a": 15
+        },
+        "finger4-3.L": {
+          "a": 9
+        },
+        "finger4-3.R": {
+          "a": 9
+        },
+        "finger5-1.L": {
+          "a": 10.5
+        },
+        "finger5-1.R": {
+          "a": 10.5
+        },
+        "finger5-2.L": {
+          "a": 15
+        },
+        "finger5-2.R": {
+          "a": 15
+        },
+        "finger5-3.L": {
+          "a": 9
+        },
+        "finger5-3.R": {
+          "a": 9
+        },
+        "foot.L": {
+          "a": -3.31,
+          "b": 6.28,
+          "twist": -3.84
+        },
+        "foot.R": {
+          "a": -2.89,
+          "b": 6.5,
+          "twist": -1.99
+        },
+        "head": {
+          "a": 8,
+          "twist": -13.86
+        },
+        "lowerarm01.L": {
+          "a": -10
+        },
+        "lowerarm01.R": {
+          "a": -10
+        },
+        "lowerleg01.L": {
+          "a": 7.7
+        },
+        "lowerleg01.R": {
+          "a": 6.56
+        },
+        "neck01": {
+          "a": 0,
+          "twist": -9.24
+        },
+        "spine01": {
+          "a": -0.56,
+          "b": -0.16,
+          "twist": -1.5
+        },
+        "spine02": {
+          "a": -1.96,
+          "b": -0.16,
+          "twist": -1.5
+        },
+        "spine03": {
+          "a": -1.96,
+          "b": -0.16,
+          "twist": -1.5
+        },
+        "spine04": {
+          "a": -0.56,
+          "b": -0.16,
+          "twist": -1.5
+        },
+        "spine05": {
+          "a": -0.56,
+          "b": -0.16,
+          "twist": -1.5
+        },
+        "upperarm01.L": {
+          "a": -42,
+          "b": 2
+        },
+        "upperarm01.R": {
+          "a": -42,
+          "b": 2
+        },
+        "upperleg01.L": {
+          "a": 4.98,
+          "b": -0.7,
+          "twist": 0.09
+        },
+        "upperleg01.R": {
+          "a": 4.47,
+          "b": 2.37,
+          "twist": -0.89
+        }
+      }
+    },
+    {
+      "frame": 130,
+      "groups": [
+        "root",
+        "torso",
+        "head",
+        "arm.L",
+        "arm.R",
+        "hand.L",
+        "hand.R",
+        "leg.L",
+        "leg.R"
+      ],
+      "root": {
+        "pos": [
+          -0.01,
+          -0.0095,
+          0
+        ],
+        "heading": -0.4,
+        "pitch": 1,
+        "roll": 0.8
+      },
+      "joints": {
+        "clavicle.L": {
+          "a": 2.47
+        },
+        "clavicle.R": {
+          "a": 2.47
+        },
+        "finger1-2.L": {
+          "a": 6
+        },
+        "finger1-2.R": {
+          "a": 6
+        },
+        "finger1-3.L": {
+          "a": 6
+        },
+        "finger1-3.R": {
+          "a": 6
+        },
+        "finger2-1.L": {
+          "a": 10.5
+        },
+        "finger2-1.R": {
+          "a": 10.5
+        },
+        "finger2-2.L": {
+          "a": 15
+        },
+        "finger2-2.R": {
+          "a": 15
+        },
+        "finger2-3.L": {
+          "a": 9
+        },
+        "finger2-3.R": {
+          "a": 9
+        },
+        "finger3-1.L": {
+          "a": 10.5
+        },
+        "finger3-1.R": {
+          "a": 10.5
+        },
+        "finger3-2.L": {
+          "a": 15
+        },
+        "finger3-2.R": {
+          "a": 15
+        },
+        "finger3-3.L": {
+          "a": 9
+        },
+        "finger3-3.R": {
+          "a": 9
+        },
+        "finger4-1.L": {
+          "a": 10.5
+        },
+        "finger4-1.R": {
+          "a": 10.5
+        },
+        "finger4-2.L": {
+          "a": 15
+        },
+        "finger4-2.R": {
+          "a": 15
+        },
+        "finger4-3.L": {
+          "a": 9
+        },
+        "finger4-3.R": {
+          "a": 9
+        },
+        "finger5-1.L": {
+          "a": 10.5
+        },
+        "finger5-1.R": {
+          "a": 10.5
+        },
+        "finger5-2.L": {
+          "a": 15
+        },
+        "finger5-2.R": {
+          "a": 15
+        },
+        "finger5-3.L": {
+          "a": 9
+        },
+        "finger5-3.R": {
+          "a": 9
+        },
+        "foot.L": {
+          "a": -3.31,
+          "b": 6.28,
+          "twist": -3.84
+        },
+        "foot.R": {
+          "a": -2.89,
+          "b": 6.5,
+          "twist": -1.99
+        },
+        "head": {
+          "a": 8,
+          "twist": -13.86
+        },
+        "lowerarm01.L": {
+          "a": -10
+        },
+        "lowerarm01.R": {
+          "a": -10
+        },
+        "lowerleg01.L": {
+          "a": 7.7
+        },
+        "lowerleg01.R": {
+          "a": 6.56
+        },
+        "neck01": {
+          "a": 0,
+          "twist": -9.24
+        },
+        "spine01": {
+          "a": -0.59,
+          "b": -0.16,
+          "twist": -1.5
+        },
+        "spine02": {
+          "a": -2.07,
+          "b": -0.16,
+          "twist": -1.5
+        },
+        "spine03": {
+          "a": -2.07,
+          "b": -0.16,
+          "twist": -1.5
+        },
+        "spine04": {
+          "a": -0.59,
+          "b": -0.16,
+          "twist": -1.5
+        },
+        "spine05": {
+          "a": -0.59,
+          "b": -0.16,
+          "twist": -1.5
+        },
+        "upperarm01.L": {
+          "a": -42,
+          "b": 2
+        },
+        "upperarm01.R": {
+          "a": -42,
+          "b": 2
+        },
+        "upperleg01.L": {
+          "a": 4.98,
+          "b": -0.7,
+          "twist": 0.09
+        },
+        "upperleg01.R": {
+          "a": 4.47,
+          "b": 2.37,
+          "twist": -0.89
+        }
+      }
+    },
+    {
+      "frame": 140,
+      "groups": [
+        "root",
+        "torso",
+        "head",
+        "arm.L",
+        "arm.R",
+        "hand.L",
+        "hand.R",
+        "leg.L",
+        "leg.R"
+      ],
+      "root": {
+        "pos": [
+          -0.01,
+          -0.0095,
+          0
+        ],
+        "heading": -0.4,
+        "pitch": 1,
+        "roll": 0.8
+      },
+      "joints": {
+        "clavicle.L": {
+          "a": 2.11
+        },
+        "clavicle.R": {
+          "a": 2.11
+        },
+        "finger1-2.L": {
+          "a": 6
+        },
+        "finger1-2.R": {
+          "a": 6
+        },
+        "finger1-3.L": {
+          "a": 6
+        },
+        "finger1-3.R": {
+          "a": 6
+        },
+        "finger2-1.L": {
+          "a": 10.5
+        },
+        "finger2-1.R": {
+          "a": 10.5
+        },
+        "finger2-2.L": {
+          "a": 15
+        },
+        "finger2-2.R": {
+          "a": 15
+        },
+        "finger2-3.L": {
+          "a": 9
+        },
+        "finger2-3.R": {
+          "a": 9
+        },
+        "finger3-1.L": {
+          "a": 10.5
+        },
+        "finger3-1.R": {
+          "a": 10.5
+        },
+        "finger3-2.L": {
+          "a": 15
+        },
+        "finger3-2.R": {
+          "a": 15
+        },
+        "finger3-3.L": {
+          "a": 9
+        },
+        "finger3-3.R": {
+          "a": 9
+        },
+        "finger4-1.L": {
+          "a": 10.5
+        },
+        "finger4-1.R": {
+          "a": 10.5
+        },
+        "finger4-2.L": {
+          "a": 15
+        },
+        "finger4-2.R": {
+          "a": 15
+        },
+        "finger4-3.L": {
+          "a": 9
+        },
+        "finger4-3.R": {
+          "a": 9
+        },
+        "finger5-1.L": {
+          "a": 10.5
+        },
+        "finger5-1.R": {
+          "a": 10.5
+        },
+        "finger5-2.L": {
+          "a": 15
+        },
+        "finger5-2.R": {
+          "a": 15
+        },
+        "finger5-3.L": {
+          "a": 9
+        },
+        "finger5-3.R": {
+          "a": 9
+        },
+        "foot.L": {
+          "a": -3.31,
+          "b": 6.28,
+          "twist": -3.84
+        },
+        "foot.R": {
+          "a": -2.89,
+          "b": 6.5,
+          "twist": -1.99
+        },
+        "head": {
+          "a": 4,
+          "twist": -7
+        },
+        "lowerarm01.L": {
+          "a": -10
+        },
+        "lowerarm01.R": {
+          "a": -10
+        },
+        "lowerleg01.L": {
+          "a": 7.7
+        },
+        "lowerleg01.R": {
+          "a": 6.56
+        },
+        "neck01": {
+          "a": 0,
+          "twist": -4.67
+        },
+        "spine01": {
+          "a": -0.51,
+          "b": -0.2,
+          "twist": -0.71
+        },
+        "spine02": {
+          "a": -1.77,
+          "b": -0.2,
+          "twist": -0.71
+        },
+        "spine03": {
+          "a": -1.77,
+          "b": -0.2,
+          "twist": -0.71
+        },
+        "spine04": {
+          "a": -0.51,
+          "b": -0.2,
+          "twist": -0.71
+        },
+        "spine05": {
+          "a": -0.51,
+          "b": -0.2,
+          "twist": -0.71
+        },
+        "upperarm01.L": {
+          "a": -42,
+          "b": 2
+        },
+        "upperarm01.R": {
+          "a": -42,
+          "b": 2
+        },
+        "upperleg01.L": {
+          "a": 4.98,
+          "b": -0.7,
+          "twist": 0.09
+        },
+        "upperleg01.R": {
+          "a": 4.47,
+          "b": 2.37,
+          "twist": -0.89
+        }
+      }
+    },
+    {
+      "frame": 150,
+      "groups": [
+        "root",
+        "torso",
+        "head",
+        "arm.L",
+        "arm.R",
+        "hand.L",
+        "hand.R",
+        "leg.L",
+        "leg.R"
+      ],
+      "root": {
+        "pos": [
+          -0.01,
+          -0.0095,
+          0
+        ],
+        "heading": -0.4,
+        "pitch": 1,
+        "roll": 0.8
+      },
+      "joints": {
+        "clavicle.L": {
+          "a": 1.47
+        },
+        "clavicle.R": {
+          "a": 1.47
+        },
+        "finger1-2.L": {
+          "a": 6
+        },
+        "finger1-2.R": {
+          "a": 6
+        },
+        "finger1-3.L": {
+          "a": 6
+        },
+        "finger1-3.R": {
+          "a": 6
+        },
+        "finger2-1.L": {
+          "a": 10.5
+        },
+        "finger2-1.R": {
+          "a": 10.5
+        },
+        "finger2-2.L": {
+          "a": 15
+        },
+        "finger2-2.R": {
+          "a": 15
+        },
+        "finger2-3.L": {
+          "a": 9
+        },
+        "finger2-3.R": {
+          "a": 9
+        },
+        "finger3-1.L": {
+          "a": 10.5
+        },
+        "finger3-1.R": {
+          "a": 10.5
+        },
+        "finger3-2.L": {
+          "a": 15
+        },
+        "finger3-2.R": {
+          "a": 15
+        },
+        "finger3-3.L": {
+          "a": 9
+        },
+        "finger3-3.R": {
+          "a": 9
+        },
+        "finger4-1.L": {
+          "a": 10.5
+        },
+        "finger4-1.R": {
+          "a": 10.5
+        },
+        "finger4-2.L": {
+          "a": 15
+        },
+        "finger4-2.R": {
+          "a": 15
+        },
+        "finger4-3.L": {
+          "a": 9
+        },
+        "finger4-3.R": {
+          "a": 9
+        },
+        "finger5-1.L": {
+          "a": 10.5
+        },
+        "finger5-1.R": {
+          "a": 10.5
+        },
+        "finger5-2.L": {
+          "a": 15
+        },
+        "finger5-2.R": {
+          "a": 15
+        },
+        "finger5-3.L": {
+          "a": 9
+        },
+        "finger5-3.R": {
+          "a": 9
+        },
+        "foot.L": {
+          "a": -3.31,
+          "b": 6.28,
+          "twist": -3.84
+        },
+        "foot.R": {
+          "a": -2.89,
+          "b": 6.5,
+          "twist": -1.99
+        },
+        "lowerarm01.L": {
+          "a": -10
+        },
+        "lowerarm01.R": {
+          "a": -10
+        },
+        "lowerleg01.L": {
+          "a": 7.7
+        },
+        "lowerleg01.R": {
+          "a": 6.56
+        },
+        "spine01": {
+          "a": -0.35,
+          "b": -0.23,
+          "twist": 0.07
+        },
+        "spine02": {
+          "a": -1.23,
+          "b": -0.23,
+          "twist": 0.07
+        },
+        "spine03": {
+          "a": -1.23,
+          "b": -0.23,
+          "twist": 0.07
+        },
+        "spine04": {
+          "a": -0.35,
+          "b": -0.23,
+          "twist": 0.07
+        },
+        "spine05": {
+          "a": -0.35,
+          "b": -0.23,
+          "twist": 0.07
+        },
+        "upperarm01.L": {
+          "a": -42,
+          "b": 2
+        },
+        "upperarm01.R": {
+          "a": -42,
+          "b": 2
+        },
+        "upperleg01.L": {
+          "a": 4.98,
+          "b": -0.7,
+          "twist": 0.09
+        },
+        "upperleg01.R": {
+          "a": 4.47,
+          "b": 2.37,
+          "twist": -0.89
+        }
+      }
+    },
+    {
+      "frame": 160,
+      "groups": [
+        "root",
+        "torso",
+        "head",
+        "arm.L",
+        "arm.R",
+        "hand.L",
+        "hand.R",
+        "leg.L",
+        "leg.R"
+      ],
+      "root": {
+        "pos": [
+          -0.01,
+          -0.0095,
+          0
+        ],
+        "heading": -0.4,
+        "pitch": 1,
+        "roll": 0.8
+      },
+      "joints": {
+        "clavicle.L": {
+          "a": 0.75
+        },
+        "clavicle.R": {
+          "a": 0.75
+        },
+        "finger1-2.L": {
+          "a": 6
+        },
+        "finger1-2.R": {
+          "a": 6
+        },
+        "finger1-3.L": {
+          "a": 6
+        },
+        "finger1-3.R": {
+          "a": 6
+        },
+        "finger2-1.L": {
+          "a": 10.5
+        },
+        "finger2-1.R": {
+          "a": 10.5
+        },
+        "finger2-2.L": {
+          "a": 15
+        },
+        "finger2-2.R": {
+          "a": 15
+        },
+        "finger2-3.L": {
+          "a": 9
+        },
+        "finger2-3.R": {
+          "a": 9
+        },
+        "finger3-1.L": {
+          "a": 10.5
+        },
+        "finger3-1.R": {
+          "a": 10.5
+        },
+        "finger3-2.L": {
+          "a": 15
+        },
+        "finger3-2.R": {
+          "a": 15
+        },
+        "finger3-3.L": {
+          "a": 9
+        },
+        "finger3-3.R": {
+          "a": 9
+        },
+        "finger4-1.L": {
+          "a": 10.5
+        },
+        "finger4-1.R": {
+          "a": 10.5
+        },
+        "finger4-2.L": {
+          "a": 15
+        },
+        "finger4-2.R": {
+          "a": 15
+        },
+        "finger4-3.L": {
+          "a": 9
+        },
+        "finger4-3.R": {
+          "a": 9
+        },
+        "finger5-1.L": {
+          "a": 10.5
+        },
+        "finger5-1.R": {
+          "a": 10.5
+        },
+        "finger5-2.L": {
+          "a": 15
+        },
+        "finger5-2.R": {
+          "a": 15
+        },
+        "finger5-3.L": {
+          "a": 9
+        },
+        "finger5-3.R": {
+          "a": 9
+        },
+        "foot.L": {
+          "a": -3.31,
+          "b": 6.28,
+          "twist": -3.84
+        },
+        "foot.R": {
+          "a": -2.89,
+          "b": 6.5,
+          "twist": -1.99
+        },
+        "lowerarm01.L": {
+          "a": -10
+        },
+        "lowerarm01.R": {
+          "a": -10
+        },
+        "lowerleg01.L": {
+          "a": 7.7
+        },
+        "lowerleg01.R": {
+          "a": 6.56
+        },
+        "spine01": {
+          "a": -0.18,
+          "b": -0.23,
+          "twist": 0.08
+        },
+        "spine02": {
+          "a": -0.63,
+          "b": -0.23,
+          "twist": 0.08
+        },
+        "spine03": {
+          "a": -0.63,
+          "b": -0.23,
+          "twist": 0.08
+        },
+        "spine04": {
+          "a": -0.18,
+          "b": -0.23,
+          "twist": 0.08
+        },
+        "spine05": {
+          "a": -0.18,
+          "b": -0.23,
+          "twist": 0.08
+        },
+        "upperarm01.L": {
+          "a": -42,
+          "b": 2
+        },
+        "upperarm01.R": {
+          "a": -42,
+          "b": 2
+        },
+        "upperleg01.L": {
+          "a": 4.98,
+          "b": -0.7,
+          "twist": 0.09
+        },
+        "upperleg01.R": {
+          "a": 4.47,
+          "b": 2.37,
+          "twist": -0.89
+        }
+      }
+    },
+    {
+      "frame": 170,
+      "groups": [
+        "root",
+        "torso",
+        "head",
+        "arm.L",
+        "arm.R",
+        "hand.L",
+        "hand.R",
+        "leg.L",
+        "leg.R"
+      ],
+      "root": {
+        "pos": [
+          -0.01,
+          -0.0095,
+          0
+        ],
+        "heading": -0.4,
+        "pitch": 1,
+        "roll": 0.8
+      },
+      "joints": {
+        "clavicle.L": {
+          "a": 0.21
+        },
+        "clavicle.R": {
+          "a": 0.21
+        },
+        "finger1-2.L": {
+          "a": 6
+        },
+        "finger1-2.R": {
+          "a": 6
+        },
+        "finger1-3.L": {
+          "a": 6
+        },
+        "finger1-3.R": {
+          "a": 6
+        },
+        "finger2-1.L": {
+          "a": 10.5
+        },
+        "finger2-1.R": {
+          "a": 10.5
+        },
+        "finger2-2.L": {
+          "a": 15
+        },
+        "finger2-2.R": {
+          "a": 15
+        },
+        "finger2-3.L": {
+          "a": 9
+        },
+        "finger2-3.R": {
+          "a": 9
+        },
+        "finger3-1.L": {
+          "a": 10.5
+        },
+        "finger3-1.R": {
+          "a": 10.5
+        },
+        "finger3-2.L": {
+          "a": 15
+        },
+        "finger3-2.R": {
+          "a": 15
+        },
+        "finger3-3.L": {
+          "a": 9
+        },
+        "finger3-3.R": {
+          "a": 9
+        },
+        "finger4-1.L": {
+          "a": 10.5
+        },
+        "finger4-1.R": {
+          "a": 10.5
+        },
+        "finger4-2.L": {
+          "a": 15
+        },
+        "finger4-2.R": {
+          "a": 15
+        },
+        "finger4-3.L": {
+          "a": 9
+        },
+        "finger4-3.R": {
+          "a": 9
+        },
+        "finger5-1.L": {
+          "a": 10.5
+        },
+        "finger5-1.R": {
+          "a": 10.5
+        },
+        "finger5-2.L": {
+          "a": 15
+        },
+        "finger5-2.R": {
+          "a": 15
+        },
+        "finger5-3.L": {
+          "a": 9
+        },
+        "finger5-3.R": {
+          "a": 9
+        },
+        "foot.L": {
+          "a": -3.31,
+          "b": 6.28,
+          "twist": -3.84
+        },
+        "foot.R": {
+          "a": -2.89,
+          "b": 6.5,
+          "twist": -1.99
+        },
+        "lowerarm01.L": {
+          "a": -10
+        },
+        "lowerarm01.R": {
+          "a": -10
+        },
+        "lowerleg01.L": {
+          "a": 7.7
+        },
+        "lowerleg01.R": {
+          "a": 6.56
+        },
+        "spine01": {
+          "a": -0.05,
+          "b": -0.23,
+          "twist": 0.08
+        },
+        "spine02": {
+          "a": -0.17,
+          "b": -0.23,
+          "twist": 0.08
+        },
+        "spine03": {
+          "a": -0.17,
+          "b": -0.23,
+          "twist": 0.08
+        },
+        "spine04": {
+          "a": -0.05,
+          "b": -0.23,
+          "twist": 0.08
+        },
+        "spine05": {
+          "a": -0.05,
+          "b": -0.23,
+          "twist": 0.08
+        },
+        "upperarm01.L": {
+          "a": -42,
+          "b": 2
+        },
+        "upperarm01.R": {
+          "a": -42,
+          "b": 2
+        },
+        "upperleg01.L": {
+          "a": 4.98,
+          "b": -0.7,
+          "twist": 0.09
+        },
+        "upperleg01.R": {
+          "a": 4.47,
+          "b": 2.37,
+          "twist": -0.89
+        }
+      }
+    }
+  ],
+  "contacts": {
+    "spans": [
+      {
+        "limb": "foot.L",
+        "from": 0,
+        "to": 179
+      },
+      {
+        "limb": "foot.R",
+        "from": 0,
+        "to": 179
+      }
+    ]
+  }
+}
