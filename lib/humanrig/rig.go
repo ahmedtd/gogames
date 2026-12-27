@@ -53,16 +53,24 @@ type Motions struct {
 	Idle *figure.Motion
 	// Gaits travel, by Gait.
 	Gaits [numGaits]*figure.Motion
+	// Run is the walk faster: a loop that travels ahead, in step with
+	// the gaits, that the walk blends into as the pace rises past it.
+	Run *figure.Motion
 }
 
 // MotionNames are the stock animations' names (in data/animations) a
-// rig's motions are made from: the idle, then the gaits in order.
-var MotionNames = []string{"idle", "walk", "strafe-left", "walk-back", "strafe-right"}
+// rig's motions are made from: the idle, the gaits in order, and the
+// run.
+var MotionNames = []string{"idle", "walk", "strafe-left", "walk-back", "strafe-right", "run"}
 
 // Set puts the motion of the stock animation named in its place.
 func (m *Motions) Set(name string, mo *figure.Motion) error {
-	if name == "idle" {
+	switch name {
+	case "idle":
 		m.Idle = mo
+		return nil
+	case "run":
+		m.Run = mo
 		return nil
 	}
 	for g, n := range gaitNames {
@@ -167,6 +175,7 @@ type Rig struct {
 	turnFor bool // turning on the spot to face the focus
 	phase   float64
 	idleT   float64
+	pace    float64
 	blend   Blend
 
 	att Attention
@@ -188,10 +197,12 @@ type Attention struct {
 }
 
 // Blend is how the motions were mixed at the last step: the gaits'
-// weights, then the idle's; and the gait chosen to go by.
+// weights, then the idle's; how much of the walk's weight was the run's;
+// and the gait chosen to go by.
 type Blend struct {
 	Gaits [numGaits]float64
 	Idle  float64
+	Run   float64
 	Gait  Gait
 }
 
@@ -246,13 +257,25 @@ func (r *Rig) check() error {
 	if r.motions.Idle == nil {
 		return fmt.Errorf("humanrig: no idle motion")
 	}
-	for g, m := range r.motions.Gaits {
+	travels := func(name string, m *figure.Motion) error {
 		if m == nil {
-			return fmt.Errorf("humanrig: no %s motion", Gait(g))
+			return fmt.Errorf("humanrig: no %s motion", name)
 		}
 		if !m.Loops || m.Travel.Len() == 0 {
-			return fmt.Errorf("humanrig: %s does not loop and travel", Gait(g))
+			return fmt.Errorf("humanrig: %s does not loop and travel", name)
 		}
+		return nil
+	}
+	for g, m := range r.motions.Gaits {
+		if err := travels(Gait(g).String(), m); err != nil {
+			return err
+		}
+	}
+	if err := travels("run", r.motions.Run); err != nil {
+		return err
+	}
+	if r.runSpeed() <= r.speed(Walk) {
+		return fmt.Errorf("humanrig: the run is no faster than the walk")
 	}
 	return nil
 }
@@ -333,6 +356,31 @@ func (r *Rig) speed(g Gait) float64 {
 	return m.Travel.Len() / m.Seconds()
 }
 
+// runSpeed is the run's speed in its motion (m/s).
+func (r *Rig) runSpeed() float64 {
+	m := r.motions.Run
+	return m.Travel.Len() / m.Seconds()
+}
+
+// SetPace sets the speed to go at (m/s): up to the run's ahead, and up
+// to each other gait's own; 0 is the walk's.
+func (r *Rig) SetPace(speed float64) { r.pace = max(speed, 0) }
+
+// Pace is the speed it goes at, as SetPace set it (0, the walk's).
+func (r *Rig) Pace() float64 { return r.pace }
+
+// top is how fast gait g goes at the pace.
+func (r *Rig) top(g Gait) float64 {
+	p := r.pace
+	if p == 0 {
+		p = r.speed(Walk)
+	}
+	if g == Walk {
+		return min(p, r.runSpeed())
+	}
+	return min(p, r.speed(g))
+}
+
 // locomote steers: the heading the body wants and the velocity it wants,
 // each reached as fast as the tuning lets.
 func (r *Rig) locomote(dt float64) {
@@ -371,7 +419,7 @@ func (r *Rig) locomote(dt float64) {
 		dir := r.heading + gaitDir[r.gait]
 		off := wrap(toYaw - dir)
 		dir += clamp(off, -20*deg, 20*deg)
-		s := min(r.speed(r.gait), math.Sqrt(2*tn.Decel*max(dist-tn.Arrive/2, 0)))
+		s := min(r.top(r.gait), math.Sqrt(2*tn.Decel*max(dist-tn.Arrive/2, 0)))
 		wantV = along(dir).Scale(s * max(0, math.Cos(off)))
 	} else if r.hasFocus {
 		f := r.focus.Sub(r.pos)
@@ -453,16 +501,39 @@ func (r *Rig) motionPose(dt float64) (mh.Pose, mh.V3) {
 	g1 := (g0 + 1) % numGaits
 	u := a - math.Floor(a)
 	u = u * u * (3 - 2*u)
+	share := [numGaits]float64{}
+	share[g0], share[g1] = 1-u, u
 	full := r.speed(g0)*(1-u) + r.speed(g1)*u
+	// Faster than the walk ahead, the walk's share runs, by as much as
+	// makes up the speed.
+	var run float64
+	vw, vr := r.speed(Walk), r.runSpeed()
+	if om := share[Walk]; om > 0 && sp > full {
+		run = clamp((sp-full)/(om*(vr-vw)), 0, 1)
+		full += om * run * (vr - vw)
+	}
 	w := clamp(sp/full, 0, 1)
 	// The rounds go at their cadence; going slower shortens the stride,
 	// by the idle's share.
-	round := ms.Gaits[g0].Seconds()*(1-u) + ms.Gaits[g1].Seconds()*u
+	seconds := func(g Gait) float64 {
+		if g == Walk {
+			return ms.Gaits[Walk].Seconds()*(1-run) + ms.Run.Seconds()*run
+		}
+		return ms.Gaits[g].Seconds()
+	}
+	round := seconds(g0)*(1-u) + seconds(g1)*u
 	r.phase = math.Mod(r.phase+dt/round, 1)
-	at := func(g Gait) (mh.Pose, mh.V3) {
-		m := ms.Gaits[g]
+	inPlace := func(m *figure.Motion) (mh.Pose, mh.V3) {
 		p, off := m.At(r.phase * m.Seconds())
 		return p, off.Sub(m.Travel.Scale(r.phase))
+	}
+	at := func(g Gait) (mh.Pose, mh.V3) {
+		p, off := inPlace(ms.Gaits[g])
+		if g == Walk && run > 0 {
+			rp, rOff := inPlace(ms.Run)
+			p, off = figure.BlendPoses(p, off, rp, rOff, run)
+		}
+		return p, off
 	}
 	p0, o0 := at(g0)
 	p1, o1 := at(g1)
@@ -470,6 +541,7 @@ func (r *Rig) motionPose(dt float64) (mh.Pose, mh.V3) {
 	r.blend.Gaits[g0] += (1 - u) * w
 	r.blend.Gaits[g1] += u * w
 	r.blend.Idle = 1 - w
+	r.blend.Run = run
 	return figure.BlendPoses(idle, idleOff, gp, gOff, w)
 }
 

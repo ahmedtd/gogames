@@ -12,16 +12,17 @@
 // limp, falling while the arms still hold the pose; K again stands them
 // back up.
 //
-//	go run ./games/figures/cmd/figures [-render auto|ray|raster] [-nosolve] [-limp T]
+//	go run ./games/figures/cmd/figures [-render auto|ray|raster] [-nosolve] [-run] [-limp T]
 //
 // Drag a ball over the floor with the left button, or a handle along its
 // axis; dragging elsewhere orbits. The wheel zooms, and WASD move the
-// camera's target over the floor. F toggles holding the planted feet
-// (letting them slide as the motions alone put them, to compare). R
-// toggles ray tracing, where the GPU has ray queries. -capture renders a
-// frame offscreen to a PNG, after the solves and -time seconds of motion
-// (the legs limp from -limp seconds on, if given), and exits; -move and
-// -focus place the targets for it.
+// camera's target over the floor. Space toggles running (-run starts
+// them running). F toggles holding the planted feet (letting them slide
+// as the motions alone put them, to compare). R toggles ray tracing,
+// where the GPU has ray queries. -capture renders a frame offscreen to a
+// PNG, after the solves and -time seconds of motion (the legs limp from
+// -limp seconds on, if given), and exits; -move and -focus place the
+// targets for it.
 package main
 
 import (
@@ -64,6 +65,7 @@ func main() {
 	flag.StringVar(&o.capture, "capture", "", "render one frame offscreen to this PNG and exit")
 	flag.Float64Var(&o.time, "time", 3, "with -capture: seconds of motion before the frame")
 	flag.Float64Var(&o.limp, "limp", -1, "with -capture: knock the figures out (legs limp) after this many seconds")
+	flag.BoolVar(&o.run, "run", false, "the figures run (Space toggles it)")
 	flag.StringVar(&o.move, "move", "", "the figures' move targets, as x,z;x,z;... (an empty entry keeps the default)")
 	flag.StringVar(&o.focus, "focus", "", "the figures' focuses, as x,y,z;x,y,z;... (an empty entry keeps the default)")
 	flag.Float64Var(&o.camYaw, "yaw", 0, "the camera's yaw (radians; 0 looks along -z)")
@@ -81,7 +83,7 @@ func main() {
 type options struct {
 	data, garments, anims, render, capture string
 	move, focus, camAt                     string
-	noSolve                                bool
+	noSolve, run                           bool
 	time, limp                             float64
 	camYaw, camPitch, camDist              float64
 	width, height                          int
@@ -237,9 +239,11 @@ type game struct {
 	actors []*actor
 	// lockFeet is whether the rigs hold the planted feet (F toggles it).
 	lockFeet bool
-	floor    *fr.Mesh
-	cam      camera
-	t        float64
+	// running is whether the figures run (Space toggles it).
+	running bool
+	floor   *fr.Mesh
+	cam     camera
+	t       float64
 
 	targets []*target
 
@@ -290,6 +294,18 @@ func (ac *actor) knock() error {
 	}
 	ac.pw = pw
 	return nil
+}
+
+// setRunning has the figures run, as fast as they can, or walk.
+func (g *game) setRunning(on bool) {
+	g.running = on
+	for _, ac := range g.actors {
+		if on {
+			ac.rig.SetPace(math.Inf(1))
+		} else {
+			ac.rig.SetPace(0)
+		}
+	}
 }
 
 // knock knocks every figure out, or stands them all back up.
@@ -378,6 +394,7 @@ func (g *game) setup(device *wgpu.Device, queue *wgpu.Queue, format gputypes.Tex
 		g.actors = append(g.actors, ac)
 		log.Printf("%s made in %v", c.name, time.Since(start).Round(time.Millisecond))
 	}
+	g.setRunning(g.o.run)
 	return nil
 }
 
@@ -567,6 +584,10 @@ func (g *game) input(in *input.State, dt float64) {
 	move(input.KeyA, right, -1)
 	if kb.JustPressed(input.KeyK) {
 		g.knock()
+	}
+	if kb.JustPressed(input.KeySpace) {
+		g.setRunning(!g.running)
+		log.Printf("running: %v", g.running)
 	}
 	if kb.JustPressed(input.KeyF) {
 		g.lockFeet = !g.lockFeet

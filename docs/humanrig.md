@@ -23,15 +23,19 @@ heading:
 
 - The `Body` is the skeleton, the rest mesh's joints, and the height of
   the rest soles.
-- The `Motions` are the stock idle and the four gaits, `walk`,
-  `strafe-left`, `walk-back` and `strafe-right` (`MotionNames`). They
-  are bound to the body: the figure's bakes, or their solves.
+- The `Motions` are the stock idle, the four gaits, `walk`,
+  `strafe-left`, `walk-back` and `strafe-right`, and the `run`
+  (`MotionNames`). They are bound to the body: the figure's bakes, or
+  their solves.
   `SetMotion` swaps one in later, when its solve finishes.
 
 The AI calls these:
 
 - `MoveTo(p)` and `Stop()` set and drop the move target.
 - `Focus(p)` and `Unfocus()` set and drop the focus.
+- `SetPace(speed)` sets how fast she goes (m/s). 0, the default, is the
+  walk's speed. Going ahead she goes up to the run's speed; strafing or
+  backing up, up to that gait's own.
 
 Each frame, `Step(dt)` gives the pose and the body's offset in the
 model's frame, for `Figure.Posed`. `Place()` is where that frame now
@@ -88,6 +92,12 @@ her own frame:
   0, so they share one phase.
 - **In place.** Each gait plays in place: its offset minus its travel
   so far. The rig moves the body itself.
+- **Running.** Faster than the walk, the walk's share blends into the
+  run, by as much as makes up the speed: at the run's speed (2.5 m/s),
+  going ahead is all run. The run strikes the left foot at 0 and the
+  right at half a round, like the gaits, so it shares their phase; its
+  round (0.8 s) blends with the walk's (1.07 s). Only the walk runs:
+  the pace caps a strafe or backing up at its own speed.
 - **The idle.** The gaits' blend is then mixed with the idle by speed
   over the gaits' speed. The cycle keeps its cadence, so slower walking
   is shorter steps.
@@ -127,8 +137,9 @@ motion pose and attending:
 
 - **When a foot is planted** comes from the motions' contacts (their
   animations', put on each `figure.Motion` by `SetContacts`). Going, it
-  is the heavier blended gait's at the phase; nearly still, the idle's
-  (both feet).
+  is the heavier blended gait's at the phase, the run's when the walk
+  is mostly running (with its flights, both feet up); nearly still, the
+  idle's (both feet).
 - **A held foot** is the motion's foot, moved on the floor and turned
   about the up axis, so that the ball of the foot (the head of
   `toe3-1`) stays where it was planted, and so does its yaw. Its height
@@ -191,6 +202,11 @@ The tests use the base body and the stock bakes:
   and never both at once. They end planted near where the idle puts
   them, facing the focus.
 - Following a focus round her, she takes four to ten steps a turn.
+- At full pace she runs at the run's speed, the walk all run. She slows
+  back through the walk to stop at the target, and her held feet slide
+  about 6 cm over 12 m (2.4 m not held).
+- A slow pace walks at it. Strafing and backing up at full pace go no
+  faster than their gaits, and don't run.
 - Every stock gait sets out at its double support, leading with either
   foot.
 
@@ -213,6 +229,10 @@ always be grabbed. The balls are part of the scene.
 - `-move` and `-focus` place the targets, as `x,z;…` and `x,y,z;…`,
   one entry per figure. An empty entry keeps the default.
 - `-yaw`, `-pitch`, `-dist` and `-at` place the camera.
+- `-run` has the figures run.
+
+**Keys.** Space has the figures run at full pace, and walk again.
+`-run` starts them running. F lets the feet slide, to compare.
 
 **Knocking out.** K hands the figures to their powered ragdolls,
 driven towards the rig's last pose. The rig waits meanwhile.
@@ -224,8 +244,7 @@ driven towards the rig's last pose. The rig waits meanwhile.
 - [x] Tiered attention: eyes, head, torso, body.
 - [x] The testbed's targets and dragging.
 - [x] Holding the planted feet, and stepping round on the spot.
-- [ ] Running: the run cycle is in the library, but not yet a gait the
-  rig uses.
+- [x] Running: the walk blends into the run by pace.
 - [ ] Breathing that follows exertion.
 - [ ] IK blended with the motions (a held item).
 - [ ] Uneven ground: the held feet keep the motions' heights.

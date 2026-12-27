@@ -74,7 +74,8 @@ func (r *Rig) toWorld(m mh.V3) mh.V3 {
 }
 
 // plantedFeet is which feet the motions have planted now: the gait's
-// (the heavier of the two blended) while going, the idle's standing.
+// (the heavier of the two blended, and the run's for a walk mostly
+// running) while going, the idle's standing.
 func (r *Rig) plantedFeet() (feet [2]bool, standing bool) {
 	b := &r.blend
 	if b.Idle > 0.9 {
@@ -90,6 +91,9 @@ func (r *Rig) plantedFeet() (feet [2]bool, standing bool) {
 		}
 	}
 	m := r.motions.Gaits[g]
+	if g == Walk && b.Run > 0.5 {
+		m = r.motions.Run
+	}
 	p, _ := m.Planted(r.phase * m.Seconds())
 	return p, false
 }
