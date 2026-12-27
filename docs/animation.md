@@ -409,7 +409,7 @@ viewer's default woman: starting points for an artist to tune.
   `cleanAndPress` in `lib/biomech`, BIOMECH_CLEAN_ANIM).
 - `jump`: a standing jump (`jump`, BIOMECH_JUMP_ANIM).
 - `walk`: a woman's walk cycle with a little swing of the hips, 1.1 m/s
-  (`walk` in `lib/biomech`'s walk_test.go, BIOMECH_WALK_ANIM). Eight keys
+  (`walkGait` in `lib/biomech`'s gait_test.go, BIOMECH_WALK_ANIM). Eight keys
   a round: each step's contact, down, passing and up poses, looping,
   travelling 1.2 m (two steps) a round in 32 frames. The generator
   places the feet (planted where they strike, rolling from the heel onto
@@ -424,3 +424,19 @@ viewer's default woman: starting points for an artist to tune.
   hardest frame is the calf's push-off, at about 0.6. The feet land about
   20 cm apart, centre to centre, and the arms hang out from the sides
   enough that the hands clear the hips.
+- `run`: a woman's jog at 2.5 m/s (`runGait`, BIOMECH_RUN_ANIM), the
+  walk's generator with a running gait: 24 frames and 2 m (two
+  strides) a round, a cadence of 150 steps a minute. Each foot is down
+  for 9 frames (0.3 s), striking just ahead on the heel, rolling onto
+  the ball and pushing off it; then both are in the air for 3 (0.13 s),
+  which the solve makes ballistic. The swinging foot kicks up behind,
+  folds and swings through as the knee drives forward. The pelvis's
+  heights follow a bounce: down 6 cm through the stance by half a sine,
+  leaving at the 0.65 m/s the flight takes, and up 2 cm in the air (keyed
+  otherwise, the solve pushed the whole take-off into the stance's last
+  frame). The body leans 7° forward, the elbows are bent and swing more,
+  mostly behind, and the hands are loose fists. Solved for the default
+  woman the keys are missed by under 4° (the swinging foot most, in the
+  air), nothing pushes from nowhere on the ground, and the planted feet
+  don't slip; the hardest frames are the calves' push-off, near their
+  all (0.96).
