@@ -236,6 +236,12 @@ plays a bake: the solved frames for one body, written by the viewer.
 `lib/figure` gets a player: an animation's pose at a time, blended
 between frames, and between two animations.
 
+A bake (`.bake`, beside its animation, version 1) is JSON: the
+animation's name, rate and looping, its fingerprint (a hash of the
+animation but its name: a bake of an animation since changed is
+stale), the body's modifier values, the bones it turns, and a frame a
+line: the body's offset and each bone's turn as a quaternion.
+
 ## Steps
 
 1. **Keys and the timeline.** The format, partial keys by bone group,
@@ -352,4 +358,18 @@ between frames, and between two animations.
   the spans: drag an end, slide a span, draw one in a gap, right-click
   one away. `data/animations/jump.anim` is a standing jump for the
   viewer's default woman. Hands on walls and bars wait for scenery.
-- [ ] Playback in games, and the powered ragdoll
+- [x] Playback in games. `lib/anim`'s bakes; `biomech.Model.Bake`
+  from a solve; the viewer's Bake button (in Solve, once solved and
+  saved) writes one beside the animation for the body shown. In
+  `lib/figure`: `Motion` (a bake bound to the skeleton: each bone's turn
+  blended between frames by quaternion, the offset linearly, a loop
+  wrapping its seam), `Player` (motions in turn, each faded into the
+  next, and `Swap` to fade the playing one into its solve), and on a
+  figure `Fits` (a bake of the animation as it is, for this body: every
+  modifier and the Strength alike), `SolveMotion` and `Interpolated`.
+  The stock animations have bakes for the viewer's default woman
+  (`TestStockBakes` checks they are fresh, and with BIOMECH_BAKE set
+  writes them). `games/figures` plays them: the default woman's figure
+  from the bakes, the others solving for their bodies in the
+  background.
+- [ ] The powered ragdoll

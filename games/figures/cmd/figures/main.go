@@ -1,14 +1,17 @@
 // Command figures draws a few dressed MakeHuman figures on a floor with
 // lib/figure and lib/figurerender, outside the viewer: the start of a
-// game engine's figures (docs/figures.md). Each figure moves between
-// preset poses and turns about, so its skirt swings.
+// game engine's figures (docs/figures.md). Each figure plays animations
+// from data/animations in turn, faded one into the next
+// (docs/animation.md): a bake of one where it fits the figure's body,
+// else the keys' interpolation while the animation is solved for the
+// body in the background, faded into when it is done.
 //
-//	go run ./games/figures/cmd/figures [-render auto|ray|raster]
+//	go run ./games/figures/cmd/figures [-render auto|ray|raster] [-nosolve]
 //
 // Drag with the left button to orbit, the wheel zooms, and WASD move the
 // camera's target over the floor. R toggles ray tracing, where the GPU
 // has ray queries. -capture renders a frame offscreen to a PNG, after
-// -time seconds of motion, and exits.
+// the solves and -time seconds of motion, and exits.
 package main
 
 import (
@@ -22,9 +25,12 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"time"
 
+	"github.com/ahmedtd/gogames/lib/anim"
+	"github.com/ahmedtd/gogames/lib/biomech"
 	"github.com/ahmedtd/gogames/lib/figure"
 	fr "github.com/ahmedtd/gogames/lib/figurerender"
 	mh "github.com/ahmedtd/gogames/lib/makehuman"
@@ -39,6 +45,8 @@ func main() {
 	var o options
 	flag.StringVar(&o.data, "data", "", "MakeHuman data directory (default: the repo's third_party/makehuman/data)")
 	flag.StringVar(&o.garments, "garments", "", "the garments directory (default: the repo's data/garments)")
+	flag.StringVar(&o.anims, "anims", "", "the animations directory (default: the repo's data/animations)")
+	flag.BoolVar(&o.noSolve, "nosolve", false, "play the keys' interpolation where no bake fits, without solving")
 	flag.StringVar(&o.render, "render", "auto", "auto (ray traced where the GPU has ray queries), ray, or raster")
 	flag.StringVar(&o.capture, "capture", "", "render one frame offscreen to this PNG and exit")
 	flag.Float64Var(&o.time, "time", 3, "with -capture: seconds of motion before the frame")
@@ -51,27 +59,28 @@ func main() {
 }
 
 type options struct {
-	data, garments, render, capture string
-	time                            float64
-	width, height                   int
+	data, garments, anims, render, capture string
+	noSolve                                bool
+	time                                   float64
+	width, height                          int
 }
 
-// cast are the figures: bodies, outfits, where they stand and the poses
-// they move between.
+// cast are the figures: bodies, outfits, where they stand and the
+// animations they play in turn.
 var cast = []struct {
 	name     string
 	body     mh.Values
 	garments []string
 	x, z     float64
 	heading  float64 // radians about +y; 0 faces +z, the camera
-	poses    []string
+	plays    []string
 }{
 	{
 		name:     "dirndl",
 		body:     mh.Values{"macrodetails/Gender": 0},
 		garments: []string{"dirndltop", "pleatedskirt"},
 		x:        -1.1, z: 0, heading: 0.35,
-		poses: []string{"relaxed", "walk", "relaxed", "wave"},
+		plays: []string{"wave", "jump"},
 	},
 	{
 		name: "bodice",
@@ -79,7 +88,7 @@ var cast = []struct {
 			"macrodetails/African": 0.8, "macrodetails/Caucasian": 0.1, "macrodetails/Asian": 0.1},
 		garments: []string{"lacedbodice", "skirt"},
 		x:        0, z: -0.5, heading: 0,
-		poses: []string{"relaxed", "guard", "relaxed", "walk"},
+		plays: []string{"jump", "wave"},
 	},
 	{
 		name: "tubetop",
@@ -87,23 +96,26 @@ var cast = []struct {
 			"macrodetails/African": 0.1, "macrodetails/Caucasian": 0.1, "macrodetails/Asian": 0.8},
 		garments: []string{"bodypaint", "tubetop", "skirt"},
 		x:        1.1, z: 0, heading: -0.35,
-		poses: []string{"wave", "relaxed", "walk", "relaxed"},
+		plays: []string{"wave", "jump", "jump"},
 	},
 }
 
-// Pose timing: each pose is held, then blended into the next.
-const (
-	holdSecs  = 1.4
-	blendSecs = 0.9
-)
+// fadeSecs is how long one animation takes to fade into the next, or
+// the interpolation into its solve.
+const fadeSecs = 0.4
 
 func run(o options) error {
-	if o.garments == "" {
-		dir, err := garmentsDir()
-		if err != nil {
-			return err
+	for _, d := range []struct {
+		dir  *string
+		name string
+	}{{&o.garments, "garments"}, {&o.anims, "animations"}} {
+		if *d.dir == "" {
+			dir, err := dataDir(d.name)
+			if err != nil {
+				return err
+			}
+			*d.dir = dir
 		}
-		o.garments = dir
 	}
 	switch o.render {
 	case "auto", "ray", "raster":
@@ -146,20 +158,20 @@ func run(o options) error {
 	return app.Run()
 }
 
-// garmentsDir finds data/garments from the working directory up.
-func garmentsDir() (string, error) {
+// dataDir finds data/name from the working directory up.
+func dataDir(name string) (string, error) {
 	dir, err := os.Getwd()
 	if err != nil {
 		return "", err
 	}
 	for {
-		p := filepath.Join(dir, "data", "garments")
+		p := filepath.Join(dir, "data", name)
 		if st, err := os.Stat(p); err == nil && st.IsDir() {
 			return p, nil
 		}
 		up := filepath.Dir(dir)
 		if up == dir {
-			return "", fmt.Errorf("no data/garments above the working directory (pass -garments)")
+			return "", fmt.Errorf("no data/%s above the working directory (pass its flag)", name)
 		}
 		dir = up
 	}
@@ -179,15 +191,30 @@ type game struct {
 	dragging      bool
 	stepTime, avg time.Duration
 	frames        int
+	// solving is the solves waiting or running in the background, which
+	// take turns at solveMu (a solve uses a third of the CPUs).
+	solving sync.WaitGroup
+	solveMu sync.Mutex
 }
 
 // actor is a figure and what it does.
 type actor struct {
 	f       *figure.Figure
-	poses   []figure.PoseSpec
+	plays   []*play
+	next    int // the play to start when this one ends
+	p       figure.Player
 	x, z    float64
 	heading float64
-	phase   float64
+}
+
+// play is an animation an actor plays, as a motion for its body.
+type play struct {
+	a *anim.Animation
+	// motion is what plays: a bake, the solve, or until the solve is done
+	// the interpolation; solved is the solve once it is, to swap in.
+	motion *figure.Motion
+	mu     sync.Mutex
+	solved *figure.Motion
 }
 
 // setup makes the renderer, the floor and the figures.
@@ -221,38 +248,88 @@ func (g *game) setup(device *wgpu.Device, queue *wgpu.Queue, format gputypes.Tex
 		if err != nil {
 			return fmt.Errorf("%s: %w", c.name, err)
 		}
-		ac := &actor{f: f, x: c.x, z: c.z, heading: c.heading, phase: float64(i) * 1.3}
-		for _, n := range c.poses {
-			p, ok := figure.PoseByName(n)
-			if !ok {
-				return fmt.Errorf("%s: no pose %q", c.name, n)
+		ac := &actor{f: f, x: c.x, z: c.z, heading: c.heading}
+		loaded := map[string]*play{}
+		for _, n := range c.plays {
+			pl := loaded[n]
+			if pl == nil {
+				if pl, err = g.load(f, filepath.Join(g.o.anims, n+anim.Ext)); err != nil {
+					return fmt.Errorf("%s: %w", c.name, err)
+				}
+				loaded[n] = pl
 			}
-			ac.poses = append(ac.poses, p)
+			ac.plays = append(ac.plays, pl)
 		}
+		// Each starts at another place in its list.
+		ac.next = i % len(ac.plays)
 		g.actors = append(g.actors, ac)
 		log.Printf("%s made in %v", c.name, time.Since(start).Round(time.Millisecond))
 	}
 	return nil
 }
 
-// pose is the actor's pose at time t: held, then blended into the next.
-func (ac *actor) pose(t float64) figure.PoseSpec {
-	t += ac.phase
-	n := len(ac.poses)
-	k := int(math.Floor(t / (holdSecs + blendSecs)))
-	in := t - float64(k)*(holdSecs+blendSecs)
-	a, b := ac.poses[((k%n)+n)%n], ac.poses[((k+1)%n+n)%n]
-	if in < holdSecs {
-		return a
+// load is the animation at path as figure f plays it: its bake if that
+// fits f's body, else its interpolation, with a solve started for it.
+func (g *game) load(f *figure.Figure, path string) (*play, error) {
+	a, err := anim.Load(path, f.Skeleton(), f.Limits())
+	if err != nil {
+		return nil, err
 	}
-	f := (in - holdSecs) / blendSecs
-	return figure.Blend(a, b, f*f*(3-2*f))
+	pl := &play{a: a}
+	if b, err := anim.LoadBake(anim.BakePath(path)); err == nil && f.Fits(b, a) {
+		pl.motion, err = figure.MotionOf(f.Skeleton(), b)
+		return pl, err
+	}
+	if pl.motion, err = f.Interpolated(a); err != nil {
+		return nil, err
+	}
+	if g.o.noSolve {
+		return pl, nil
+	}
+	g.solving.Go(func() {
+		g.solveMu.Lock()
+		defer g.solveMu.Unlock()
+		start := time.Now()
+		b, err := f.SolveMotion(a, biomech.SolveOptions{Workers: max(1, runtime.NumCPU()/3)})
+		var m *figure.Motion
+		if err == nil {
+			m, err = figure.MotionOf(f.Skeleton(), b)
+		}
+		if err != nil {
+			log.Printf("solving %s: %v", a.Name, err)
+			return
+		}
+		pl.mu.Lock()
+		pl.solved = m
+		pl.mu.Unlock()
+		log.Printf("solved %s for a body in %v", a.Name, time.Since(start).Round(time.Millisecond))
+	})
+	return pl, nil
 }
 
-// place is where the actor stands at time t: it turns to and fro.
-func (ac *actor) place(t float64) mh.Affine {
-	h := ac.heading + 0.5*math.Sin(0.7*(t+ac.phase))
-	return mh.Affine{R: mh.AxisAngle(mh.V3{0, 1, 0}, h), T: mh.V3{ac.x, 0, ac.z}}
+// step moves the actor's playback on dt seconds and poses it: a solve
+// finished swaps in, and the next animation fades in when one ends.
+func (ac *actor) step(dt float64) {
+	for _, pl := range ac.plays { // a play listed twice swaps at the first
+		pl.mu.Lock()
+		m := pl.solved
+		pl.solved = nil
+		pl.mu.Unlock()
+		if m == nil {
+			continue
+		}
+		if ac.p.Motion() == pl.motion {
+			ac.p.Swap(m, fadeSecs)
+		}
+		pl.motion = m
+	}
+	ac.p.Step(dt)
+	if ac.p.Done() {
+		ac.p.Play(ac.plays[ac.next].motion, fadeSecs)
+		ac.next = (ac.next + 1) % len(ac.plays)
+	}
+	pose, place := ac.p.Pose()
+	ac.f.Step(dt, ac.f.Posed(pose, place), mh.Affine{R: mh.AxisAngle(mh.V3{0, 1, 0}, ac.heading), T: mh.V3{ac.x, 0, ac.z}})
 }
 
 // step advances the figures by dt, each on its own goroutine, and
@@ -260,23 +337,12 @@ func (ac *actor) place(t float64) mh.Affine {
 func (g *game) step(dt float64) error {
 	g.t += dt
 	start := time.Now()
-	errs := make([]error, len(g.actors))
 	var wg sync.WaitGroup
-	for i, ac := range g.actors {
-		wg.Go(func() {
-			xf, err := ac.f.Pose(ac.pose(g.t))
-			if err != nil {
-				errs[i] = err
-				return
-			}
-			ac.f.Step(dt, xf, ac.place(g.t))
-		})
+	for _, ac := range g.actors {
+		wg.Go(func() { ac.step(dt) })
 	}
 	wg.Wait()
-	for i, ac := range g.actors {
-		if errs[i] != nil {
-			return errs[i]
-		}
+	for _, ac := range g.actors {
 		if err := ac.f.Upload(); err != nil {
 			return err
 		}
@@ -377,6 +443,7 @@ func (g *game) runHeadless() error {
 	if err := g.setup(device, device.Queue(), gputypes.TextureFormatBGRA8UnormSrgb); err != nil {
 		return err
 	}
+	g.solving.Wait()
 	const dt = 1.0 / 60
 	for range int(math.Round(g.o.time / dt)) {
 		if err := g.step(dt); err != nil {

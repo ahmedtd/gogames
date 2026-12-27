@@ -42,7 +42,10 @@ What moves from the viewer:
 - the materials of skin, eyes and garments (`garmentMaterial`),
 - the drapes' meshes, their fitting and stepping, and the soft spheres,
 - the skin tone's sliders and `toneOf`, and body paint's compositing,
-- the preset poses, with a blend between two of them.
+- the preset poses, with a blend between two of them;
+- animations' motions (`Motion`, from a bake), their `Player`, which
+  fades one into the next, and `SolveMotion` for the figure's body
+  (docs/animation.md).
 
 The viewer keeps its own wardrobe, morpher and drapes state (it swaps
 skins, edits garments and hangs a ragdoll), but calls these.
@@ -119,11 +122,15 @@ Steps:
 ## The program: `games/figures/cmd/figures`
 
 A few figures with different bodies and outfits standing on a floor,
-moving between preset poses so their skirts swing, seen through an orbit
-camera (drag to orbit, wheel to zoom, WASD to move). It is ray traced
-where the GPU has ray queries, else rastered (`-render`); R toggles.
-`-capture` renders a frame offscreen to a PNG, after `-time` seconds of
-motion.
+playing the stock animations (`data/animations`) in turn, so their
+skirts swing, seen through an orbit camera (drag to orbit, wheel to
+zoom, WASD to move). A figure plays an animation's bake where it fits
+its body (the default woman's), else the keys' interpolation while the
+animation is solved for its body in the background (a second or two
+each, one at a time), faded into when done; `-nosolve` skips the
+solves. It is ray traced where the GPU has ray queries, else rastered
+(`-render`); R toggles. `-capture` renders a frame offscreen to a PNG,
+after the solves and `-time` seconds of motion.
 
 ## State
 

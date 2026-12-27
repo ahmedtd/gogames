@@ -6,6 +6,7 @@ import (
 	"maps"
 	"math"
 	"slices"
+	"sync"
 
 	"github.com/ahmedtd/gogames/lib/biomech"
 	"github.com/ahmedtd/gogames/lib/cloth"
@@ -45,6 +46,12 @@ type Figure struct {
 	a    *Assets
 	r    *fr.Renderer
 	name string
+	body mh.Values
+
+	// mech is the body's mechanism, made on first need (motion.go).
+	mechOnce sync.Once
+	mech     *biomech.Model
+	mechErr  error
 
 	// rest is the morphed body at rest (every vertex, helpers and
 	// proxies' references included), restSkin the skin mesh's vertices
@@ -136,7 +143,7 @@ type drape struct {
 // body, bakes and paints its skin, conforms and dresses the garments and
 // hangs their drapes at rest: it takes a while. name labels the meshes.
 func New(r *fr.Renderer, a *Assets, name string, s Spec) (_ *Figure, err error) {
-	f := &Figure{a: a, r: r, name: name, jump: true}
+	f := &Figure{a: a, r: r, name: name, body: maps.Clone(s.Body), jump: true}
 	defer func() {
 		if err != nil {
 			f.Remove()

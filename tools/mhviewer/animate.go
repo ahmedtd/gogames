@@ -521,7 +521,7 @@ func (v *viewer) animFile(ui *imui.Context) {
 	if a.modified {
 		file += ", modified"
 	}
-	ui.TextDisabled(file)
+	ui.TextWrappedColored(ui.Style.Colors.TextDim, file)
 	confirmed := func(action string) bool {
 		if !a.modified || a.confirm == action {
 			a.confirm = ""

@@ -346,6 +346,12 @@ func (v *viewer) solvePanel(ui *imui.Context) {
 	if txt := v.solveState(); txt != "" {
 		ui.TextDisabled(txt)
 	}
+	if v.solved() != nil && v.solveCurrent() && p.solFinal {
+		if ui.Button("Bake") {
+			v.bakeAnimation()
+		}
+		ui.SetItemTooltip("Write the solved motion, for this body, beside the animation's file (as .bake), for a game to play without solving")
+	}
 	if !ui.TreeNode("Settings##solve", imui.TreeOpts{}).Open {
 		return
 	}
@@ -372,6 +378,22 @@ func (v *viewer) solvePanel(ui *imui.Context) {
 		"How hard the solve works for the floor alone to hold the body up, with no push from nowhere")
 	setting("Smoothness", st.Smoothness, func(s *anim.Settings, x float64) { s.Smoothness = x },
 		"How much the solve avoids changing the motion's accelerations")
+}
+
+// bakeAnimation writes the solve, for the body, beside the animation's
+// file: a bake is of the file as saved.
+func (v *viewer) bakeAnimation() {
+	a, p := &v.anim, &v.plaus
+	if a.path == "" || a.modified {
+		a.msg = "Save the animation first: a bake is of its file as saved"
+		return
+	}
+	path := anim.BakePath(a.path)
+	if err := p.model.Bake(a.doc, v.solved(), v.vals).Save(path); err != nil {
+		a.msg = err.Error()
+		return
+	}
+	a.msg = "baked to " + path
 }
 
 // solveState says how the solve is going.

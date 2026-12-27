@@ -5,6 +5,7 @@ import (
 	"math"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/ahmedtd/gogames/lib/anim"
@@ -535,6 +536,25 @@ func TestAnimateSolve(t *testing.T) {
 	}
 	if !v.solveCurrent() {
 		t.Error("not solved again after the edit")
+	}
+
+	// Baked: not before the animation is saved; then beside its file, of
+	// it as saved, for this body.
+	clickAnim(t, v, "Bake")
+	if !strings.HasPrefix(a.msg, "Save the animation first") {
+		t.Fatalf("baking unsaved: %q", a.msg)
+	}
+	path := filepath.Join(t.TempDir(), "carry"+anim.Ext)
+	v.saveAnimation(path)
+	animFrame(v, imui.Input{})
+	clickAnim(t, v, "Bake")
+	animFrame(v, imui.Input{}) // the message laid out
+	b, err := anim.LoadBake(anim.BakePath(path))
+	if err != nil {
+		t.Fatalf("%v (%q)", err, a.msg)
+	}
+	if b.Of != a.doc.Fingerprint() || len(b.Frames) != a.doc.Frames || b.Body["macrodetails/Gender"] != v.vals["macrodetails/Gender"] {
+		t.Errorf("bake of %q (%d frames), body %v", b.Of, len(b.Frames), b.Body)
 	}
 
 	// Off: the interpolation.
