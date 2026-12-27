@@ -37,6 +37,7 @@ func animFrame(v *viewer, in imui.Input) {
 	}
 	v.ui.EndFrame()
 	v.stepAnim(1.0/60, in.Down[imui.MouseLeft] || in.Down[imui.MouseRight])
+	v.stepPlaus()
 }
 
 // clickAnim presses and releases the left button on the item showing
@@ -72,14 +73,11 @@ func dragSlider(t *testing.T, v *viewer, label string, dx float32) {
 	animFrame(v, in)
 }
 
-// keyX is the timeline's x for frame f.
+// keyX is the timeline's x for frame f, and the keys' y, as it last
+// drew them.
 func keyX(v *viewer, f int) (x, y float32) {
-	ui := v.ui
-	p := ui.Px(ui.Style.WindowPadding)
-	x0, x1 := timelineRect.X0+p+ui.Px(timelinePad), timelineRect.X1-p-ui.Px(timelinePad)
-	cy0, cy1 := timelineRect.Y0+p, timelineRect.Y1-p
-	rulerY := cy0 + ui.LineHeight() + ui.Px(2)
-	return x0 + float32(f)/float32(v.anim.doc.Frames-1)*(x1-x0), rulerY + (cy1-rulerY)/2
+	a := &v.anim
+	return a.tlX0 + float32(f)/float32(a.doc.Frames-1)*(a.tlX1-a.tlX0), a.tlKeyY
 }
 
 // TestAnimateKeys: the mode starts keyed at frame 0; posing an arm at
@@ -320,5 +318,84 @@ func TestAnimateMotion(t *testing.T) {
 	v.animUndoEdit(false)
 	if a.doc.Loops {
 		t.Fatal("undo left it looping")
+	}
+}
+
+// TestAnimatePlausibility: the mode works out each frame's dynamics; a
+// load added from the panel makes the frames it is held in harder; the
+// worst frame's button goes to it; and the effort overlay tints bones.
+func TestAnimatePlausibility(t *testing.T) {
+	v := poseViewer(t)
+	m := v.model
+	v.joints = m.Skeleton.JointPositions(m.Base.Verts)
+	v.rest = m.Base.Verts[:m.BodyVerts]
+	v.plaus.inline = true
+	v.panel.modeUI[modeAnimate] = v.animateMode
+	v.panel.mode = modeAnimate
+	v.anim.dir = t.TempDir()
+	animFrame(v, imui.Input{})
+	animFrame(v, imui.Input{})
+	p, a := &v.plaus, &v.anim
+	if p.err != "" || p.model == nil {
+		t.Fatalf("no model: %s", p.err)
+	}
+	if len(p.results) != a.doc.Frames || p.gen != a.gen {
+		t.Fatalf("%d results for generation %d, want %d for %d", len(p.results), p.gen, a.doc.Frames, a.gen)
+	}
+	worst := func() (float64, int) {
+		w, at := 0.0, 0
+		for f, r := range p.results {
+			if e := r.Worse(); e > w {
+				w, at = e, f
+			}
+		}
+		return w, at
+	}
+	still, _ := worst()
+	// Standing still in the rest pose: easy, if the arms' A-pose is held.
+	if still > 0.5 {
+		t.Errorf("standing still takes %.2f", still)
+	}
+	a.frame = 30
+	animFrame(v, imui.Input{})
+	clickAnim(t, v, "Add load")
+	if len(a.doc.Loads) != 1 || a.doc.Loads[0].From != 30 {
+		t.Fatalf("loads %+v after Add load at frame 30", a.doc.Loads)
+	}
+	animFrame(v, imui.Input{})
+	dragSlider(t, v, "Mass", 2000) // the heaviest
+	animFrame(v, imui.Input{})
+	if a.doc.Loads[0].Mass < 100 {
+		t.Fatalf("load of %.1f kg after dragging its mass up", a.doc.Loads[0].Mass)
+	}
+	heavy, at := worst()
+	if heavy <= still+0.2 || at < 30 {
+		t.Errorf("worst %.2f at frame %d holding %.0f kg from 30, standing %.2f", heavy, at, a.doc.Loads[0].Mass, still)
+	}
+	if r := p.results[10]; r.Worse() > still+1e-6 {
+		t.Errorf("frame 10, before the load, takes %.2f", r.Worse())
+	}
+	a.frame = 0
+	animFrame(v, imui.Input{})
+	var btn string
+	for _, it := range v.ui.Items() {
+		if len(it.Label) > 6 && it.Label[:6] == "Worst:" {
+			btn = it.Label
+		}
+	}
+	if btn == "" {
+		t.Fatal("no Worst button")
+	}
+	clickAnim(t, v, btn)
+	if a.frame != float64(at) {
+		t.Errorf("the Worst button went to frame %g, want %d", a.frame, at)
+	}
+	if v.boneEfforts() != nil {
+		t.Error("bone efforts with the overlay off")
+	}
+	p.showEffort = true
+	e := v.boneEfforts()
+	if e == nil || e[m.Skeleton.Bone("lowerarm01.L")] <= 0 || e[m.Skeleton.Bone("root")] != -1 {
+		t.Errorf("bone efforts with the overlay on: %v", e != nil)
 	}
 }

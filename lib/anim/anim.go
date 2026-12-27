@@ -25,7 +25,7 @@ import (
 )
 
 // Version is the format's version; a file of another is refused.
-const Version = 2
+const Version = 3
 
 // Ext is an animation file's extension.
 const Ext = ".anim"
@@ -47,6 +47,41 @@ type Animation struct {
 	Loops bool `json:"loops,omitempty"`
 	// Keys are in frame order, one a frame.
 	Keys []Key `json:"keys"`
+	// Loads are masses held in the hands over spans of frames.
+	Loads []Held `json:"loads,omitempty"`
+}
+
+// Held is a load: a mass held over a span of frames.
+type Held struct {
+	// Mass is in kg.
+	Mass float64 `json:"mass"`
+	// Hands hold it: HandsBoth (shared equally), HandsLeft or
+	// HandsRight.
+	Hands string `json:"hands"`
+	// From and To are its first and last frames.
+	From int `json:"from"`
+	To   int `json:"to"`
+}
+
+// The hands a load may be held in.
+const (
+	HandsBoth  = "both"
+	HandsLeft  = "left"
+	HandsRight = "right"
+)
+
+// HandsNames are the hands, in the order the panel shows them.
+var HandsNames = []string{HandsBoth, HandsLeft, HandsRight}
+
+// LoadsAt are the loads held at frame.
+func (a *Animation) LoadsAt(frame int) []Held {
+	var out []Held
+	for _, l := range a.Loads {
+		if frame >= l.From && frame <= l.To {
+			out = append(out, l)
+		}
+	}
+	return out
 }
 
 // Key is a pose at a frame for the bone groups it keys.
@@ -170,6 +205,7 @@ func (a *Animation) Save(path string) error {
 // Clone is a deep copy.
 func (a *Animation) Clone() *Animation {
 	c := *a
+	c.Loads = slices.Clone(a.Loads)
 	c.Keys = make([]Key, len(a.Keys))
 	for i, k := range a.Keys {
 		c.Keys[i] = k.Clone()
@@ -199,6 +235,11 @@ func (a *Animation) Check(s *mh.Skeleton, lim mh.Limits) error {
 	}
 	if a.Frames < 1 {
 		return fmt.Errorf("%d frames", a.Frames)
+	}
+	for _, l := range a.Loads {
+		if !(l.Mass > 0) || !slices.Contains(HandsNames, l.Hands) || l.From < 0 || l.From > l.To || l.To >= a.Frames {
+			return fmt.Errorf("load of %g kg in %q hands from frame %d to %d", l.Mass, l.Hands, l.From, l.To)
+		}
 	}
 	for i, k := range a.Keys {
 		if k.Frame < 0 || k.Frame >= a.Frames {

@@ -271,7 +271,29 @@ between frames, and between two animations.
   the playhead (posing makes or extends the key there), with the
   timeline, playback, files and undo; `data/animations/wave.anim` is an
   example.
-- [ ] Plausibility
+- [x] Plausibility. `lib/biomech` has the body model: the ragdoll's 16
+  parts, their masses de Leva's shares of the skin's volume at
+  1010 kg/m³ (the base body weighs 55 kg), their capsules' inertias; a
+  peak torque each way about each joint axis (published adult
+  proportions, a woman's by joint group a fraction of a man's), scaled
+  so that the body's hardest clean-and-press position takes exactly its
+  all. The three positions (the bar at the shins, at the shoulders, and
+  overhead) are stood on the floor, feet flat and balanced over them,
+  holding the body's Lift. The lower back limits the default woman's,
+  at the pull from the floor. The neck and wrists don't set the scale:
+  grip and neck strength don't limit a lift. Inverse dynamics on each
+  frame: each part's motion by finite differences between frames, the
+  floor's push shared among the planted sole points (four a foot,
+  planted within 2 cm of the floor and slower than 0.5 m/s) within a
+  friction cone, by non-negative least squares, then Newton-Euler from
+  the hands and feet in. What the floor can't give is the push from
+  nowhere, as an effort (1 is a tenth of the body's weight, or its
+  weight 5 cm off balance). The Strength slider (BodyParams > Main) is
+  the lift, the default's quarter to four times; loads (format version
+  3) are masses in one hand or both over spans of frames. The viewer's
+  effort strip, loads track, worst frame, and overlays (bones by effort,
+  the floor's forces, the balance) work on the interpolated motion,
+  worked out off the main goroutine. Hands as contacts are step 4's.
 - [ ] The solve
 - [ ] Contacts and flight
 - [ ] Playback in games, and the powered ragdoll

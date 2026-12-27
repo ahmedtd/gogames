@@ -14,6 +14,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"image/color"
 	"io/fs"
 	"math"
 	"os"
@@ -56,9 +57,11 @@ type animState struct {
 	undo, redo []*anim.Animation
 	editing    bool
 	modified   bool
-	// The timeline: the key being dragged (-1 none), and scrubbing.
-	drag      int
-	scrubbing bool
+	// The timeline: the key being dragged (-1 none), and scrubbing; and
+	// where it last drew its frames, keys and effort strip.
+	drag                         int
+	scrubbing                    bool
+	tlX0, tlX1, tlKeyY, tlStripY float32
 	// The file browser.
 	browsing bool
 	dir      string
@@ -401,6 +404,8 @@ func (v *viewer) animateMode(ui *imui.Context) {
 
 	v.animKey(ui)
 	v.animPlace(ui)
+	v.loadsPanel(ui)
+	v.plausPanel(ui)
 
 	ui.SeparatorText("Pose")
 	limits := v.useLimits
@@ -647,7 +652,7 @@ func (v *viewer) animPlace(ui *imui.Context) {
 
 // Timeline geometry, at scale 1.
 const (
-	timelineHeight = 64
+	timelineHeight = 84
 	timelinePad    = 14 // either side of the frames
 )
 
@@ -679,7 +684,14 @@ func (v *viewer) timeline(ui *imui.Context, r imui.Rect) {
 	font := ui.Font()
 	lh := ui.LineHeight()
 	rulerY := cv.Rect.Y0 + lh + ui.Px(2)
-	keyY := rulerY + (cv.Rect.Y1-rulerY)/2
+	// Under the keys, the loads' track (if any) and the effort strip.
+	stripY := cv.Rect.Y1 - ui.Px(9)
+	loadsY := stripY
+	if len(doc.Loads) > 0 {
+		loadsY -= ui.Px(12)
+	}
+	keyY := rulerY + (loadsY-rulerY)/2
+	a.tlX0, a.tlX1, a.tlKeyY, a.tlStripY = x0, x1, keyY, stripY
 
 	// The ruler: a tick a frame where they fit, labelled in steps.
 	dl.Line(x0, rulerY, x1, rulerY, ui.Px(1), cols.Separator)
@@ -733,6 +745,36 @@ func (v *viewer) timeline(ui *imui.Context, r imui.Rect) {
 		}
 		if cv.Hover && math.Abs(float64(cv.MouseX-x)) <= float64(ds) && math.Abs(float64(cv.MouseY-keyY)) <= float64(ds)*1.5 {
 			hit = i
+		}
+	}
+
+	// The loads, as bars over their spans.
+	for _, l := range doc.Loads {
+		lr := imui.Rect{X0: xOf(float64(l.From) - 0.5), Y0: loadsY + ui.Px(1), X1: xOf(float64(l.To) + 0.5), Y1: stripY - ui.Px(2)}
+		dl.RectFilled(lr, color.RGBA{0x7a, 0x6a, 0x48, 0xc0})
+		lbl := fmt.Sprintf("%g kg", l.Mass)
+		if ui.TextWidth(lbl)+ui.Px(4) < lr.W() {
+			dl.PushClip(lr)
+			dl.Text(lr.X0+ui.Px(2), lr.Y1-ui.Px(1), lbl, cols.Text)
+			dl.PopClip()
+		}
+	}
+
+	// The effort strip: each frame's worst effort, green to red; dim
+	// while a newer is worked out.
+	p := &v.plaus
+	alpha := uint8(255)
+	if p.gen != a.gen || p.of != p.model {
+		alpha = 110
+	}
+	for f := range min(doc.Frames, len(p.results)) {
+		c := effortColor(p.results[f].Worse())
+		col := color.RGBA{uint8(c[0] * float32(alpha)), uint8(c[1] * float32(alpha)), uint8(c[2] * float32(alpha)), alpha}
+		dl.RectFilled(imui.Rect{X0: xOf(float64(f) - 0.5), Y0: stripY, X1: xOf(float64(f) + 0.5), Y1: cv.Rect.Y1}, col)
+	}
+	if cv.Hover && cv.MouseY >= stripY && !cv.Held {
+		if f := int(frameAt(cv.MouseX)); f < len(p.results) && p.model != nil {
+			ui.SetItemTooltip(fmt.Sprintf("Frame %d. %s", f, describeFrame(p.model, &p.results[f])))
 		}
 	}
 

@@ -32,6 +32,7 @@ package main
 import (
 	"flag"
 	"fmt"
+	"github.com/ahmedtd/gogames/lib/biomech"
 	"github.com/ahmedtd/gogames/lib/figure"
 	fr "github.com/ahmedtd/gogames/lib/figurerender"
 	"image"
@@ -87,6 +88,7 @@ func main() {
 	flag.BoolVar(&o.noJiggle, "nojiggle", false, "start with the soft tissue's swing off")
 	flag.StringVar(&o.anim, "anim", "", "start in the Animate mode with this .anim file")
 	flag.Float64Var(&o.frame, "frame", 0, "with -anim: the frame to show")
+	flag.StringVar(&o.overlays, "overlays", "", "with -anim: overlays to show, of effort, forces and balance, comma-separated")
 	flag.Parse()
 	if err := run(*dataDir, *width, *height, o); err != nil {
 		log.Fatal(err)
@@ -113,6 +115,7 @@ type viewer struct {
 	// the bones (the Animate mode's root position).
 	place mh.V3
 	anim  animState
+	plaus plausState
 
 	eyes    *mh.Proxy
 	wear    *wardrobe // worn garments
@@ -192,6 +195,11 @@ type viewer struct {
 	grab         *boneGrab
 	selected     int // bone, or -1
 	boneMesh     *fr.Mesh
+	// The Animate mode's overlays: bones by effort band, the floor's
+	// forces, and the balance (within the support, and not).
+	effortMeshes [effortBands]*fr.Mesh
+	forceMesh    *fr.Mesh
+	balanceMesh  [2]*fr.Mesh
 	selMesh      *fr.Mesh
 
 	// The ragdoll (see ragdoll.go); rest is the rest body it is fitted to.
@@ -228,7 +236,7 @@ type options struct {
 	yaw, pitch, uiScale, dist, lookAt, ragdoll, hop float64
 	male, bones, noJiggle, construct, panel         bool
 	hold                                            string
-	anim                                            string
+	anim, overlays                                  string
 	frame                                           float64
 }
 
@@ -324,7 +332,7 @@ func run(dataDir string, width, height int, o options) error {
 		skin:     skinIdx,
 		morph:    newMorpher(model, mods, eyes, proxies, wear),
 		wear:     wear,
-		panel:    newPanel(mods, append(extra, clothingSliders...)),
+		panel:    newPanel(mods, slices.Concat(extra, []mh.Modifier{biomech.StrengthSlider}, clothingSliders)),
 		baseline: femalePreset(),
 		cam:      defaultCamera(1.65),
 
@@ -354,6 +362,12 @@ func run(dataDir string, width, height int, o options) error {
 		return err
 	}
 	v.panel.bodyTop = v.bodyTop
+	// The Strength slider shows the lift it makes, for the body's macro.
+	extraFormat[biomech.StrengthSlider.ID] = func(x float64) string {
+		vals := copyValues(v.vals)
+		vals[biomech.StrengthSlider.ID] = x
+		return fmt.Sprintf("%.0f kg", biomech.Lift(v.mods, vals))
+	}
 	v.panel.modeUI[modePose] = v.poseMode
 	v.panel.modeUI[modeView] = v.viewMode
 	v.panel.modeUI[modeGarment] = v.garmentMode
@@ -396,6 +410,19 @@ func run(dataDir string, width, height int, o options) error {
 		v.panel.mode = modeAnimate
 		v.anim.load, v.anim.frame = o.anim, o.frame
 		v.showBones = true
+		for _, ov := range strings.Split(o.overlays, ",") {
+			switch ov {
+			case "":
+			case "effort":
+				v.plaus.showEffort = true
+			case "forces":
+				v.plaus.showForces = true
+			case "balance":
+				v.plaus.showBalance = true
+			default:
+				return fmt.Errorf("-overlays: no overlay %q; they are effort, forces and balance", ov)
+			}
+		}
 	}
 	if o.texture != "" {
 		if v.skinTex, err = figure.LoadImage(o.texture); err != nil {
@@ -698,6 +725,7 @@ func (v *viewer) update(fbW, fbH int, dt float64, in *input.State) (bool, error)
 		return false, err
 	}
 	v.stepAnim(dt, in != nil && anyButton(in.Mouse()))
+	v.stepPlaus()
 	v.stepRagdoll(dt)
 	v.stepJiggle(dt)
 	if err := v.syncDrapes(); err != nil {
@@ -715,7 +743,7 @@ func (v *viewer) update(fbW, fbH int, dt float64, in *input.State) (bool, error)
 	if err := v.updateBones(); err != nil {
 		return false, err
 	}
-	if v.captureTo != "" && v.haveMesh && !v.pending && v.drapesReady() && !v.baking && (v.painter == nil || !v.painter.pending()) && v.pendingPreset < 0 && v.ragdollAt == 0 && v.hopAt == 0 && v.loading == 0 &&
+	if v.captureTo != "" && v.haveMesh && !v.pending && v.drapesReady() && !v.baking && (v.painter == nil || !v.painter.pending()) && v.pendingPreset < 0 && v.ragdollAt == 0 && v.hopAt == 0 && v.loading == 0 && v.plausReady() &&
 		(v.con.ed == nil || (!v.con.compiling && !v.con.ed.changed && v.con.slot >= 0)) {
 		if err := v.saveCapture(fbW, fbH); err != nil {
 			log.Fatal(err)
@@ -1017,6 +1045,9 @@ func (v *viewer) initGPU(device *wgpu.Device, queue *wgpu.Queue, format gputypes
 		return err
 	}
 	v.boneMesh.Overlay, v.selMesh.Overlay = true, true
+	if err := v.initPlausMeshes(r, idx); err != nil {
+		return err
+	}
 	cidx := make([]uint32, 16*capsuleVerts)
 	for i := range cidx {
 		cidx[i] = uint32(i)
@@ -1080,12 +1111,12 @@ func (v *viewer) setSkin(i int) {
 // differs between a and b.
 func bodyChanged(a, b mh.Values) bool {
 	for k, x := range b {
-		if y, ok := a[k]; (!ok || x != y) && !isClothingSlider(k) {
+		if y, ok := a[k]; (!ok || x != y) && !isClothingSlider(k) && k != biomech.StrengthSlider.ID {
 			return true
 		}
 	}
 	for k := range a {
-		if _, ok := b[k]; !ok && !isClothingSlider(k) {
+		if _, ok := b[k]; !ok && !isClothingSlider(k) && k != biomech.StrengthSlider.ID {
 			return true
 		}
 	}

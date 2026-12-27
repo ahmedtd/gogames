@@ -36,12 +36,16 @@ status line under them, and the mode's content below, scrolling.
   length, play, repeat, Loops (a cycle) and speed, stepping between
   keys, undo and redo; the key at the playhead (the bone groups it keys,
   its motion, delete) or Key here;
-  the body's place (offset, heading, pitch, roll); and the Pose mode's
-  joint limits, bones and skeleton tree. Posing the body edits the key at
+  the body's place (offset, heading, pitch, roll); the loads held (mass,
+  hands, span); the plausibility (the body's mass and lift, the worst
+  frame, the playhead's, and the overlays: bones tinted by effort, the
+  floor's forces, the balance); and the Pose mode's joint limits, bones
+  and skeleton tree. Posing the body edits the key at
   the playhead, or makes one there keying just the groups posed. On the
   timeline a click moves the playhead, a key (a diamond for Auto, a
   circle for Pass, a square for Stop) drags to retime it, and a right
-  click deletes it.
+  click deletes it; under the keys, the loads' bars and the effort strip
+  (each frame's worst effort, green to red at the body's all).
 
 Loading has no native dialog (no CGO): Load... opens a file browser in
 the panel, starting in the first loaded garment's folder (or
@@ -59,7 +63,8 @@ Each mode's key help is in a collapsed "Keys" node.
 Garment mode editing `-edit`: a worn garment (`-garment`) with that path,
 else the file loaded, else a new garment there; without `-edit`, a new
 untitled one. `-uvfocus` and `-panel` imply `-construct`. `-anim` starts
-in the Animate mode with an animation, at `-frame`.
+in the Animate mode with an animation, at `-frame`, with `-overlays`
+(effort, forces, balance).
 
 ## State
 

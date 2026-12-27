@@ -371,3 +371,30 @@ func TestLoops(t *testing.T) {
 		t.Errorf("%.3f° at frame 35 without the loop, want the last key's -10°", x)
 	}
 }
+
+// TestLoads: loads are held over their spans, and a bad one is refused.
+func TestLoads(t *testing.T) {
+	s, lim := rig(t)
+	a := New("carry", 30)
+	a.Loads = []Held{{Mass: 10, Hands: HandsBoth, From: 5, To: 20}, {Mass: 2, Hands: HandsLeft, From: 15, To: 29}}
+	if err := a.Check(s, lim); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(a.LoadsAt(4)); n != 0 {
+		t.Errorf("%d loads at frame 4", n)
+	}
+	if n := len(a.LoadsAt(18)); n != 2 {
+		t.Errorf("%d loads at frame 18", n)
+	}
+	c := a.Clone()
+	c.Loads[0].Mass = 99
+	if a.Loads[0].Mass != 10 {
+		t.Error("Clone shares loads")
+	}
+	for _, l := range []Held{{Mass: 0, Hands: HandsBoth}, {Mass: 1, Hands: "feet"}, {Mass: 1, Hands: HandsBoth, From: 9, To: 3}, {Mass: 1, Hands: HandsBoth, To: 30}} {
+		a.Loads = []Held{l}
+		if a.Check(s, lim) == nil {
+			t.Errorf("load %+v accepted", l)
+		}
+	}
+}

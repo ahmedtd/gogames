@@ -129,3 +129,15 @@ func (m Macro) Targets() map[string]float64 {
 	}
 	return out
 }
+
+// AgeYears maps the Age macro to years, between MakeHuman's anchors.
+func AgeYears(a float64) float64 {
+	switch {
+	case a < 0.1875:
+		return 1 + a/0.1875*10
+	case a < 0.5:
+		return 11 + (a-0.1875)/(0.5-0.1875)*14
+	default:
+		return 25 + (a-0.5)/0.5*65
+	}
+}

@@ -228,8 +228,14 @@ func (v *viewer) updateBones() error {
 			return err
 		}
 	}
+	if err := v.updatePlausOverlays(); err != nil {
+		return err
+	}
 	v.boneMesh.Visible = v.showBones && v.joints != nil && v.rag == nil
 	v.selMesh.Visible = v.boneMesh.Visible && v.selected >= 0
+	for _, m := range v.effortMeshes {
+		m.Visible = false
+	}
 	if !v.boneMesh.Visible {
 		return nil
 	}
@@ -240,12 +246,27 @@ func (v *viewer) updateBones() error {
 	}
 	heads, tails := s.BoneEnds(v.joints, g)
 	var all, sel []byte
+	var tinted [effortBands][]byte
+	effort := v.boneEfforts()
 	for _, b := range v.shown {
 		h, t := v.renderPos(heads[b]), v.renderPos(tails[b])
-		if b == v.selected {
+		switch {
+		case b == v.selected:
 			sel = octahedron(sel, h, t)
-		} else {
+		case effort != nil && effort[b] >= 0:
+			k := effortBand(effort[b])
+			tinted[k] = octahedron(tinted[k], h, t)
+		default:
 			all = octahedron(all, h, t)
+		}
+	}
+	for k, m := range v.effortMeshes {
+		m.Visible = len(tinted[k]) > 0
+		m.SetIndexCount(len(tinted[k]) / fr.VertexStride)
+		if m.Visible {
+			if err := v.gpu.UploadVertices(m, tinted[k]); err != nil {
+				return err
+			}
 		}
 	}
 	v.boneMesh.SetIndexCount(len(all) / fr.VertexStride)

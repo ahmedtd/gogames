@@ -7,6 +7,7 @@ import (
 	"math"
 	"slices"
 
+	"github.com/ahmedtd/gogames/lib/biomech"
 	"github.com/ahmedtd/gogames/lib/cloth"
 	"github.com/ahmedtd/gogames/lib/clothing"
 	fr "github.com/ahmedtd/gogames/lib/figurerender"
@@ -142,7 +143,7 @@ func New(r *fr.Renderer, a *Assets, name string, s Spec) (_ *Figure, err error) 
 		}
 	}()
 	for id := range s.Body {
-		if _, ok := a.Mods.Get(id); !ok && !slices.ContainsFunc(SkinSliders, func(m mh.Modifier) bool { return m.ID == id }) {
+		if _, ok := a.Mods.Get(id); !ok && id != biomech.StrengthSlider.ID && !slices.ContainsFunc(SkinSliders, func(m mh.Modifier) bool { return m.ID == id }) {
 			return nil, fmt.Errorf("%s: no modifier %q", name, id)
 		}
 	}

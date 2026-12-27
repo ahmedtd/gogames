@@ -62,17 +62,8 @@ func Bake(l *sk.Layers, t Tone) *image.RGBA {
 	return l.Bake(t.Appearance, sk.NewLUT(64, t.Eumelanin, t.Oxygenation))
 }
 
-// AgeYears maps the Age macro to years, between MakeHuman's anchors.
-func AgeYears(a float64) float64 {
-	switch {
-	case a < 0.1875:
-		return 1 + a/0.1875*10
-	case a < 0.5:
-		return 11 + (a-0.1875)/(0.5-0.1875)*14
-	default:
-		return 25 + (a-0.5)/0.5*65
-	}
-}
+// AgeYears maps the Age macro to years (mh.AgeYears).
+func AgeYears(a float64) float64 { return mh.AgeYears(a) }
 
 // SolidSkin is a texture of one colour, linear c, for painting on when
 // there is no baked skin.
