@@ -25,7 +25,7 @@ import (
 )
 
 // Version is the format's version; a file of another is refused.
-const Version = 4
+const Version = 5
 
 // Ext is an animation file's extension.
 const Ext = ".anim"
@@ -53,8 +53,103 @@ type Animation struct {
 	// moves only as its parent and gravity move it, and keys on it are
 	// ignored there.
 	Limp []Limp `json:"limp,omitempty"`
+	// Contacts are where the hands and feet are planted, as the artist
+	// set them; nil, they are proposed from the keys on each solve.
+	Contacts *Contacts `json:"contacts,omitempty"`
 	// Settings weigh the solve's aims against each other.
 	Settings Settings `json:"settings,omitzero"`
+}
+
+// Contacts are the spans of frames where hands and feet are planted on
+// the floor: there the floor may push on them, and they don't slide.
+// Where none is planted the body is in flight.
+type Contacts struct {
+	Spans []Contact `json:"spans"`
+}
+
+// Contact is a limb planted over a span of frames.
+type Contact struct {
+	// Limb is one of Limbs.
+	Limb string `json:"limb"`
+	// From and To are its first and last frames.
+	From int `json:"from"`
+	To   int `json:"to"`
+}
+
+// The limbs that may be planted, in the order the timeline shows them.
+const (
+	FootL = "foot.L"
+	FootR = "foot.R"
+	HandL = "hand.L"
+	HandR = "hand.R"
+)
+
+// Limbs are the limbs that may be planted.
+var Limbs = []string{FootL, FootR, HandL, HandR}
+
+// Planted is each of Limbs' planted frames, of frames.
+func (c *Contacts) Planted(frames int) [4][]bool {
+	var out [4][]bool
+	for i := range out {
+		out[i] = make([]bool, frames)
+	}
+	for _, sp := range c.Spans {
+		i := slices.Index(Limbs, sp.Limb)
+		if i < 0 {
+			continue
+		}
+		for f := max(sp.From, 0); f <= sp.To && f < frames; f++ {
+			out[i][f] = true
+		}
+	}
+	return out
+}
+
+// ContactsFrom are the spans of planted frames.
+func ContactsFrom(planted [4][]bool) *Contacts {
+	c := &Contacts{Spans: []Contact{}}
+	for i, fp := range planted {
+		for f := 0; f < len(fp); f++ {
+			if !fp[f] {
+				continue
+			}
+			e := f
+			for e+1 < len(fp) && fp[e+1] {
+				e++
+			}
+			c.Spans = append(c.Spans, Contact{Limb: Limbs[i], From: f, To: e})
+			f = e
+		}
+	}
+	return c
+}
+
+// Normalize sorts the spans by limb (in Limbs' order) and frame, and
+// merges each limb's that overlap or touch.
+func (c *Contacts) Normalize() {
+	slices.SortFunc(c.Spans, func(a, b Contact) int {
+		if d := slices.Index(Limbs, a.Limb) - slices.Index(Limbs, b.Limb); d != 0 {
+			return d
+		}
+		return a.From - b.From
+	})
+	out := c.Spans[:0]
+	for _, sp := range c.Spans {
+		if n := len(out); n > 0 && out[n-1].Limb == sp.Limb && sp.From <= out[n-1].To+1 {
+			out[n-1].To = max(out[n-1].To, sp.To)
+			continue
+		}
+		out = append(out, sp)
+	}
+	c.Spans = out
+}
+
+// Clone is a deep copy.
+func (c *Contacts) Clone() *Contacts {
+	if c == nil {
+		return nil
+	}
+	return &Contacts{Spans: slices.Clone(c.Spans)}
 }
 
 // Limp is a bone group's strength over a span of frames.
@@ -266,6 +361,7 @@ func (a *Animation) Clone() *Animation {
 	c := *a
 	c.Loads = slices.Clone(a.Loads)
 	c.Limp = slices.Clone(a.Limp)
+	c.Contacts = a.Contacts.Clone()
 	c.Keys = make([]Key, len(a.Keys))
 	for i, k := range a.Keys {
 		c.Keys[i] = k.Clone()
@@ -304,6 +400,13 @@ func (a *Animation) Check(s *mh.Skeleton, lim mh.Limits) error {
 	for _, l := range a.Limp {
 		if !slices.Contains(LimpGroups, l.Group) || !(l.Strength >= 0 && l.Strength <= 1) || l.From < 0 || l.From > l.To || l.To >= a.Frames {
 			return fmt.Errorf("limp %s at strength %g from frame %d to %d", l.Group, l.Strength, l.From, l.To)
+		}
+	}
+	if a.Contacts != nil {
+		for _, c := range a.Contacts.Spans {
+			if !slices.Contains(Limbs, c.Limb) || c.From < 0 || c.From > c.To || c.To >= a.Frames {
+				return fmt.Errorf("contact of %q from frame %d to %d", c.Limb, c.From, c.To)
+			}
 		}
 	}
 	if st := a.Settings; !(st.Smoothness >= 0) || !(st.Support >= 0) || !(st.Follow >= 0) {
@@ -376,6 +479,27 @@ func (a *Animation) Retime(i, frame int) {
 		hi = a.Keys[i+1].Frame - 1
 	}
 	a.Keys[i].Frame = min(max(frame, lo), hi)
+}
+
+// SetFrames sets the length, cutting the spans of loads, limp spans and
+// contacts to it (and dropping those wholly past it). Keys past it stay:
+// the caller keeps them in.
+func (a *Animation) SetFrames(n int) {
+	a.Frames = n
+	a.Loads = slices.DeleteFunc(a.Loads, func(l Held) bool { return l.From > n-1 })
+	for i := range a.Loads {
+		a.Loads[i].To = min(a.Loads[i].To, n-1)
+	}
+	a.Limp = slices.DeleteFunc(a.Limp, func(l Limp) bool { return l.From > n-1 })
+	for i := range a.Limp {
+		a.Limp[i].To = min(a.Limp[i].To, n-1)
+	}
+	if a.Contacts != nil {
+		a.Contacts.Spans = slices.DeleteFunc(a.Contacts.Spans, func(c Contact) bool { return c.From > n-1 })
+		for i := range a.Contacts.Spans {
+			a.Contacts.Spans[i].To = min(a.Contacts.Spans[i].To, n-1)
+		}
+	}
 }
 
 // Seconds is the animation's length in seconds.

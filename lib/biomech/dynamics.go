@@ -58,7 +58,7 @@ type Result struct {
 	// Worst is the joint with the most effort, and WorstEffort its.
 	Worst       int
 	WorstEffort float64
-	// Contacts are the sole points on the floor, with its force.
+	// Contacts are the sole and palm points on the floor, with its force.
 	Contacts []Contact
 	// Support is the area the planted feet stand on: the hull of their
 	// points, on the floor. COM is the body's centre of mass, with any
@@ -97,18 +97,20 @@ type partState struct {
 // Dynamics is the frame g1's dynamics: the joint torques and the
 // floor's forces that move the body as the bone transforms g0, g1 and g2
 // at times dt apart say, with loads in its hands. Pass one pose three
-// times for a body standing still. The feet are planted where their sole
-// points are on the floor (ContactHeight) and not sliding (ContactSpeed).
+// times for a body standing still. The feet (and hands) are planted where
+// their sole (or palm) points are on the floor (ContactHeight) and not
+// sliding (ContactSpeed).
 func (m *Model) Dynamics(g0, g1, g2 []mh.Affine, dt float64, loads []Load) Result {
 	return m.dynamics(g0, g1, g2, dt, loads, nil)
 }
 
 // Frame is how a frame's dynamics are worked out in a solve.
 type Frame struct {
-	// Planted says which feet (left, right) may be pushed on by the
-	// floor: each sole point fully within ContactHeight of it, and less
-	// as it rises to twice that, however fast it moves.
-	Planted [2]bool
+	// Planted says which of the limbs (Model.Limbs: the feet, left and
+	// right, then the hands) may be pushed on by the floor: each sole or
+	// palm point fully within ContactHeight of it, and less as it rises
+	// to twice that, however fast it moves.
+	Planted [4]bool
 	// Strength is each joint's strength, a fraction of its full; nil is
 	// full strength everywhere.
 	Strength []float64
@@ -118,8 +120,8 @@ type Frame struct {
 }
 
 // contactSlots is the floor's force columns: four pyramid edges at each
-// foot's four sole points.
-const contactSlots = 2 * 4 * 4
+// limb's four sole or palm points.
+const contactSlots = 4 * 4 * 4
 
 // dynamics is Dynamics for a solve's frame (fr nil: detect the contacts).
 func (m *Model) dynamics(g0, g1, g2 []mh.Affine, dt float64, loads []Load, fr *Frame) Result {
@@ -208,7 +210,7 @@ func (m *Model) dynamics(g0, g1, g2 []mh.Affine, dt float64, loads []Load, fr *F
 	var pts []Contact
 	var weight []float64
 	var slots []int
-	for fi, f := range []int{m.FootL, m.FootR} {
+	for fi, f := range m.Limbs() {
 		root := m.Parts[f].Root
 		for si, sp := range m.Soles[f] {
 			p1 := g1[root].Apply(sp)

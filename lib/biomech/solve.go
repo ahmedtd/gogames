@@ -14,8 +14,13 @@ package biomech
 //     with any limp span's strength;
 //   - the push from nowhere (Result.Unsupported), weighted heavily: the
 //     body must move as the floor and its muscles can move it;
-//   - a planted foot's sole points sliding, any sole point under the
-//     floor, and any joint leaving its limits;
+//   - a planted foot's (or hand's) sole points sliding or lifting, any
+//     sole or palm point under the floor, and any joint leaving its
+//     limits;
+//
+// Where nothing is planted the body is in flight: only the push from
+// nowhere would move its centre of mass off a parabola, so the solve
+// makes it fly as gravity says.
 //
 // and the motion's: a little smoothness (the correction's
 // accelerations), each key's miss by its stiffness, a Stop key's speed,
@@ -100,10 +105,12 @@ type SolveOptions struct {
 
 // Solution is a solved animation, for the body it was solved for.
 type Solution struct {
-	// Frames is the animation's length; Planted each foot's planted
-	// frames (left, right), proposed from the keys (ProposeContacts).
+	// Frames is the animation's length; Planted each limb's planted
+	// frames (anim.Limbs' order), the animation's Contacts or proposed
+	// from the keys (ProposeContacts); Flights the spans none is.
 	Frames  int
-	Planted [2][]bool
+	Planted [4][]bool
+	Flights []Flight
 	// Delta is each frame's correction to the interpolation, DOF values
 	// each (see Pose).
 	Delta [][]float64
@@ -123,6 +130,21 @@ type Solution struct {
 
 	lay *layout
 }
+
+// Flight is a span of frames with nothing planted.
+type Flight struct {
+	// From and To are its first and last frames.
+	From, To int
+	// Rise is how far the centre of mass rises in it over where it
+	// starts (m); Unsupported the worst push from nowhere in it, which a
+	// flight as the keys have it may need (too long or short for its
+	// height).
+	Rise, Unsupported float64
+}
+
+// Seconds is the flight's time in the air, at rate frames a second:
+// from the last frame planted to the first planted again.
+func (f Flight) Seconds(rate float64) float64 { return float64(f.To-f.From+2) / rate }
 
 // Miss is how far the solve missed a key.
 type Miss struct {
@@ -313,7 +335,7 @@ type problem struct {
 	// frames are each frame's dynamics settings; loads its loads.
 	frames  []Frame
 	loads   [][]Load
-	planted [2][]bool
+	planted [4][]bool
 	// fixed marks unknowns an exact key fixes.
 	fixed []bool
 	// lin are the cost's linear terms.
@@ -331,10 +353,13 @@ type linRow struct {
 }
 
 // physRows are a frame's physics residuals: three effort axes a joint,
-// the push from nowhere's six, two slide and one depth a sole point, a
-// planted foot's height, and two limit excesses a chain bone.
+// the push from nowhere's six, two slide and one depth a sole or palm
+// point, a planted limb's height, and two limit excesses a chain bone.
 func (p *problem) physRows() int {
-	n := 3*len(p.m.Joints) + 6 + 3*8 + 2
+	n := 3*len(p.m.Joints) + 6
+	for _, l := range p.m.Limbs() {
+		n += 1 + 3*len(p.m.Soles[l])
+	}
 	for j := range p.m.Joints {
 		n += 2 * len(p.lay.dofs[p.lay.first[j]].chain)
 	}
@@ -349,7 +374,11 @@ func (m *Model) SolveAnimation(a *anim.Animation, o SolveOptions) *Solution {
 	lay := m.layout(clip, a.Loops)
 	p := &problem{m: m, a: a, lay: lay, n: a.Frames, d: lay.D(), loops: a.Loops, dt: 1 / a.Rate}
 	p.wSupport = supportWeight * anim.Or(a.Settings.Support)
-	p.planted = ProposeContacts(m, a, clip)
+	if a.Contacts != nil {
+		p.planted = a.Contacts.Planted(a.Frames)
+	} else {
+		p.planted = ProposeContacts(m, a, clip)
+	}
 	p.setup()
 	p.rows = p.physRows()
 	x := make([]float64, p.n*p.d)
@@ -410,7 +439,10 @@ func (p *problem) setup() {
 	p.frames = make([]Frame, p.n)
 	p.loads = make([][]Load, p.n)
 	for f := range p.n {
-		fr := Frame{Planted: [2]bool{p.planted[0][f], p.planted[1][f]}}
+		var fr Frame
+		for i := range fr.Planted {
+			fr.Planted[i] = p.planted[i][f]
+		}
 		for j := range m.Joints {
 			g := lay.dofs[lay.first[j]].group
 			if st := a.StrengthAt(g, f); st != 1 {
@@ -606,7 +638,7 @@ func (p *problem) physics(f int, g0, g1, g2 []mh.Affine, x []float64, fr *Frame,
 		out[k+3+a] = p.wSupport * res.ResidualMoment[a] / (unsupportedBalance * w)
 	}
 	k += 6
-	for fi, foot := range []int{m.FootL, m.FootR} {
+	for fi, foot := range m.Limbs() {
 		root := m.Parts[foot].Root
 		low := math.Inf(1)
 		for _, sp := range m.Soles[foot] {
@@ -1079,7 +1111,41 @@ func (p *problem) solution(s *state, it int, converged bool) *Solution {
 		}
 	}
 	sol.Misses = p.misses(s)
+	sol.Flights = flights(p.planted, s.res)
 	return sol
+}
+
+// flights are the spans where nothing is planted, with the dynamics res
+// in them. A loop's flight across its seam is two.
+func flights(planted [4][]bool, res []Result) []Flight {
+	n := len(res)
+	up := func(f int) bool {
+		for _, fp := range planted {
+			if fp[f] {
+				return false
+			}
+		}
+		return true
+	}
+	var out []Flight
+	for f := 0; f < n; f++ {
+		if !up(f) {
+			continue
+		}
+		e := f
+		for e+1 < n && up(e+1) {
+			e++
+		}
+		fl := Flight{From: f, To: e}
+		start := res[max(f-1, 0)].COM[1]
+		for g := f; g <= e; g++ {
+			fl.Rise = max(fl.Rise, res[g].COM[1]-start)
+			fl.Unsupported = max(fl.Unsupported, res[g].Unsupported)
+		}
+		out = append(out, fl)
+		f = e
+	}
+	return out
 }
 
 // misses are the keys' misses in the state.
@@ -1155,28 +1221,29 @@ func FrameLoads(a *anim.Animation, frame int) []Load {
 	return out
 }
 
-// PlantHeight is how near the floor (m) a foot's lowest sole point is at
-// a key for the foot to be planted there; plantDrift how far (m) it may
-// move between two keys for it to stay planted between them.
+// PlantHeight is how near the floor (m) a limb's lowest sole or palm
+// point is at a key for it to be planted there; plantDrift how far (m)
+// it may move between two keys for it to stay planted between them.
 const (
 	PlantHeight = 0.03
 	plantDrift  = 0.03
 )
 
-// ProposeContacts are each foot's planted frames (left, right), from
-// the keys: a foot is planted at a key where it is on the floor (within
-// PlantHeight), and between two keys where it is on the floor at both
-// and has barely moved; before the first key and after the last (which
-// hold), as at them.
-func ProposeContacts(m *Model, a *anim.Animation, clip *anim.Clip) [2][]bool {
-	var out [2][]bool
+// ProposeContacts are each limb's planted frames (anim.Limbs' order:
+// the feet, then the hands), from the keys: a foot or hand is planted at
+// a key where it is on the floor (within PlantHeight), and between two
+// keys where it is on the floor at both and has barely moved; before the
+// first key and after the last (which hold), as at them. With no keys,
+// the body stands: the feet are planted throughout.
+func ProposeContacts(m *Model, a *anim.Animation, clip *anim.Clip) [4][]bool {
+	var out [4][]bool
 	n := a.Frames
 	for i := range out {
 		out[i] = make([]bool, n)
 	}
 	if len(a.Keys) == 0 {
 		// The rest pose, standing.
-		for i := range out {
+		for i := range 2 {
 			for f := range out[i] {
 				out[i][f] = true
 			}
@@ -1187,11 +1254,12 @@ func ProposeContacts(m *Model, a *anim.Animation, clip *anim.Clip) [2][]bool {
 		down bool
 		pos  mh.V3
 	}
-	keys := make([][2]at, len(a.Keys))
+	limbs := m.Limbs()
+	keys := make([][4]at, len(a.Keys))
 	for ki, k := range a.Keys {
 		pose, root := clip.Sample(float64(k.Frame))
 		g := m.Solve(pose, mh.V3(root.Pos))
-		for fi, foot := range []int{m.FootL, m.FootR} {
+		for fi, foot := range limbs {
 			low := math.Inf(1)
 			var mid mh.V3
 			for _, sp := range m.Soles[foot] {
@@ -1199,10 +1267,10 @@ func ProposeContacts(m *Model, a *anim.Animation, clip *anim.Clip) [2][]bool {
 				low = min(low, q[1])
 				mid = mid.Add(q)
 			}
-			keys[ki][fi] = at{down: low-m.Ground <= PlantHeight, pos: mid.Scale(0.25)}
+			keys[ki][fi] = at{down: low-m.Ground <= PlantHeight, pos: mid.Scale(1 / float64(len(m.Soles[foot])))}
 		}
 	}
-	for fi := range 2 {
+	for fi := range limbs {
 		for ki, k := range a.Keys {
 			if !keys[ki][fi].down {
 				continue

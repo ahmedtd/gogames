@@ -129,13 +129,16 @@ Solved on the ragdoll's 16 parts, not on all of the rig's bones:
   the achieved one, and each key's diamond is coloured by how far it was
   missed (in degrees at the worst joint, and centimetres at the hands
   and feet).
-- **Contacts**: per foot (and per hand, for crawling or a hand on a
-  wall), the frames where it is planted: its sole on the floor, not
-  sliding. They are proposed from the keys (a foot near the floor and
-  barely moving between neighbouring keys stays planted between them)
-  and shown as bars under the timeline that the artist can drag. A
-  foot planted is a constraint on the motion; outside contacts, the
-  body is in the air, and its centre of mass flies on a parabola.
+- **Contacts**: per foot and per hand (for crawling, a handstand, a
+  hand pushing off the floor), the frames where it is planted: its sole
+  or palm on the floor, not sliding. They are proposed from the keys (a
+  foot or hand near the floor and barely moving between neighbouring
+  keys stays planted between them) and shown as bars under the
+  timeline that the artist can drag; once edited they are the
+  animation's own. A limb planted is a constraint on the motion;
+  outside contacts, the body is in the air, and its centre of mass
+  flies on a parabola. (Hands on walls or bars need scenery, which
+  there isn't yet.)
 - **The first guess**: smooth splines through the keys' joint angles
   (in the limits' angle space, which interpolates sensibly) and the
   root's position. This is also what plays until a solve is done.
@@ -219,13 +222,12 @@ bump it; no back-compatibility), in `data/animations`:
   Pass, Stop), its stiffness and whether it is exact, the
   root's position and heading, and joint angles (A, B, twist in
   degrees) by bone name, as the presets are;
-- the contacts: per foot and hand, its planted spans;
+- the contacts, once the artist has edited them (else they are
+  proposed from the keys on every solve): each a limb (foot.L, foot.R,
+  hand.L, hand.R) and its span;
 - the loads (a mass, the hands holding it, its span) and the limp spans
   (a bone group, a strength fraction, a span);
 - the solve's settings (the weights above), defaulted.
-
-Contacts aren't stored yet: they are proposed from the keys on every
-solve, until step 4 makes them editable.
 
 Keys are joint angles, so they suit any body; the solved in-betweens
 depend on the body's proportions and mass. The file keeps only what the
@@ -333,5 +335,21 @@ between frames, and between two animations.
   effort of 0.99, as hard as holding the start position, so the static
   calibration stands (`liftDynamics` 1). The default man and a woman
   twice as strong come within 10%.
-- [ ] Contacts and flight
+- [x] Contacts and flight. The animation's `Contacts` (format version
+  5): nil until the artist edits one on the timeline, when the proposed
+  ones become its own; Propose from the keys goes back. The hands are
+  contacts as the feet are: four points of each palm (the skin
+  furthest out on the palm's side near the wrist, the thumb's root and
+  the index and little knuckles), found from the rest body, the floor
+  pushing on them within its friction cone; proposed where a hand is on
+  the floor at keys, as a foot is. A span with nothing planted is a
+  flight, and the solve makes it one: no push from nowhere means the
+  centre of mass falls at g (TestSolveJump: a 0.53 s jump, keyed at the
+  height that time takes, rises 34.5 cm of the 34.9 the parabola
+  gives). The solve reports each flight (its time, rise and worst push
+  from nowhere); the panel lists them, red where the keys ask for a
+  flight the body can't make. The timeline's four contact rows edit
+  the spans: drag an end, slide a span, draw one in a gap, right-click
+  one away. `data/animations/jump.anim` is a standing jump for the
+  viewer's default woman. Hands on walls and bars wait for scenery.
 - [ ] Playback in games, and the powered ragdoll

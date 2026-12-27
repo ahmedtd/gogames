@@ -457,3 +457,65 @@ func TestSolveFields(t *testing.T) {
 		t.Error("negative support accepted")
 	}
 }
+
+// TestContacts: contacts are checked, round-trip (nil, proposed, apart
+// from none at all), merge, become planted frames and back, are cloned
+// deeply, and are cut with the animation's length.
+func TestContacts(t *testing.T) {
+	s, lim := rig(t)
+	a := New("hop", 30)
+	a.Contacts = &Contacts{Spans: []Contact{{Limb: FootR, From: 20, To: 29}, {Limb: FootL, From: 0, To: 5}, {Limb: FootL, From: 4, To: 9}, {Limb: FootL, From: 10, To: 12}, {Limb: HandL, From: 25, To: 29}}}
+	if err := a.Check(s, lim); err != nil {
+		t.Fatal(err)
+	}
+	a.Contacts.Normalize()
+	want := []Contact{{FootL, 0, 12}, {FootR, 20, 29}, {HandL, 25, 29}}
+	if !slices.Equal(a.Contacts.Spans, want) {
+		t.Errorf("normalized %+v, want %+v", a.Contacts.Spans, want)
+	}
+	pl := a.Contacts.Planted(a.Frames)
+	if !pl[0][12] || pl[0][13] || !pl[1][20] || pl[1][19] || !pl[2][29] || pl[3][29] {
+		t.Errorf("planted %v", pl)
+	}
+	if back := ContactsFrom(pl); !slices.Equal(back.Spans, want) {
+		t.Errorf("from planted %+v, want %+v", back.Spans, want)
+	}
+	c := a.Clone()
+	c.Contacts.Spans[0].To = 3
+	if a.Contacts.Spans[0].To != 12 {
+		t.Error("Clone shares contacts")
+	}
+	for _, none := range []*Contacts{nil, {Spans: []Contact{}}} {
+		a.Contacts = none
+		b, err := a.Marshal()
+		if err != nil {
+			t.Fatal(err)
+		}
+		back, err := Parse(b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if (back.Contacts == nil) != (none == nil) {
+			t.Errorf("contacts %v came back as %v", none, back.Contacts)
+		}
+	}
+	for _, sp := range []Contact{{"knee.L", 0, 3}, {FootL, 5, 2}, {FootL, -1, 2}, {FootL, 20, 30}} {
+		a.Contacts = &Contacts{Spans: []Contact{sp}}
+		if a.Check(s, lim) == nil {
+			t.Errorf("contact %+v accepted", sp)
+		}
+	}
+	a.Contacts = &Contacts{Spans: want}
+	a.Contacts.Spans = slices.Clone(want)
+	a.Loads = []Held{{Mass: 5, Hands: HandsBoth, From: 2, To: 29}, {Mass: 5, Hands: HandsBoth, From: 25, To: 29}}
+	a.SetFrames(22)
+	if got := a.Contacts.Spans; !slices.Equal(got, []Contact{{FootL, 0, 12}, {FootR, 20, 21}}) {
+		t.Errorf("cut to 22 frames: %+v", got)
+	}
+	if len(a.Loads) != 1 || a.Loads[0].To != 21 {
+		t.Errorf("loads cut to %+v", a.Loads)
+	}
+	if err := a.Check(s, lim); err != nil {
+		t.Errorf("cut: %v", err)
+	}
+}

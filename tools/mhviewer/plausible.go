@@ -49,9 +49,10 @@ type plausState struct {
 	solFinal bool
 	// noSolve shows the interpolation, unsolved.
 	noSolve bool
-	// planted are each foot's planted frames, proposed from the keys of
-	// generation plantedGen for the model plantedOf.
-	planted    [2][]bool
+	// planted are each limb's planted frames (anim.Limbs' order), the
+	// animation's contacts or proposed from the keys, for generation
+	// plantedGen and the model plantedOf.
+	planted    [4][]bool
 	plantedGen int
 	plantedOf  *biomech.Model
 	// inline computes on the caller's goroutine (tests).
@@ -199,8 +200,13 @@ func (v *viewer) stepPlaus() {
 	}
 	d, sd := p.worker.take()
 	p.took(d, sd)
-	if p.model != nil && (p.plantedGen != a.gen || p.plantedOf != p.model) {
-		p.planted = biomech.ProposeContacts(p.model, a.doc, anim.Bind(a.doc, v.model.Skeleton, v.limits))
+	if p.plantedGen != a.gen || p.plantedOf != p.model || p.planted[0] == nil {
+		switch {
+		case a.doc.Contacts != nil:
+			p.planted = a.doc.Contacts.Planted(a.doc.Frames)
+		case p.model != nil:
+			p.planted = biomech.ProposeContacts(p.model, a.doc, anim.Bind(a.doc, v.model.Skeleton, v.limits))
+		}
 		p.plantedGen, p.plantedOf = a.gen, p.model
 	}
 	solve := !p.noSolve
@@ -317,9 +323,9 @@ func (v *viewer) plausPanel(ui *imui.Context) {
 	ui.Checkbox("Effort on bones", &p.showEffort)
 	ui.SetItemTooltip("Tint each bone by its joint's effort: green easy, red the body's all")
 	ui.Checkbox("Floor forces", &p.showForces)
-	ui.SetItemTooltip("The floor's push on the planted feet, a metre to the body's weight")
+	ui.SetItemTooltip("The floor's push on the planted feet and hands, a metre to the body's weight")
 	ui.Checkbox("Balance", &p.showBalance)
-	ui.SetItemTooltip("The centre of mass, over the area the planted feet stand on: green within it, red outside")
+	ui.SetItemTooltip("The centre of mass, over the area the planted feet and hands stand on: green within it, red outside")
 	ghost := !p.hideGhost
 	if ui.Checkbox("Key's pose", &ghost) {
 		p.hideGhost = !ghost

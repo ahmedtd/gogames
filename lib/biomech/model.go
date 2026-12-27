@@ -17,6 +17,7 @@ package biomech
 import (
 	"fmt"
 	"math"
+	"strings"
 
 	mh "github.com/ahmedtd/gogames/lib/makehuman"
 	"github.com/ahmedtd/gogames/lib/ragdoll"
@@ -60,8 +61,9 @@ type Model struct {
 	Lift, Scale float64
 	// Ground is the floor's height, the rest body's lowest point.
 	Ground float64
-	// Soles are the points of each foot that meet the floor, at rest,
-	// by foot part; Grips the middle of each hand's palm, by hand part.
+	// Soles are the points of each foot's sole and each hand's palm
+	// that meet the floor, at rest, by part (Limbs); Grips the middle of
+	// each hand's palm, by hand part.
 	Soles map[int][]mh.V3
 	Grips map[int]mh.V3
 	// FootL, FootR, HandL and HandR index Parts.
@@ -69,6 +71,8 @@ type Model struct {
 
 	skel   *mh.Skeleton
 	partOf []int
+	// palmN is each hand's palm's outward normal at rest, by hand part.
+	palmN  map[int]mh.V3
 	joints []mh.V3
 	lim    mh.Limits
 	kids   [][]int
@@ -94,7 +98,7 @@ func New(s *mh.Skeleton, base *mh.Base, verts, joints []mh.V3, lim mh.Limits, o 
 	if vol <= 0.005 {
 		return nil, fmt.Errorf("biomech: the body's volume is %.4f m³", vol)
 	}
-	m := &Model{Mass: vol * Density, skel: s, joints: joints, lim: lim, Soles: map[int][]mh.V3{}, Grips: map[int]mh.V3{}}
+	m := &Model{Mass: vol * Density, skel: s, joints: joints, lim: lim, Soles: map[int][]mh.V3{}, Grips: map[int]mh.V3{}, palmN: map[int]mh.V3{}}
 	rd, err := ragdoll.New(s, verts, joints, lim, ragdoll.Options{Mass: m.Mass})
 	if err != nil {
 		return nil, err
@@ -135,6 +139,9 @@ func New(s *mh.Skeleton, base *mh.Base, verts, joints []mh.V3, lim mh.Limits, o 
 		return nil, err
 	}
 	if err := m.findGrips(); err != nil {
+		return nil, err
+	}
+	if err := m.findPalms(verts); err != nil {
 		return nil, err
 	}
 	if err := m.makeJoints(o.Macro); err != nil {
@@ -261,6 +268,84 @@ func (m *Model) findGrips() error {
 	}
 	return nil
 }
+
+// findPalms picks four points of each hand's palm at rest, as Soles:
+// the skin furthest out on the palm's side near the wrist, the thumb's
+// root and the index and little fingers' knuckles. The palm's side is
+// the one the thumb and the fingers' curl are on. Only the skin of the
+// wrist and the palm's bones counts: the fingers bend apart from the
+// hand.
+func (m *Model) findPalms(verts []mh.V3) error {
+	s := m.skel
+	for _, h := range []struct {
+		part int
+		side string
+	}{{m.HandL, ".L"}, {m.HandR, ".R"}} {
+		at := func(name string, tail bool) (mh.V3, bool) {
+			b := s.Bone(name + h.side)
+			if b < 0 {
+				return mh.V3{}, false
+			}
+			if tail {
+				return m.joints[s.Bones[b].TailJoint], true
+			}
+			return m.joints[s.Bones[b].HeadJoint], true
+		}
+		w, ok1 := at("wrist", false)
+		idx, ok2 := at("finger2-1", false)
+		lit, ok3 := at("finger5-1", false)
+		thumb, ok4 := at("finger1-1", false)
+		tip, ok5 := at("finger3-3", true)
+		if !ok1 || !ok2 || !ok3 || !ok4 || !ok5 {
+			return fmt.Errorf("biomech: missing a hand bone on side %s", h.side)
+		}
+		n := idx.Sub(w).Cross(lit.Sub(w)).Normalize()
+		mid := idx.Add(lit).Scale(0.5)
+		along := mid.Sub(w).Normalize()
+		curl := tip.Sub(w).Sub(along.Scale(tip.Sub(w).Dot(along)))
+		if thumb.Sub(mid).Dot(n)+curl.Dot(n) < 0 {
+			n = n.Scale(-1)
+		}
+		var skin []mh.V3
+		for v, infl := range s.Weights {
+			if v >= len(verts) || len(infl) == 0 {
+				continue
+			}
+			best := infl[0]
+			for _, wt := range infl {
+				if wt.Weight > best.Weight {
+					best = wt
+				}
+			}
+			name := s.Bones[best.Bone].Name
+			if m.partOf[best.Bone] == h.part && (strings.HasPrefix(name, "wrist") || strings.HasPrefix(name, "metacarpal")) {
+				skin = append(skin, verts[v])
+			}
+		}
+		var pts []mh.V3
+		for _, a := range []mh.V3{w, thumb, idx, lit} {
+			best, bestD := mh.V3{}, math.Inf(-1)
+			for _, q := range skin {
+				if q.Sub(a).Len() > 0.03 {
+					continue
+				}
+				if d := q.Sub(a).Dot(n); d > bestD {
+					best, bestD = q, d
+				}
+			}
+			if math.IsInf(bestD, -1) {
+				return fmt.Errorf("biomech: no palm skin near a joint of hand %s", h.side)
+			}
+			pts = append(pts, best)
+		}
+		m.Soles[h.part], m.palmN[h.part] = pts, n
+	}
+	return nil
+}
+
+// Limbs are the parts that may be planted on the floor, in
+// anim.Limbs' order: the feet, left and right, then the hands.
+func (m *Model) Limbs() [4]int { return [4]int{m.FootL, m.FootR, m.HandL, m.HandR} }
 
 // PartOf is the index of the part bone b moves with.
 func (m *Model) PartOf(b int) int { return m.partOf[b] }

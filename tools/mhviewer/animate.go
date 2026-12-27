@@ -69,7 +69,9 @@ type animState struct {
 	// where it last drew its frames, keys and effort strip.
 	drag                         int
 	scrubbing                    bool
+	cdrag                        *contactDrag
 	tlX0, tlX1, tlKeyY, tlStripY float32
+	tlRowY                       [4]float32 // the contact rows' middles
 	// The file browser.
 	browsing bool
 	dir      string
@@ -78,6 +80,19 @@ type animState struct {
 	msg      string
 	// load is a file to open when the mode starts (-anim).
 	load string
+}
+
+// contactDrag is a contact span being dragged on the timeline: an end
+// of it, or all of it (move), or a new one drawn out.
+type contactDrag struct {
+	limb string
+	// others are the other spans, as at the drag's start.
+	others []anim.Contact
+	// anchor is the end that stays put, or with move the frame grabbed;
+	// from and to the span at the start.
+	anchor   int
+	move     bool
+	from, to int
 }
 
 // animating reports whether the Animate mode drives the pose.
@@ -421,7 +436,7 @@ func (v *viewer) animateMode(ui *imui.Context) {
 			n = max(n, doc.Keys[last-1].Frame+1) // keys stay
 		}
 		if n != doc.Frames {
-			v.animEdit(func(d *anim.Animation) { d.Frames = n })
+			v.animEdit(func(d *anim.Animation) { d.SetFrames(n) })
 		}
 	}
 	ui.SetItemTooltip(fmt.Sprintf("In frames, at %g a second; not shorter than the last key", doc.Rate))
@@ -472,6 +487,7 @@ func (v *viewer) animateMode(ui *imui.Context) {
 
 	v.animKey(ui)
 	v.animPlace(ui)
+	v.contactsPanel(ui)
 	v.loadsPanel(ui)
 	v.limpPanel(ui)
 	v.solvePanel(ui)
@@ -747,7 +763,7 @@ func (v *viewer) animPlace(ui *imui.Context) {
 
 // Timeline geometry, at scale 1.
 const (
-	timelineHeight = 96
+	timelineHeight = 110
 	timelinePad    = 14 // either side of the frames
 )
 
@@ -779,7 +795,7 @@ func (v *viewer) timeline(ui *imui.Context, r imui.Rect) {
 	font := ui.Font()
 	lh := ui.LineHeight()
 	rulerY := cv.Rect.Y0 + lh + ui.Px(2)
-	// Under the keys: the feet's contacts, the loads' and limp spans'
+	// Under the keys: the contacts, the loads' and limp spans'
 	// tracks (if any), and the effort strip.
 	stripY := cv.Rect.Y1 - ui.Px(9)
 	trackH := ui.Px(12)
@@ -795,11 +811,18 @@ func (v *viewer) timeline(ui *imui.Context, r imui.Rect) {
 	}
 	p := &v.plaus
 	planted := p.planted
-	contactY := trackY
-	if planted[0] != nil {
-		contactY -= ui.Px(10)
+	rowH, rowGap := ui.Px(4), ui.Px(1)
+	contactH := float32(len(anim.Limbs))*(rowH+rowGap) + rowGap
+	contactY := trackY - contactH
+	rowY := func(i int) float32 { return contactY + rowGap + float32(i)*(rowH+rowGap) }
+	row := -1 // the contact row under the pointer
+	if cv.Hover && cv.MouseY >= contactY && cv.MouseY < trackY {
+		row = min(int((cv.MouseY-contactY)/(rowH+rowGap)), len(anim.Limbs)-1)
 	}
 	keyY := rulerY + (contactY-rulerY)/2
+	for i := range a.tlRowY {
+		a.tlRowY[i] = rowY(i) + rowH/2
+	}
 	a.tlX0, a.tlX1, a.tlKeyY, a.tlStripY = x0, x1, keyY, stripY
 
 	// The ruler: a tick a frame where they fit, labelled in steps.
@@ -866,29 +889,31 @@ func (v *viewer) timeline(ui *imui.Context, r imui.Rect) {
 		}
 	}
 
-	// The feet's contacts, proposed from the keys: a row a foot, left
-	// above right.
+	// The contacts: a row a limb (the feet, then the hands), each span
+	// where it is planted; brighter where the artist set them than where
+	// proposed from the keys.
 	tip := ""
-	if planted[0] != nil {
-		rowH := ui.Px(4)
-		for fi, fp := range planted {
-			y0 := contactY + ui.Px(1) + float32(fi)*(rowH+ui.Px(1))
-			for f := 0; f < len(fp) && f < doc.Frames; {
-				if !fp[f] {
-					f++
-					continue
-				}
-				e := f
-				for e+1 < len(fp) && e+1 < doc.Frames && fp[e+1] {
-					e++
-				}
-				dl.RectFilled(imui.Rect{X0: xOf(float64(f) - 0.5), Y0: y0, X1: xOf(float64(e) + 0.5), Y1: y0 + rowH}, color.RGBA{0x5a, 0x78, 0x8c, 0xd0})
-				f = e + 1
-			}
+	alphaC := uint8(0x90)
+	if doc.Contacts != nil {
+		alphaC = 0xe8
+	}
+	for li := range anim.Limbs {
+		y0 := rowY(li)
+		dl.RectFilled(imui.Rect{X0: xOf(-0.5), Y0: y0, X1: xOf(last + 0.5), Y1: y0 + rowH}, color.RGBA{0x30, 0x34, 0x3a, 0xff})
+		c := color.RGBA{0x5a, 0x78, 0x8c, alphaC}
+		if li >= 2 {
+			c = color.RGBA{0x5a, 0x8c, 0x6a, alphaC}
 		}
-		if cv.Hover && cv.MouseY >= contactY && cv.MouseY < trackY {
-			tip = "The feet's contacts, left above right: where each is planted on the floor, as proposed from the keys (a foot on the floor at two keys, and barely moved between them, stays planted)"
+		for _, sp := range plantedSpans(planted[li], doc.Frames) {
+			dl.RectFilled(imui.Rect{X0: xOf(float64(sp[0]) - 0.5), Y0: y0, X1: xOf(float64(sp[1]) + 0.5), Y1: y0 + rowH}, c)
 		}
+	}
+	if row >= 0 {
+		how := "proposed from the keys (a foot or hand on the floor at two keys, and barely moved between them, stays planted)"
+		if doc.Contacts != nil {
+			how = "as set here"
+		}
+		tip = fmt.Sprintf("%s: where it is planted on the floor, %s. Drag a span's end to move it, the span to slide it, or a gap to add one; right-click a span to delete it. Where nothing is planted, the body flies", limbNames[row], how)
 	}
 
 	// The loads and limp spans, as bars over their spans.
@@ -931,6 +956,14 @@ func (v *viewer) timeline(ui *imui.Context, r imui.Rect) {
 
 	// The pointer.
 	switch {
+	case cv.Pressed[imui.MouseLeft] && hit < 0 && row >= 0:
+		a.playing = false
+		v.grabContact(anim.Limbs[row], int(frameAt(cv.MouseX)), func(f int) float32 { return xOf(float64(f)) }, cv.MouseX, ui.Px(4))
+	case cv.Pressed[imui.MouseRight] && hit < 0 && row >= 0:
+		v.deleteContact(anim.Limbs[row], int(frameAt(cv.MouseX)))
+		a.editing = false
+	case cv.Held && a.cdrag != nil:
+		v.dragContact(int(frameAt(cv.MouseX)))
 	case cv.Pressed[imui.MouseRight] && hit >= 0:
 		v.animEdit(func(d *anim.Animation) { d.Keys = slices.Delete(d.Keys, hit, hit+1) })
 		a.editing = false
@@ -953,7 +986,7 @@ func (v *viewer) timeline(ui *imui.Context, r imui.Rect) {
 	case cv.Held && a.scrubbing:
 		a.frame = frameAt(cv.MouseX)
 	case !cv.Held:
-		a.drag, a.scrubbing = -1, false
+		a.drag, a.scrubbing, a.cdrag = -1, false, nil
 	}
 	if hit >= 0 && !cv.Held {
 		k := doc.Keys[hit]
@@ -966,6 +999,134 @@ func (v *viewer) timeline(ui *imui.Context, r imui.Rect) {
 		ui.SetItemTooltip(tip)
 	}
 }
+
+// limbNames are anim.Limbs' names to show.
+var limbNames = []string{"Left foot", "Right foot", "Left hand", "Right hand"}
+
+// plantedSpans are the spans (first and last frames) of planted frames.
+func plantedSpans(fp []bool, frames int) [][2]int {
+	var out [][2]int
+	for f := 0; f < len(fp) && f < frames; f++ {
+		if !fp[f] {
+			continue
+		}
+		e := f
+		for e+1 < len(fp) && e+1 < frames && fp[e+1] {
+			e++
+		}
+		out = append(out, [2]int{f, e})
+		f = e
+	}
+	return out
+}
+
+// ownContacts makes the animation's contacts its own (as part of the
+// gesture's edit): the proposed ones, if it had none.
+func (v *viewer) ownContacts() {
+	if v.anim.doc.Contacts == nil {
+		v.animEdit(func(d *anim.Animation) { d.Contacts = anim.ContactsFrom(v.plaus.planted) })
+	}
+}
+
+// grabContact starts a drag on limb's contact row at frame (the pointer
+// at x; xOf where frames are drawn; near how close to an end grabs it):
+// an end of the span there, the span, or a new span from frame.
+func (v *viewer) grabContact(limb string, frame int, xOf func(int) float32, x, near float32) {
+	a := &v.anim
+	v.ownContacts()
+	spans := a.doc.Contacts.Spans
+	for i, sp := range spans {
+		if sp.Limb != limb {
+			continue
+		}
+		e0, e1 := xOf(sp.From), xOf(sp.To)
+		d := &contactDrag{limb: limb, others: slices.Delete(slices.Clone(spans), i, i+1), from: sp.From, to: sp.To}
+		switch {
+		case math.Abs(float64(x-e1)) <= float64(near):
+			d.anchor = sp.From
+		case math.Abs(float64(x-e0)) <= float64(near):
+			d.anchor = sp.To
+		case x > e0 && x < e1:
+			d.anchor, d.move = frame, true
+		default:
+			continue
+		}
+		a.cdrag = d
+		return
+	}
+	a.cdrag = &contactDrag{limb: limb, others: slices.Clone(spans), anchor: frame, from: frame, to: frame}
+	v.dragContact(frame)
+}
+
+// dragContact continues a contact drag to frame.
+func (v *viewer) dragContact(frame int) {
+	a := &v.anim
+	d := a.cdrag
+	sp := anim.Contact{Limb: d.limb, From: min(d.anchor, frame), To: max(d.anchor, frame)}
+	if d.move {
+		n := d.to - d.from
+		sp.From = min(max(d.from+frame-d.anchor, 0), a.doc.Frames-1-n)
+		sp.To = sp.From + n
+	}
+	c := &anim.Contacts{Spans: append(slices.Clone(d.others), sp)}
+	c.Normalize()
+	if a.doc.Contacts != nil && slices.Equal(c.Spans, a.doc.Contacts.Spans) {
+		return
+	}
+	v.animEdit(func(an *anim.Animation) { an.Contacts = c })
+}
+
+// deleteContact deletes limb's contact span over frame, if any.
+func (v *viewer) deleteContact(limb string, frame int) {
+	if p := v.plaus.planted[slices.Index(anim.Limbs, limb)]; frame >= len(p) || !p[frame] {
+		return
+	}
+	v.ownContacts()
+	v.animEdit(func(d *anim.Animation) {
+		d.Contacts.Spans = slices.DeleteFunc(d.Contacts.Spans, func(sp anim.Contact) bool {
+			return sp.Limb == limb && frame >= sp.From && frame <= sp.To
+		})
+	})
+}
+
+// contactsPanel is the contacts' state, and the solve's flights.
+func (v *viewer) contactsPanel(ui *imui.Context) {
+	a := &v.anim
+	ui.SeparatorText("Contacts")
+	if a.doc.Contacts == nil {
+		ui.TextDisabled("Proposed from the keys")
+		ui.SetItemTooltip("A foot or hand on the floor at a key is planted there, and stays planted to the next key if it is on the floor there too and has barely moved. Edit them on the timeline, under the keys")
+	} else {
+		ui.TextDisabled(fmt.Sprintf("Set on the timeline: %d spans", len(a.doc.Contacts.Spans)))
+		if ui.Button("Propose from the keys") {
+			v.animEdit(func(d *anim.Animation) { d.Contacts = nil })
+			a.editing = false
+		}
+		ui.SetItemTooltip("Forget the contacts set, and propose them from the keys again on every change")
+	}
+	sol := v.solved()
+	if sol == nil || !v.solveCurrent() {
+		return
+	}
+	frame := int(math.Round(a.frame))
+	for _, fl := range sol.Flights {
+		txt := fmt.Sprintf("In the air, frames %d to %d: %.2f s, the centre of mass rising %.0f cm", fl.From, fl.To, fl.Seconds(a.doc.Rate), fl.Rise*100)
+		col := ui.Style.Colors.TextDim
+		if frame >= fl.From && frame <= fl.To {
+			col = ui.Style.Colors.Text
+		}
+		if fl.Unsupported > flightUnsupported {
+			txt += fmt.Sprintf("; it takes a push from nowhere (%.1f): the keys ask for a flight too long or short for its height, or a turn the body can't make in the air", fl.Unsupported)
+			c := effortColor(fl.Unsupported)
+			col = color.RGBA{uint8(c[0] * 255), uint8(c[1] * 255), uint8(c[2] * 255), 255}
+		}
+		ui.TextWrappedColored(col, txt)
+	}
+}
+
+// flightUnsupported is the push from nowhere in a flight that the panel
+// calls out.
+const flightUnsupported = 0.3
 
 // anyButton reports whether a mouse button is held.
 func anyButton(ms *input.MouseState) bool {

@@ -27,7 +27,7 @@ func animViewer(t *testing.T) *viewer {
 }
 
 // timelineRect is where animFrame draws the timeline.
-var timelineRect = imui.Rect{X0: 0, Y0: 720, X1: 600, Y1: 800}
+var timelineRect = imui.Rect{X0: 0, Y0: 690, X1: 600, Y1: 800}
 
 // animFrame draws a frame of the panel and the timeline, then steps the
 // mode as the viewer does.

@@ -1,0 +1,211 @@
+{
+  "version": 5,
+  "name": "jump",
+  "rate": 30,
+  "frames": 60,
+  "keys": [
+    {
+      "frame": 0,
+      "groups": [
+        "root",
+        "torso",
+        "head",
+        "arm.L",
+        "arm.R",
+        "hand.L",
+        "hand.R",
+        "leg.L",
+        "leg.R"
+      ],
+      "motion": "stop",
+      "root": {
+        "pos": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "frame": 10,
+      "groups": [
+        "root",
+        "torso",
+        "head",
+        "arm.L",
+        "arm.R",
+        "hand.L",
+        "hand.R",
+        "leg.L",
+        "leg.R"
+      ],
+      "motion": "stop",
+      "root": {
+        "pos": [
+          0,
+          -0.238,
+          -0.0633
+        ],
+        "pitch": 39.62
+      },
+      "joints": {
+        "foot.L": {
+          "a": -27.79,
+          "b": -7.53
+        },
+        "foot.R": {
+          "a": -27.79,
+          "b": -7.53
+        },
+        "lowerleg01.L": {
+          "a": 95
+        },
+        "lowerleg01.R": {
+          "a": 95
+        },
+        "upperleg01.L": {
+          "a": 100,
+          "b": -2.93
+        },
+        "upperleg01.R": {
+          "a": 100,
+          "b": -2.93
+        }
+      }
+    },
+    {
+      "frame": 18,
+      "groups": [
+        "root",
+        "torso",
+        "head",
+        "arm.L",
+        "arm.R",
+        "hand.L",
+        "hand.R",
+        "leg.L",
+        "leg.R"
+      ],
+      "motion": "pass",
+      "root": {
+        "pos": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "frame": 26,
+      "groups": [
+        "root",
+        "torso",
+        "head",
+        "arm.L",
+        "arm.R",
+        "hand.L",
+        "hand.R",
+        "leg.L",
+        "leg.R"
+      ],
+      "root": {
+        "pos": [
+          0,
+          0.3488,
+          0
+        ]
+      }
+    },
+    {
+      "frame": 34,
+      "groups": [
+        "root",
+        "torso",
+        "head",
+        "arm.L",
+        "arm.R",
+        "hand.L",
+        "hand.R",
+        "leg.L",
+        "leg.R"
+      ],
+      "motion": "pass",
+      "root": {
+        "pos": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "frame": 44,
+      "groups": [
+        "root",
+        "torso",
+        "head",
+        "arm.L",
+        "arm.R",
+        "hand.L",
+        "hand.R",
+        "leg.L",
+        "leg.R"
+      ],
+      "motion": "stop",
+      "root": {
+        "pos": [
+          0,
+          -0.238,
+          -0.0633
+        ],
+        "pitch": 39.62
+      },
+      "joints": {
+        "foot.L": {
+          "a": -27.79,
+          "b": -7.53
+        },
+        "foot.R": {
+          "a": -27.79,
+          "b": -7.53
+        },
+        "lowerleg01.L": {
+          "a": 95
+        },
+        "lowerleg01.R": {
+          "a": 95
+        },
+        "upperleg01.L": {
+          "a": 100,
+          "b": -2.93
+        },
+        "upperleg01.R": {
+          "a": 100,
+          "b": -2.93
+        }
+      }
+    },
+    {
+      "frame": 59,
+      "groups": [
+        "root",
+        "torso",
+        "head",
+        "arm.L",
+        "arm.R",
+        "hand.L",
+        "hand.R",
+        "leg.L",
+        "leg.R"
+      ],
+      "motion": "stop",
+      "root": {
+        "pos": [
+          0,
+          0,
+          0
+        ]
+      }
+    }
+  ]
+}

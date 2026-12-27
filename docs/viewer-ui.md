@@ -55,9 +55,14 @@ status line under them, and the mode's content below, scrolling.
   moves the playhead, a key (a diamond for Auto, a circle for Pass, a
   square for Stop) drags to retime it, and a right click deletes it;
   once solved, the keys are coloured by their miss (green to red at
-  10° or 10 cm). Under the keys: each foot's planted frames (left
-  above right), the loads' and limp spans' bars, and the effort strip
-  (each frame's worst effort, green to red at the body's all).
+  10° or 10 cm). Under the keys: four contact rows, the left and right
+  feet, then hands (where each is planted: proposed from the keys, dim,
+  until edited here; drag a span's end, slide a span, draw one in a
+  gap, right-click one away), the loads' and limp spans' bars, and the
+  effort strip (each frame's worst effort, green to red at the body's
+  all). The Contacts panel says whether they are proposed or set, with
+  Propose from the keys, and lists the solve's flights (their time in
+  the air and rise; red where they take a push from nowhere).
 
 Loading has no native dialog (no CGO): Load... opens a file browser in
 the panel, starting in the first loaded garment's folder (or

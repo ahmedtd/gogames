@@ -66,31 +66,39 @@ var cleanKeys = []struct {
 	}},
 }
 
+// standSpread is the pose of joints (as specPose's) stood on the floor
+// balanced holding loads (Stand), its hips spread (upperleg01's B) so the
+// left foot is where it is at rest, as the stance of a motion stays.
+func standSpread(t *testing.T, m *Model, joints map[string][3]float64, load []Load) (mh.Pose, mh.V3) {
+	t.Helper()
+	footX := func(g []mh.Affine) float64 { return g[m.Parts[m.FootL].Root].Apply(soleMiddle(m.Soles[m.FootL]))[0] }
+	restX := footX(m.Solve(mh.Pose{}, mh.V3{}))
+	at := func(spread float64) (mh.Pose, mh.V3) {
+		j := maps.Clone(joints)
+		h := j["upperleg01"]
+		h[1] = spread
+		j["upperleg01"] = h
+		pose, err := m.specPose(j)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m.Stand(pose, load)
+	}
+	spread := bisect(func(b float64) float64 {
+		pose, off := at(b)
+		return footX(m.Solve(pose, off)) - restX
+	}, [2]float64{-30, 25})
+	return at(spread)
+}
+
 // cleanAndPress makes the stock clean and press for m's body, holding
 // its Lift.
 func cleanAndPress(t *testing.T, m *Model) *anim.Animation {
 	t.Helper()
 	load := []Load{{Mass: m.Lift, Hands: BothHands}}
 	a := anim.New("clean and press", 136)
-	footX := func(g []mh.Affine) float64 { return g[m.Parts[m.FootL].Root].Apply(soleMiddle(m.Soles[m.FootL]))[0] }
-	restX := footX(m.Solve(mh.Pose{}, mh.V3{}))
 	for _, ck := range cleanKeys {
-		at := func(spread float64) (mh.Pose, mh.V3) {
-			j := maps.Clone(ck.joints)
-			h := j["upperleg01"]
-			h[1] = spread
-			j["upperleg01"] = h
-			pose, err := m.specPose(j)
-			if err != nil {
-				t.Fatal(err)
-			}
-			return m.Stand(pose, load)
-		}
-		spread := bisect(func(b float64) float64 {
-			pose, off := at(b)
-			return footX(m.Solve(pose, off)) - restX
-		}, [2]float64{-30, 25})
-		pose, off := at(spread)
+		pose, off := standSpread(t, m, ck.joints, load)
 		k := anim.KeyFrom(m.skel, m.lim, ck.frame, anim.Groups, pose, off)
 		k.Motion = ck.motion
 		a.Insert(k)
