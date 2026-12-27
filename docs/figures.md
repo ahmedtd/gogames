@@ -128,9 +128,12 @@ zoom, WASD to move). A figure plays an animation's bake where it fits
 its body (the default woman's), else the keys' interpolation while the
 animation is solved for its body in the background (a second or two
 each, one at a time), faded into when done; `-nosolve` skips the
-solves. It is ray traced where the GPU has ray queries, else rastered
+solves. K knocks them out: each falls as its powered ragdoll, legs
+limp, the arms still playing (docs/animation.md); K again stands them
+up. It is ray traced where the GPU has ray queries, else rastered
 (`-render`); R toggles. `-capture` renders a frame offscreen to a PNG,
-after the solves and `-time` seconds of motion.
+after the solves and `-time` seconds of motion (knocked out at `-limp`
+seconds, if given).
 
 ## State
 

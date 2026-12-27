@@ -197,6 +197,38 @@ func TestDrive(t *testing.T) {
 	}
 }
 
+// maxTorque is a drive's cap, the same about every axis.
+type maxTorque float64
+
+func (m maxTorque) MaxTorque(vec3.T) float64 { return float64(m) }
+
+// TestDriveLimit: a rigid drive capped above the torque that holds a rod
+// level holds it level; capped below, it can't, and the rod hangs where
+// gravity's torque is the cap (m g L/2 cos θ = cap).
+func TestDriveLimit(t *testing.T) {
+	for _, frac := range []float64{1.3, 0.5} {
+		w := NewWorld()
+		b := NewCapsuleBody(Capsule{P0: vec3.T{0, 0, 0}, P1: vec3.T{1, 0, 0}, Radius: 0.05}, 1000)
+		w.AddBody(b)
+		hold := b.Mass() * w.Gravity.Norm() * 0.5
+		j := &Joint{Child: b, ChildAnchor: vec3.T{-0.5, 0, 0}, Limit: hinge{-math.Pi, math.Pi}, Drive: true, DriveTarget: quat.Identity(), DriveLimit: maxTorque(frac * hold), Damping: 5}
+		w.AddJoint(j)
+		for range 600 { // the damping makes it creep the last of the way
+			w.Step(1.0 / 60)
+		}
+		droop := -quat.RotationVector(w.RelativeRotation(j))[2]
+		if frac > 1 {
+			if math.Abs(droop) > 0.01 {
+				t.Errorf("capped above the need, the rod droops %.3f rad", droop)
+			}
+			continue
+		}
+		if want := math.Acos(frac); math.Abs(droop-want) > 0.01 {
+			t.Errorf("capped at %.1f of the need, the rod droops %.3f rad, want %.3f", frac, droop, want)
+		}
+	}
+}
+
 func TestRayCast(t *testing.T) {
 	w := NewWorld()
 	b := NewCapsuleBody(Capsule{P0: vec3.T{0, 0, -1}, P1: vec3.T{0, 0, 1}, Radius: 0.2}, 1000)

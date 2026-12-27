@@ -4,14 +4,18 @@
 // from data/animations in turn, faded one into the next
 // (docs/animation.md): a bake of one where it fits the figure's body,
 // else the keys' interpolation while the animation is solved for the
-// body in the background, faded into when it is done.
+// body in the background, faded into when it is done. K knocks the
+// figures out: each goes over to its powered ragdoll (lib/figure's
+// Powered) with the legs limp, falling while the arms still play the
+// animation; K again stands them back up on it.
 //
-//	go run ./games/figures/cmd/figures [-render auto|ray|raster] [-nosolve]
+//	go run ./games/figures/cmd/figures [-render auto|ray|raster] [-nosolve] [-limp T]
 //
 // Drag with the left button to orbit, the wheel zooms, and WASD move the
 // camera's target over the floor. R toggles ray tracing, where the GPU
 // has ray queries. -capture renders a frame offscreen to a PNG, after
-// the solves and -time seconds of motion, and exits.
+// the solves and -time seconds of motion (the legs limp from -limp
+// seconds on, if given), and exits.
 package main
 
 import (
@@ -50,6 +54,7 @@ func main() {
 	flag.StringVar(&o.render, "render", "auto", "auto (ray traced where the GPU has ray queries), ray, or raster")
 	flag.StringVar(&o.capture, "capture", "", "render one frame offscreen to this PNG and exit")
 	flag.Float64Var(&o.time, "time", 3, "with -capture: seconds of motion before the frame")
+	flag.Float64Var(&o.limp, "limp", -1, "with -capture: knock the figures out (legs limp) after this many seconds")
 	flag.IntVar(&o.width, "width", 1280, "window or capture width")
 	flag.IntVar(&o.height, "height", 800, "window or capture height")
 	flag.Parse()
@@ -61,7 +66,7 @@ func main() {
 type options struct {
 	data, garments, anims, render, capture string
 	noSolve                                bool
-	time                                   float64
+	time, limp                             float64
 	width, height                          int
 }
 
@@ -205,6 +210,43 @@ type actor struct {
 	p       figure.Player
 	x, z    float64
 	heading float64
+	// pw is the actor's powered ragdoll while it is knocked out, driven
+	// towards the playing pose; g is the pose last shown.
+	pw *figure.Powered
+	g  []mh.Affine
+}
+
+// knock knocks the actor out, its legs limp in its powered ragdoll, or
+// stands it back up on its animation if it is out.
+func (ac *actor) knock() error {
+	if ac.pw != nil {
+		ac.pw = nil
+		ac.f.Teleport()
+		return nil
+	}
+	if ac.g == nil {
+		return nil
+	}
+	pw, err := ac.f.Power(ac.g)
+	if err != nil {
+		return err
+	}
+	for _, g := range []string{"leg.L", "leg.R"} {
+		if err := pw.SetStrength(g, 0); err != nil {
+			return err
+		}
+	}
+	ac.pw = pw
+	return nil
+}
+
+// knock knocks every figure out, or stands them all back up.
+func (g *game) knock() {
+	for _, ac := range g.actors {
+		if err := ac.knock(); err != nil {
+			log.Printf("knocking out: %v", err)
+		}
+	}
 }
 
 // play is an animation an actor plays, as a motion for its body.
@@ -329,7 +371,12 @@ func (ac *actor) step(dt float64) {
 		ac.next = (ac.next + 1) % len(ac.plays)
 	}
 	pose, place := ac.p.Pose()
-	ac.f.Step(dt, ac.f.Posed(pose, place), mh.Affine{R: mh.AxisAngle(mh.V3{0, 1, 0}, ac.heading), T: mh.V3{ac.x, 0, ac.z}})
+	ac.g = ac.f.Posed(pose, place)
+	if ac.pw != nil {
+		ac.pw.Step(dt, ac.g)
+		ac.g = ac.pw.Transforms()
+	}
+	ac.f.Step(dt, ac.g, mh.Affine{R: mh.AxisAngle(mh.V3{0, 1, 0}, ac.heading), T: mh.V3{ac.x, 0, ac.z}})
 }
 
 // step advances the figures by dt, each on its own goroutine, and
@@ -425,6 +472,9 @@ func (g *game) input(in *input.State, dt float64) {
 	move(input.KeyS, fwd, -1)
 	move(input.KeyD, right, 1)
 	move(input.KeyA, right, -1)
+	if kb.JustPressed(input.KeyK) {
+		g.knock()
+	}
 	if kb.JustPressed(input.KeyR) && g.r.CanRayTrace() {
 		if err := g.r.SetRayTraced(!g.r.RayTraced()); err != nil {
 			log.Print(err)
@@ -445,7 +495,14 @@ func (g *game) runHeadless() error {
 	}
 	g.solving.Wait()
 	const dt = 1.0 / 60
-	for range int(math.Round(g.o.time / dt)) {
+	limp := -1
+	if g.o.limp >= 0 {
+		limp = int(math.Round(g.o.limp / dt))
+	}
+	for i := range int(math.Round(g.o.time / dt)) {
+		if i == limp {
+			g.knock()
+		}
 		if err := g.step(dt); err != nil {
 			return err
 		}

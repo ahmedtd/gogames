@@ -372,4 +372,21 @@ line: the body's offset and each bone's turn as a quaternion.
   writes them). `games/figures` plays them: the default woman's figure
   from the bakes, the others solving for their bodies in the
   background.
-- [ ] The powered ragdoll
+- [x] The powered ragdoll. `lib/figure`'s `Powered` (a figure's
+  `Power`): the ragdoll in a `lib/physics` world of its own, on a floor,
+  each joint's drive turning its part towards the playing pose (the
+  targets moved on four times a step, so they turn rather than jump),
+  with its torque capped about the axis it turns by what the joint's
+  muscles can give there (`biomech`'s peak torques, scaled by the
+  group's strength; `physics.Joint.DriveLimit`). The pelvis and the
+  root's offset aren't driven: the body goes where the forces take it.
+  `SetStrength` by bone group, 0 limp. The feet's capsules lie flat
+  along the soles (the ragdoll's own slope up to the ankle, and a body
+  stood on them rocks back onto its heels), and the world takes 120
+  substeps a frame: at 40 a body stood still topples after about 3 s
+  from the solver's jitter; at 120 it holds (about 8 ms a frame). Tests:
+  stands 10 s at full strength, falls with the legs limp, raises an arm
+  strong and can't at a twentieth of the strength. In `games/figures`,
+  K (or `-limp T`) knocks the figures out, legs limp, the arms still
+  playing; K again stands them back up. No balance controller yet: a
+  figure with weakened legs falls rather than hobbles.

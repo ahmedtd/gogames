@@ -13,6 +13,13 @@ type RotationLimit interface {
 	Clamp(rel quat.T) quat.T
 }
 
+// DriveLimit caps a drive's torque, as muscles' strength does: MaxTorque
+// is the most (N m) it may give turning the child about the world axis
+// (a unit vector), +Inf for no cap.
+type DriveLimit interface {
+	MaxTorque(axis vec3.T) float64
+}
+
 // Joint pins a point of Child to a point of Parent (a ball joint), with
 // an optional rotation limit and drive.
 type Joint struct {
@@ -35,6 +42,9 @@ type Joint struct {
 	Drive           bool
 	DriveTarget     quat.T
 	DriveCompliance float64
+	// DriveLimit, if set, caps the drive's torque: past it the drive
+	// pushes with all it has and falls short.
+	DriveLimit DriveLimit
 
 	// Damping removes this fraction of the bodies' relative angular
 	// velocity per second.
@@ -44,8 +54,10 @@ type Joint struct {
 	Collide bool
 
 	// limitAxis is the direction of this substep's limit correction (zero
-	// when the limit was not reached).
-	limitAxis vec3.T
+	// when the limit was not reached); driveSpent the drive's angular
+	// impulse this substep, times the substep (N m s²), against its cap.
+	limitAxis  vec3.T
+	driveSpent float64
 }
 
 // RelativeRotation is the child's rotation in the parent's frame.
@@ -76,7 +88,17 @@ func (w *World) turnNeeded(j *Joint, target quat.T) vec3.T {
 func (w *World) solveJoint(j *Joint, h float64) {
 	p, c := w.parent(j), j.Child
 	if j.Drive {
-		applyAngular(c, p, w.turnNeeded(j, j.DriveTarget), j.DriveCompliance, h)
+		imp := angularImpulse(c, p, w.turnNeeded(j, j.DriveTarget), j.DriveCompliance, h)
+		if l := imp.Norm(); l > 0 && j.DriveLimit != nil {
+			// The cap is on the torque, |imp|/h², over the substep.
+			budget := j.DriveLimit.MaxTorque(vec3.DivVS(imp, l))*h*h - j.driveSpent
+			if budget < l {
+				imp = vec3.MulVS(imp, max(budget, 0)/l)
+			}
+			j.driveSpent += imp.Norm()
+		}
+		c.turn(imp)
+		p.turn(vec3.Neg(imp))
 	}
 	if j.Limit != nil {
 		rel := w.RelativeRotation(j)

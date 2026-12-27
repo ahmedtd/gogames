@@ -134,7 +134,7 @@ func (w *World) substep(h float64) {
 
 	w.findContacts()
 	for _, j := range w.joints {
-		j.limitAxis = vec3.T{}
+		j.limitAxis, j.driveSpent = vec3.T{}, 0
 	}
 	for range max(w.Iterations, 1) {
 		// Joints last: where a contact and a joint limit disagree, a
@@ -206,21 +206,20 @@ func applyPoint(a, b *Body, corr, ra, rb vec3.T, compliance, h float64) {
 	b.displace(vec3.Neg(p), rb)
 }
 
-// applyAngular turns a by the rotation vector phi relative to b, shared
-// by their inverse inertias: (Ia^-1 + Ib^-1) p = phi, solved on all
-// three axes so that a long body turns about the axis asked for.
-func applyAngular(a, b *Body, phi vec3.T, compliance, h float64) {
+// angularImpulse is the angular impulse (times h) that turns a by the
+// rotation vector phi relative to b, shared by their inverse inertias:
+// (Ia^-1 + Ib^-1) p = phi, solved on all three axes so that a long body
+// turns about the axis asked for. It isn't applied.
+func angularImpulse(a, b *Body, phi vec3.T, compliance, h float64) vec3.T {
 	if phi.NormSquared() < 1e-24 {
-		return
+		return vec3.T{}
 	}
 	k := mat33.AddMM(a.worldInvInertia(), b.worldInvInertia())
 	k = mat33.AddMM(k, mat33.MulMS(mat33.Identity(), compliance/(h*h)))
 	if k == (mat33.T{}) {
-		return
+		return vec3.T{}
 	}
-	p := mat33.MulMV(mat33.Inverse(k), phi)
-	a.turn(p)
-	b.turn(vec3.Neg(p))
+	return mat33.MulMV(mat33.Inverse(k), phi)
 }
 
 // applyAngularNormal turns a by up to the rotation vector phi relative
