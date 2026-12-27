@@ -139,21 +139,29 @@ Solved on the ragdoll's 16 parts, not on all of the rig's bones:
 - **The first guess**: smooth splines through the keys' joint angles
   (in the limits' angle space, which interpolates sensibly) and the
   root's position. This is also what plays until a solve is done.
-- **The solve**: minimize, over the frames between keys,
+- **The solve**: minimize, over every frame's correction to the
+  interpolation (the root's place and each joint's angles),
   - the effort: the sum over joints and frames of (torque / peak)²,
-  - the floor's forces, lightly, so it doesn't push for no reason,
-  - a little smoothness (accelerations),
-  - each key's miss, weighted by its stiffness,
-  - and penalties for leaving a joint's limits, a planted foot moving,
-    a contact force pulling down or outside its friction cone,
+  - the push from nowhere (what the floor can't give), heavily,
+  - a little smoothness (the corrections' accelerations),
+  - a pull back to the interpolation (the follow term), so that what
+    the keys don't set stays as the artist's curves have it rather than
+    wandering wherever effort is least,
+  - each key's miss, weighted by its stiffness, and a Stop key's speed,
+  - and penalties for leaving a joint's limits, and for a planted foot
+    lifting, sliding or sinking into the floor,
 
   where the torques and floor forces come from inverse dynamics
   (recursive Newton-Euler on the 16 parts) at each frame. An exact key
-  is fixed rather than weighted. Each frame's costs involve only it and its neighbours, so the
-  problem is banded; a window of a couple of seconds is a few thousand
-  unknowns, and a quasi-Newton solver (L-BFGS) with local finite
-  differences should take seconds, in the background. An edit
-  re-solves only the spans next to it.
+  is fixed rather than weighted. Each frame's costs involve only it and
+  its neighbours, so the problem is banded: Levenberg-Marquardt, with
+  the Jacobian by finite differences frame by frame (in parallel) and
+  the normal equations solved as a band (a loop's seam by a bordered
+  solve), converges in ten or twenty steps; a five-second animation
+  takes a few seconds, a re-solve after an edit, starting from the last
+  solve, a fraction of one. (L-BFGS, the first plan, needs hundreds of
+  steps on a problem this stiff.) The settings (Follow, Support,
+  Smoothness) scale the weights.
 - **Timing stays the artist's.** The solve moves the body between keys
   but never moves a key in time. It can say a span is too fast (effort
   over 1 everywhere in it); retiming is a drag on the timeline.
@@ -208,13 +216,16 @@ bump it; no back-compatibility), in `data/animations`:
 
 - the rate, the length in frames, a name, and whether it loops;
 - the keys: each a frame, the bone groups it keys, its motion (Auto,
-  Pass, Stop), its stiffness, the
+  Pass, Stop), its stiffness and whether it is exact, the
   root's position and heading, and joint angles (A, B, twist in
   degrees) by bone name, as the presets are;
 - the contacts: per foot and hand, its planted spans;
 - the loads (a mass, the hands holding it, its span) and the limp spans
   (a bone group, a strength fraction, a span);
 - the solve's settings (the weights above), defaulted.
+
+Contacts aren't stored yet: they are proposed from the keys on every
+solve, until step 4 makes them editable.
 
 Keys are joint angles, so they suit any body; the solved in-betweens
 depend on the body's proportions and mass. The file keeps only what the
@@ -294,6 +305,33 @@ between frames, and between two animations.
   effort strip, loads track, worst frame, and overlays (bones by effort,
   the floor's forces, the balance) work on the interpolated motion,
   worked out off the main goroutine. Hands as contacts are step 4's.
-- [ ] The solve
+- [x] The solve. `lib/biomech`'s `SolveAnimation` (above): the
+  unknowns are each frame's corrections to the interpolation, 43 a
+  frame (the root's place, and each of the ragdoll's joints; the
+  spine's chains share theirs). Contacts are proposed from the keys
+  (`ProposeContacts`): a foot within 3 cm of the floor at a key is
+  planted there, and stays planted to the next such key if it moves
+  less than 3 cm between them. A planted foot's sole points carry the
+  floor's push in proportion to how near the floor they are, so the
+  solve can roll a foot without a jump in the forces. Limp spans (a
+  group's strength scaled over frames) make the effort of a weak joint
+  dear; the first guess for a limp limb is shot frame by frame to hang
+  under gravity, as the interpolation is a poor start for it. The
+  viewer solves in the background, a third of the cores, showing each
+  step as it comes; an edit cancels and restarts it from the last
+  solve. Panels: Limp (spans by group), Solve (on or off, its state and
+  worst effort, the settings), and the key's Exact and Stiffness and
+  its miss; the timeline's contact rows, limp bars and diamonds
+  coloured by miss; the key's pose as a ghost skeleton where the solve
+  misses it. Editing at a key edits the key's own pose (the ghost),
+  not the solved one. Format version 4.
+  The stock `data/animations/clean-and-press.anim` (made by
+  `TestCleanAndPress` from its keys, stood for the viewer's default
+  woman; root offsets are a body's own, so another body misses its
+  keys a little) now checks the calibration: solved, holding the
+  body's Lift, its hardest frame is the pull from the floor at an
+  effort of 0.99, as hard as holding the start position, so the static
+  calibration stands (`liftDynamics` 1). The default man and a woman
+  twice as strong come within 10%.
 - [ ] Contacts and flight
 - [ ] Playback in games, and the powered ragdoll

@@ -25,7 +25,7 @@ import (
 )
 
 // Version is the format's version; a file of another is refused.
-const Version = 3
+const Version = 4
 
 // Ext is an animation file's extension.
 const Ext = ".anim"
@@ -49,6 +49,49 @@ type Animation struct {
 	Keys []Key `json:"keys"`
 	// Loads are masses held in the hands over spans of frames.
 	Loads []Held `json:"loads,omitempty"`
+	// Limp are spans where a bone group's muscles are weak or gone: it
+	// moves only as its parent and gravity move it, and keys on it are
+	// ignored there.
+	Limp []Limp `json:"limp,omitempty"`
+	// Settings weigh the solve's aims against each other.
+	Settings Settings `json:"settings,omitzero"`
+}
+
+// Limp is a bone group's strength over a span of frames.
+type Limp struct {
+	Group string `json:"group"`
+	// Strength is a fraction of the group's full: 0 is limp, 1 full.
+	Strength float64 `json:"strength"`
+	// From and To are its first and last frames.
+	From int `json:"from"`
+	To   int `json:"to"`
+}
+
+// LimpGroups are the groups a limp span may weaken: those with muscles
+// of the body's mechanism (not the root, not the fingers).
+var LimpGroups = []string{"torso", "head", "arm.L", "arm.R", "leg.L", "leg.R"}
+
+// Settings weigh the solve's aims (docs/animation.md): each a factor of
+// its default, 0 meaning 1.
+type Settings struct {
+	// Smoothness is how much the solve avoids changing the motion's
+	// accelerations.
+	Smoothness float64 `json:"smoothness,omitempty"`
+	// Support is how hard the solve works for the body to be held up by
+	// the floor alone, with no push from nowhere.
+	Support float64 `json:"support,omitempty"`
+	// Follow is how closely the solve keeps to the keys' interpolation
+	// between them: the posture the artist gave, given up where the body
+	// can't keep it (to balance, or for want of strength).
+	Follow float64 `json:"follow,omitempty"`
+}
+
+// Or is x, or 1 for 0.
+func Or(x float64) float64 {
+	if x == 0 {
+		return 1
+	}
+	return x
 }
 
 // Held is a load: a mass held over a span of frames.
@@ -73,6 +116,18 @@ const (
 // HandsNames are the hands, in the order the panel shows them.
 var HandsNames = []string{HandsBoth, HandsLeft, HandsRight}
 
+// StrengthAt is group's strength at frame: the product of its limp
+// spans' there.
+func (a *Animation) StrengthAt(group string, frame int) float64 {
+	s := 1.0
+	for _, l := range a.Limp {
+		if l.Group == group && frame >= l.From && frame <= l.To {
+			s *= l.Strength
+		}
+	}
+	return s
+}
+
 // LoadsAt are the loads held at frame.
 func (a *Animation) LoadsAt(frame int) []Held {
 	var out []Held
@@ -90,6 +145,10 @@ type Key struct {
 	Groups []string `json:"groups"`
 	// Motion is how the body moves through the key.
 	Motion Motion `json:"motion,omitempty"`
+	// Stiffness is how hard the solve holds to the key: a factor of the
+	// default, 0 meaning 1. Exact keys are hit exactly however hard.
+	Stiffness float64 `json:"stiffness,omitempty"`
+	Exact     bool    `json:"exact,omitempty"`
 	// Root is the body's place, for a key of the root group.
 	Root Root `json:"root"`
 	// Joints are joint angles by bone name, for the bones of the key's
@@ -206,6 +265,7 @@ func (a *Animation) Save(path string) error {
 func (a *Animation) Clone() *Animation {
 	c := *a
 	c.Loads = slices.Clone(a.Loads)
+	c.Limp = slices.Clone(a.Limp)
 	c.Keys = make([]Key, len(a.Keys))
 	for i, k := range a.Keys {
 		c.Keys[i] = k.Clone()
@@ -241,7 +301,18 @@ func (a *Animation) Check(s *mh.Skeleton, lim mh.Limits) error {
 			return fmt.Errorf("load of %g kg in %q hands from frame %d to %d", l.Mass, l.Hands, l.From, l.To)
 		}
 	}
+	for _, l := range a.Limp {
+		if !slices.Contains(LimpGroups, l.Group) || !(l.Strength >= 0 && l.Strength <= 1) || l.From < 0 || l.From > l.To || l.To >= a.Frames {
+			return fmt.Errorf("limp %s at strength %g from frame %d to %d", l.Group, l.Strength, l.From, l.To)
+		}
+	}
+	if st := a.Settings; !(st.Smoothness >= 0) || !(st.Support >= 0) || !(st.Follow >= 0) {
+		return fmt.Errorf("solve settings %+v", st)
+	}
 	for i, k := range a.Keys {
+		if !(k.Stiffness >= 0) {
+			return fmt.Errorf("key at frame %d: stiffness %g", k.Frame, k.Stiffness)
+		}
 		if k.Frame < 0 || k.Frame >= a.Frames {
 			return fmt.Errorf("key at frame %d outside frames 0 to %d", k.Frame, a.Frames-1)
 		}

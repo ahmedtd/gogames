@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"math"
 	"path/filepath"
 	"slices"
@@ -8,6 +9,7 @@ import (
 
 	"github.com/ahmedtd/gogames/lib/anim"
 	"github.com/ahmedtd/gogames/lib/imui"
+	mh "github.com/ahmedtd/gogames/lib/makehuman"
 )
 
 // animViewer is a viewer of the female body in the Animate mode, without
@@ -30,8 +32,8 @@ var timelineRect = imui.Rect{X0: 0, Y0: 720, X1: 600, Y1: 800}
 // animFrame draws a frame of the panel and the timeline, then steps the
 // mode as the viewer does.
 func animFrame(v *viewer, in imui.Input) {
-	v.ui.NewFrame(in, 1000, 800)
-	v.panel.draw(v.ui, imui.Rect{X0: 600, Y0: 0, X1: 1000, Y1: 800}, []string{"status"}, nil, v.vals, v.baseline)
+	v.ui.NewFrame(in, 1000, 1400)
+	v.panel.draw(v.ui, imui.Rect{X0: 600, Y0: 0, X1: 1000, Y1: 1400}, []string{"status"}, nil, v.vals, v.baseline)
 	if v.anim.doc != nil {
 		v.timeline(v.ui, timelineRect)
 	}
@@ -329,7 +331,7 @@ func TestAnimatePlausibility(t *testing.T) {
 	m := v.model
 	v.joints = m.Skeleton.JointPositions(m.Base.Verts)
 	v.rest = m.Base.Verts[:m.BodyVerts]
-	v.plaus.inline = true
+	v.plaus.inline, v.plaus.noSolve = true, true
 	v.panel.modeUI[modeAnimate] = v.animateMode
 	v.panel.mode = modeAnimate
 	v.anim.dir = t.TempDir()
@@ -397,5 +399,154 @@ func TestAnimatePlausibility(t *testing.T) {
 	e := v.boneEfforts()
 	if e == nil || e[m.Skeleton.Bone("lowerarm01.L")] <= 0 || e[m.Skeleton.Bone("root")] != -1 {
 		t.Errorf("bone efforts with the overlay on: %v", e != nil)
+	}
+}
+
+// solveViewer is a viewer of the female body in the Animate mode, with
+// its mechanism and the solve worked out inline, showing a.
+func solveViewer(t *testing.T, a *anim.Animation) *viewer {
+	t.Helper()
+	v := poseViewer(t)
+	m := v.model
+	v.joints = m.Skeleton.JointPositions(m.Base.Verts)
+	v.rest = m.Base.Verts[:m.BodyVerts]
+	v.plaus.inline = true
+	v.panel.modeUI[modeAnimate] = v.animateMode
+	v.panel.mode = modeAnimate
+	v.anim.dir = t.TempDir()
+	animFrame(v, imui.Input{})
+	v.anim.doc = a
+	v.anim.gen++
+	v.anim.docID++
+	animFrame(v, imui.Input{})
+	animFrame(v, imui.Input{})
+	return v
+}
+
+// carry raises the arms forward holding 30 kg: the interpolation tips
+// forward, and the solve leans the body back.
+func carryAnim() *anim.Animation {
+	a := anim.New("carry", 46)
+	out := map[string]anim.Angles{"upperarm01.L": {B: 90}, "upperarm01.R": {B: 90}, "lowerarm01.L": {A: -30}, "lowerarm01.R": {A: -30}}
+	arms := []string{"arm.L", "arm.R"}
+	a.Keys = []anim.Key{
+		{Frame: 0, Groups: slices.Clone(anim.Groups), Motion: anim.MotionStop},
+		{Frame: 30, Groups: arms, Motion: anim.MotionStop, Joints: out},
+		{Frame: 45, Groups: arms, Motion: anim.MotionStop, Joints: out},
+	}
+	a.Loads = []anim.Held{{Mass: 30, Hands: anim.HandsBoth, From: 0, To: 45}}
+	return a
+}
+
+// samePose reports whether two poses agree to within tol.
+func samePose(a, b map[int]mh.M3, tol float64) bool {
+	for _, p := range [2]map[int]mh.M3{a, b} {
+		for k := range p {
+			x, ok1 := a[k]
+			y, ok2 := b[k]
+			if !ok1 {
+				x = mh.Identity3()
+			}
+			if !ok2 {
+				y = mh.Identity3()
+			}
+			for i := range x {
+				if math.Abs(x[i]-y[i]) > tol {
+					return false
+				}
+			}
+		}
+	}
+	return true
+}
+
+// TestAnimateSolve: the solve's motion is shown and its dynamics are the
+// strip's; a key it misses shows its miss and its ghost; an edit at the
+// key changes the bone edited and leaves the rest as keyed; the solve
+// can be turned off.
+func TestAnimateSolve(t *testing.T) {
+	v := solveViewer(t, carryAnim())
+	p, a := &v.plaus, &v.anim
+	if p.err != "" || !v.solveCurrent() || !p.solFinal || !v.plausReady() {
+		t.Fatalf("not solved: %q, current %v, final %v", p.err, v.solveCurrent(), p.solFinal)
+	}
+	sol := v.solved()
+	if &p.results[0] != &sol.Results[0] {
+		t.Error("the strip doesn't show the solve's dynamics")
+	}
+	if st, want := v.solveState(), fmt.Sprintf("Solved in %d steps; the key at frame 0 is missed most", sol.Iterations); st != want {
+		t.Errorf("solve state %q, want %q", st, want)
+	}
+	a.frame = 20
+	animFrame(v, imui.Input{})
+	want, place := sol.Pose(20)
+	if !samePose(v.pose, want, 1e-9) || v.place != place {
+		t.Error("frame 20 shows something else than the solve")
+	}
+	interp, _ := anim.Bind(a.doc, v.model.Skeleton, v.limits).Sample(20)
+	if samePose(v.pose, interp, 1e-3) {
+		t.Error("the solve shown is the interpolation")
+	}
+
+	// The whole-body key at frame 0 is missed (the body leans back).
+	a.frame = 0
+	animFrame(v, imui.Input{})
+	animFrame(v, imui.Input{})
+	if sol.Misses[0].Degrees < 0.5 {
+		t.Fatalf("key 0 missed by only %+v", sol.Misses[0])
+	}
+	if len(v.ghostBones()) == 0 {
+		t.Error("no ghost for a key missed")
+	}
+	p.hideGhost = true
+	if len(v.ghostBones()) != 0 {
+		t.Error("a ghost with the overlay off")
+	}
+	p.hideGhost = false
+
+	// An edit there: the elbow takes the slider, the thighs stay as keyed
+	// (at rest), not as the solve shows them.
+	s := v.model.Skeleton
+	el := s.Bone("lowerarm01.L")
+	v.selectBone(el)
+	animFrame(v, imui.Input{})
+	it, ok := v.ui.FindItem("Swing A")
+	if !ok {
+		t.Fatal("no Swing A slider")
+	}
+	in := imui.Input{MouseX: (it.Rect.X0 + it.Rect.X1) / 2, MouseY: (it.Rect.Y0 + it.Rect.Y1) / 2}
+	in.Down[imui.MouseLeft] = true
+	animFrame(v, in)
+	in.MouseX += 60
+	animFrame(v, in)
+	in.Down[imui.MouseLeft] = false
+	animFrame(v, in)
+	k := a.doc.Keys[0]
+	if k.Joints["lowerarm01.L"].A <= 1 {
+		t.Errorf("the elbow keyed at %+v after the drag", k.Joints["lowerarm01.L"])
+	}
+	for _, b := range []string{"upperleg01.L", "upperleg01.R", "spine02"} {
+		if j, ok := k.Joints[b]; ok {
+			t.Errorf("%s keyed at %+v: the solve's miss written into the key", b, j)
+		}
+	}
+	if k.Motion != anim.MotionStop {
+		t.Errorf("the key's motion became %q", k.Motion)
+	}
+	if !v.solveCurrent() {
+		t.Error("not solved again after the edit")
+	}
+
+	// Off: the interpolation.
+	clickAnim(t, v, "Solve the in-betweens")
+	animFrame(v, imui.Input{})
+	a.frame = 20
+	animFrame(v, imui.Input{})
+	interp, _ = anim.Bind(a.doc, s, v.limits).Sample(20)
+	if !p.noSolve || !samePose(v.pose, interp, 1e-9) {
+		t.Error("with the solve off, frame 20 isn't the interpolation")
+	}
+	if !v.plausReady() || p.gen != a.gen {
+		t.Error("the interpolation's dynamics not shown with the solve off")
 	}
 }

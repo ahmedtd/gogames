@@ -153,9 +153,9 @@ func TestArmOut(t *testing.T) {
 	t.Logf("arm out: %.1f N·m, effort %.2f", want.Len(), r.Effort[j])
 }
 
-// TestCalibration: the lift's hardest position takes exactly the body's
-// all, held balanced on the floor; a stronger body finds it easier, and
-// a man is stronger.
+// TestCalibration: the lift's hardest position, held balanced on the
+// floor, takes the body's all but for the doing (liftDynamics); a
+// stronger body finds it easier, and a man is stronger.
 func TestCalibration(t *testing.T) {
 	m := testModel(t, Options{Macro: mh.DefaultFemale()})
 	poses, err := m.LiftPoses()
@@ -175,7 +175,7 @@ func TestCalibration(t *testing.T) {
 		}
 		t.Logf("%s: worst %s %.2f", lp.Name, m.Joints[r.Worst].Name, r.WorstEffort)
 	}
-	near(t, "the hardest position's effort", worst, 1, 1e-6)
+	near(t, "the hardest position's effort", worst, 1/liftDynamics, 1e-6)
 	if m.Lift != FemaleLift {
 		t.Errorf("default woman lifts %.1f kg, want %d", m.Lift, FemaleLift)
 	}
@@ -291,4 +291,38 @@ func slicesIndexJoint(js []Joint, name string) int {
 		}
 	}
 	return -1
+}
+
+var (
+	presetOnce sync.Once
+	presetMods *mh.Modifiers
+	presetErr  error
+)
+
+// presetModel is the model of a body morphed by the modifier values vals,
+// as the viewer's presets make it (Gender 0 is its default woman), with
+// its macro values.
+func presetModel(t *testing.T, vals mh.Values, lift float64) *Model {
+	t.Helper()
+	testModel(t, Options{Macro: mh.DefaultFemale()})
+	presetOnce.Do(func() {
+		var d string
+		if d, presetErr = mh.FindDataDir(); presetErr == nil {
+			presetMods, presetErr = mh.LoadModifiers(d)
+		}
+	})
+	if presetErr != nil {
+		t.Skip(presetErr)
+	}
+	verts, err := model.Morph(presetMods.Targets(vals))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := model.Skeleton
+	joints := s.JointPositions(verts)
+	m, err := New(s, model.Base, verts[:model.BodyVerts], joints, s.Limits(joints), Options{Macro: presetMods.Macro(vals), Lift: lift})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m
 }

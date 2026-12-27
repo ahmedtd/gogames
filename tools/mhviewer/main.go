@@ -200,6 +200,7 @@ type viewer struct {
 	effortMeshes [effortBands]*fr.Mesh
 	forceMesh    *fr.Mesh
 	balanceMesh  [2]*fr.Mesh
+	ghostMesh    *fr.Mesh // the key's pose, beside the solved body's
 	selMesh      *fr.Mesh
 
 	// The ragdoll (see ragdoll.go); rest is the rest body it is fitted to.

@@ -35,16 +35,24 @@ status line under them, and the mode's content below, scrolling.
   (docs/animation.md): the animation's file (New, Load..., Save), its
   length, play, repeat, Loops (a cycle) and speed, stepping between
   keys, undo and redo; the key at the playhead (the bone groups it keys,
-  its motion, delete) or Key here;
+  its motion, Exact, its Stiffness, how far the solve misses it,
+  delete) or Key here;
   the body's place (offset, heading, pitch, roll); the loads held (mass,
-  hands, span); the plausibility (the body's mass and lift, the worst
-  frame, the playhead's, and the overlays: bones tinted by effort, the
-  floor's forces, the balance); and the Pose mode's joint limits, bones
-  and skeleton tree. Posing the body edits the key at
-  the playhead, or makes one there keying just the groups posed. On the
-  timeline a click moves the playhead, a key (a diamond for Auto, a
-  circle for Pass, a square for Stop) drags to retime it, and a right
-  click deletes it; under the keys, the loads' bars and the effort strip
+  hands, span); the limp spans (group, strength, span); the solve
+  ("Solve the in-betweens", its state, and a Settings node with Follow,
+  Support and Smoothness); the plausibility (the body's mass and lift,
+  the worst frame, the playhead's, and the overlays: bones tinted by
+  effort, the floor's forces, the balance, and the key's pose as a ghost
+  skeleton where the solve misses it); and the Pose mode's joint
+  limits, bones and skeleton tree. With the solve on, the body plays
+  the solved motion. Posing the body edits the key at the playhead (its
+  own pose, the ghost's, not the solved one), or makes one there from
+  the pose shown, keying just the groups posed. On the timeline a click
+  moves the playhead, a key (a diamond for Auto, a circle for Pass, a
+  square for Stop) drags to retime it, and a right click deletes it;
+  once solved, the keys are coloured by their miss (green to red at
+  10° or 10 cm). Under the keys: each foot's planted frames (left
+  above right), the loads' and limp spans' bars, and the effort strip
   (each frame's worst effort, green to red at the body's all).
 
 Loading has no native dialog (no CGO): Load... opens a file browser in

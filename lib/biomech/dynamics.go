@@ -71,10 +71,22 @@ type Result struct {
 	// or the weight 5 cm off balance.
 	Residual, ResidualMoment mh.V3
 	Unsupported              float64
+
+	// axes are each joint's effort about its axes (EffortAxes).
+	axes [][3]float64
 }
 
 // Worse is the frame's worst effort, joint or support.
 func (r *Result) Worse() float64 { return max(r.WorstEffort, r.Unsupported) }
+
+// pyramid is the friction cone's four edges.
+var pyramid = func() (e [4]mh.V3) {
+	for k := range e {
+		t := [4]mh.V3{{1, 0, 0}, {-1, 0, 0}, {0, 0, 1}, {0, 0, -1}}[k]
+		e[k] = mh.V3{0, 1, 0}.Add(t.Scale(Friction)).Normalize()
+	}
+	return e
+}()
 
 // partState is a part's motion at a frame.
 type partState struct {
@@ -85,10 +97,39 @@ type partState struct {
 // Dynamics is the frame g1's dynamics: the joint torques and the
 // floor's forces that move the body as the bone transforms g0, g1 and g2
 // at times dt apart say, with loads in its hands. Pass one pose three
-// times for a body standing still.
+// times for a body standing still. The feet are planted where their sole
+// points are on the floor (ContactHeight) and not sliding (ContactSpeed).
 func (m *Model) Dynamics(g0, g1, g2 []mh.Affine, dt float64, loads []Load) Result {
+	return m.dynamics(g0, g1, g2, dt, loads, nil)
+}
+
+// Frame is how a frame's dynamics are worked out in a solve.
+type Frame struct {
+	// Planted says which feet (left, right) may be pushed on by the
+	// floor: each sole point fully within ContactHeight of it, and less
+	// as it rises to twice that, however fast it moves.
+	Planted [2]bool
+	// Strength is each joint's strength, a fraction of its full; nil is
+	// full strength everywhere.
+	Strength []float64
+	// warm is the floor's force columns in use last time, by sole point
+	// and pyramid edge, to start the next from.
+	warm []bool
+}
+
+// contactSlots is the floor's force columns: four pyramid edges at each
+// foot's four sole points.
+const contactSlots = 2 * 4 * 4
+
+// dynamics is Dynamics for a solve's frame (fr nil: detect the contacts).
+func (m *Model) dynamics(g0, g1, g2 []mh.Affine, dt float64, loads []Load, fr *Frame) Result {
 	n := len(m.Parts)
-	st := make([]partState, n)
+	var stBuf [16]partState
+	st := stBuf[:0]
+	if n > len(stBuf) {
+		st = make([]partState, 0, n)
+	}
+	st = st[:n]
 	for i, p := range m.Parts {
 		a0, a1, a2 := g0[p.Root], g1[p.Root], g2[p.Root]
 		c0, c1, c2 := a0.Apply(p.Center), a1.Apply(p.Center), a2.Apply(p.Center)
@@ -102,11 +143,14 @@ func (m *Model) Dynamics(g0, g1, g2 []mh.Affine, dt float64, loads []Load) Resul
 			r:     a1.R,
 		}
 	}
-	res := Result{Torque: make([]mh.V3, len(m.Joints)), Effort: make([]float64, len(m.Joints)), Worst: -1}
+	res := Result{Torque: make([]mh.V3, len(m.Joints)), Effort: make([]float64, len(m.Joints)), Worst: -1, axes: make([][3]float64, len(m.Joints))}
 
 	// Each part's inertial force and moment (about its centre).
-	F := make([]mh.V3, n)
-	T := make([]mh.V3, n)
+	var fBuf, tBuf [16]mh.V3
+	F, T := fBuf[:n:n], tBuf[:n:n]
+	if n > 16 {
+		F, T = make([]mh.V3, n), make([]mh.V3, n)
+	}
 	var com mh.V3
 	mass := 0.0
 	for i, p := range m.Parts {
@@ -159,38 +203,70 @@ func (m *Model) Dynamics(g0, g1, g2 []mh.Affine, dt float64, loads []Load) Resul
 
 	// The planted sole points, and the floor's forces on them: within
 	// the friction cone (a pyramid of four edges), as near the need as
-	// they can be.
+	// they can be. A point's columns are scaled by how much it is on the
+	// floor (1 on it): a point leaving the floor gives less and less.
 	var pts []Contact
-	for _, f := range []int{m.FootL, m.FootR} {
+	var weight []float64
+	var slots []int
+	for fi, f := range []int{m.FootL, m.FootR} {
 		root := m.Parts[f].Root
-		for _, sp := range m.Soles[f] {
-			p0, p1, p2 := g0[root].Apply(sp), g1[root].Apply(sp), g2[root].Apply(sp)
-			v := p2.Sub(p0).Scale(1 / (2 * dt))
-			if p1[1]-m.Ground <= ContactHeight && math.Hypot(v[0], v[2]) <= ContactSpeed {
+		for si, sp := range m.Soles[f] {
+			p1 := g1[root].Apply(sp)
+			h := p1[1] - m.Ground
+			w := 0.0
+			if fr == nil {
+				p0, p2 := g0[root].Apply(sp), g2[root].Apply(sp)
+				v := p2.Sub(p0).Scale(1 / (2 * dt))
+				if h <= ContactHeight && math.Hypot(v[0], v[2]) <= ContactSpeed {
+					w = 1
+				}
+			} else if fr.Planted[fi] {
+				w = min(1, max(0, 2-h/ContactHeight))
+			}
+			if w > 0 {
 				pts = append(pts, Contact{Part: f, Point: mh.V3{p1[0], m.Ground, p1[2]}})
+				weight = append(weight, w)
+				slots = append(slots, (fi*4+si)*4)
 			}
 		}
 	}
-	edges := [4]mh.V3{}
-	for k := range edges {
-		t := [4]mh.V3{{1, 0, 0}, {-1, 0, 0}, {0, 0, 1}, {0, 0, -1}}[k]
-		edges[k] = mh.V3{0, 1, 0}.Add(t.Scale(Friction)).Normalize()
-	}
+	edges := pyramid
 	cols := make([][6]float64, 0, 4*len(pts))
-	for _, c := range pts {
+	for i, c := range pts {
 		lever := c.Point.Sub(com)
 		for _, d := range edges {
+			d = d.Scale(weight[i])
 			mo := lever.Cross(d).Scale(1 / momentScale)
 			cols = append(cols, [6]float64{d[0], d[1], d[2], mo[0], mo[1], mo[2]})
 		}
 	}
 	want := [6]float64{wf[0], wf[1], wf[2], wm[0] / momentScale, wm[1] / momentScale, wm[2] / momentScale}
-	lambda := nnls(cols, want, 1e-6*mass*mass)
+	var start []bool
+	if fr != nil && fr.warm != nil {
+		start = make([]bool, len(cols))
+		for i, s := range slots {
+			for k := range 4 {
+				start[4*i+k] = fr.warm[s+k]
+			}
+		}
+	}
+	lambda := nnls(cols, want, 1e-6*mass*mass, start)
+	if fr != nil {
+		if fr.warm == nil {
+			fr.warm = make([]bool, contactSlots)
+		}
+		clear(fr.warm)
+		for i, s := range slots {
+			for k := range 4 {
+				fr.warm[s+k] = lambda[4*i+k] > 0
+			}
+		}
+	}
 	var gf, gm mh.V3
 	for i, c := range pts {
 		var f mh.V3
 		for k, d := range edges {
-			f = f.Add(d.Scale(lambda[4*i+k]))
+			f = f.Add(d.Scale(weight[i] * lambda[4*i+k]))
 		}
 		pts[i].Force = f
 		gf = gf.Add(f)
@@ -213,8 +289,11 @@ func (m *Model) Dynamics(g0, g1, g2 []mh.Affine, dt float64, loads []Load) Resul
 	// inertia, less what pushes on it, and its children's joints. The
 	// pelvis takes the residual, so the joints carry only what the floor
 	// and loads give.
-	jf := make([]mh.V3, n) // force from the parent on the part
-	jm := make([]mh.V3, n) // moment from the parent about the pivot
+	var jfBuf, jmBuf [16]mh.V3
+	jf, jm := jfBuf[:n:n], jmBuf[:n:n] // the parent's force on the part, and moment about the pivot
+	if n > 16 {
+		jf, jm = make([]mh.V3, n), make([]mh.V3, n)
+	}
 	for i := n - 1; i >= 0; i-- {
 		p := &m.Parts[i]
 		pivot := g1[p.Root].Apply(p.Pivot)
@@ -234,7 +313,13 @@ func (m *Model) Dynamics(g0, g1, g2 []mh.Affine, dt float64, loads []Load) Resul
 		jf[i], jm[i] = f, mo
 		if p.Joint >= 0 {
 			res.Torque[p.Joint] = mo
-			e := m.Effort(p.Joint, mo, g1)
+			strength := 1.0
+			if fr != nil && fr.Strength != nil {
+				strength = fr.Strength[p.Joint]
+			}
+			r := m.EffortAxes(p.Joint, mo, g1, strength)
+			res.axes[p.Joint] = r
+			e := math.Sqrt(r[0]*r[0] + r[1]*r[1] + r[2]*r[2])
 			res.Effort[p.Joint] = e
 			if e > res.WorstEffort {
 				res.Worst, res.WorstEffort = p.Joint, e
@@ -275,45 +360,67 @@ func rotVec(r mh.M3) mh.V3 {
 
 // nnls is the λ ≥ 0 that brings Σ λ_j cols[j] nearest to want, with eps
 // times |λ|² added (so a need several points can meet is shared among
-// them): Lawson and Hanson's active-set method, on the normal equations.
-func nnls(cols [][6]float64, want [6]float64, eps float64) []float64 {
+// them): Lawson and Hanson's active-set method. With A the columns, each
+// passive set's least squares (AᵀA + εI) z = Aᵀ want is solved as
+// z = Aᵀ (A Aᵀ + εI)⁻¹ want, a 6×6 system however many columns there are.
+//
+// start, if not nil, is a guess at the columns in use: they are solved
+// for first, dropping any that come out negative, and the method goes on
+// from there. A guess near the answer saves most of the work.
+func nnls(cols [][6]float64, want [6]float64, eps float64, start []bool) []float64 {
 	n := len(cols)
 	lambda := make([]float64, n)
 	if n == 0 {
 		return lambda
 	}
-	h := make([]float64, n*n)
-	c := make([]float64, n)
-	for i := range n {
-		for j := range n {
-			var d float64
-			for k := range 6 {
-				d += cols[i][k] * cols[j][k]
-			}
-			h[i*n+j] = d
-		}
-		h[i*n+i] += eps
-		for k := range 6 {
-			c[i] += cols[i][k] * want[k]
-		}
-	}
 	passive := make([]bool, n)
 	z := make([]float64, n)
-	grad := func(j int) float64 {
-		g := c[j]
-		for k := range n {
-			g -= h[j*n+k] * lambda[k]
-		}
-		return g
-	}
-	const tol = 1e-9
-	for iter := 0; iter < 3*n; iter++ {
-		best, bestG := -1, tol*(1+math.Abs(c[0]))
-		for j := range n {
-			if !passive[j] {
-				if g := grad(j); g > bestG {
-					best, bestG = j, g
+	if start != nil {
+		copy(passive, start)
+		for range n {
+			solvePassive(cols, want, eps, passive, z)
+			ok := true
+			for j := range n {
+				if passive[j] && z[j] <= 0 {
+					passive[j], ok = false, false
 				}
+			}
+			if ok {
+				copy(lambda, z)
+				break
+			}
+		}
+	}
+	// grad is the cost's descent along column j: a_j · (want - Aλ) - ελ_j.
+	var resid [6]float64
+	residual := func() {
+		resid = want
+		for j, l := range lambda {
+			if l != 0 {
+				for k := range 6 {
+					resid[k] -= l * cols[j][k]
+				}
+			}
+		}
+	}
+	scale := 0.0
+	for k := range 6 {
+		scale = max(scale, math.Abs(want[k]))
+	}
+	tol := 1e-9 * (1 + scale)
+	for iter := 0; iter < 3*n; iter++ {
+		residual()
+		best, bestG := -1, tol
+		for j := range n {
+			if passive[j] {
+				continue
+			}
+			g := -eps * lambda[j]
+			for k := range 6 {
+				g += cols[j][k] * resid[k]
+			}
+			if g > bestG {
+				best, bestG = j, g
 			}
 		}
 		if best < 0 {
@@ -321,7 +428,7 @@ func nnls(cols [][6]float64, want [6]float64, eps float64) []float64 {
 		}
 		passive[best] = true
 		for inner := 0; inner < 3*n; inner++ {
-			solvePassive(h, c, passive, z)
+			solvePassive(cols, want, eps, passive, z)
 			ok := true
 			for j := range n {
 				if passive[j] && z[j] <= 0 {
@@ -341,7 +448,7 @@ func nnls(cols [][6]float64, want [6]float64, eps float64) []float64 {
 			for j := range n {
 				if passive[j] {
 					lambda[j] += alpha * (z[j] - lambda[j])
-					if lambda[j] <= tol {
+					if lambda[j] <= 1e-12*(1+scale) {
 						lambda[j], passive[j] = 0, false
 					}
 				}
@@ -351,51 +458,55 @@ func nnls(cols [][6]float64, want [6]float64, eps float64) []float64 {
 	return lambda
 }
 
-// solvePassive solves h z = c on the passive set (z zero elsewhere), by
-// Gaussian elimination: h there is positive definite.
-func solvePassive(h, c []float64, passive []bool, z []float64) {
-	n := len(c)
-	var idx []int
-	for j := range n {
+// solvePassive is the regularized least squares on the passive columns
+// (z zero elsewhere): z = A_Pᵀ y with (A_P A_Pᵀ + εI) y = want.
+func solvePassive(cols [][6]float64, want [6]float64, eps float64, passive []bool, z []float64) {
+	var a [6][7]float64
+	for r := range 6 {
+		a[r][r] = eps
+		a[r][6] = want[r]
+	}
+	for j, c := range cols {
+		if !passive[j] {
+			continue
+		}
+		for r := range 6 {
+			if c[r] == 0 {
+				continue
+			}
+			for q := range 6 {
+				a[r][q] += c[r] * c[q]
+			}
+		}
+	}
+	// Gaussian elimination: the matrix is positive definite.
+	for col := range 6 {
+		d := a[col][col]
+		for r := col + 1; r < 6; r++ {
+			f := a[r][col] / d
+			if f == 0 {
+				continue
+			}
+			for q := col; q < 7; q++ {
+				a[r][q] -= f * a[col][q]
+			}
+		}
+	}
+	var y [6]float64
+	for r := 5; r >= 0; r-- {
+		v := a[r][6]
+		for q := r + 1; q < 6; q++ {
+			v -= a[r][q] * y[q]
+		}
+		y[r] = v / a[r][r]
+	}
+	for j, c := range cols {
 		z[j] = 0
 		if passive[j] {
-			idx = append(idx, j)
-		}
-	}
-	k := len(idx)
-	a := make([]float64, k*(k+1))
-	for r, i := range idx {
-		for q, j := range idx {
-			a[r*(k+1)+q] = h[i*n+j]
-		}
-		a[r*(k+1)+k] = c[i]
-	}
-	for col := range k {
-		piv := col
-		for r := col + 1; r < k; r++ {
-			if math.Abs(a[r*(k+1)+col]) > math.Abs(a[piv*(k+1)+col]) {
-				piv = r
+			for k := range 6 {
+				z[j] += c[k] * y[k]
 			}
 		}
-		if piv != col {
-			for q := range k + 1 {
-				a[col*(k+1)+q], a[piv*(k+1)+q] = a[piv*(k+1)+q], a[col*(k+1)+q]
-			}
-		}
-		d := a[col*(k+1)+col]
-		for r := col + 1; r < k; r++ {
-			f := a[r*(k+1)+col] / d
-			for q := col; q <= k; q++ {
-				a[r*(k+1)+q] -= f * a[col*(k+1)+q]
-			}
-		}
-	}
-	for r := k - 1; r >= 0; r-- {
-		v := a[r*(k+1)+k]
-		for q := r + 1; q < k; q++ {
-			v -= a[r*(k+1)+q] * z[idx[q]]
-		}
-		z[idx[r]] = v / a[r*(k+1)+r]
 	}
 }
 

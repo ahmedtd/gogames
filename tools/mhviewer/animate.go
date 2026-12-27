@@ -1,15 +1,18 @@
 package main
 
 // The Animate mode (docs/animation.md): keys on a timeline, the poses
-// between them sampled from lib/anim's curves, and playback.
+// between them sampled from lib/anim's curves and solved by lib/biomech
+// (plausible.go), and playback.
 //
 // Edits are always at the playhead. Posing the body there (the joint
 // sliders, dragging bones, the place sliders) changes the key at the
 // playhead, or makes one: a key keys the groups of the bones it was
 // given, so an edit to a bone of another group adds that group to it,
-// with the rest of the group as it was shown. The key's diamond on the
-// timeline moves the playhead to it, drags to retime it, and a right
-// click deletes it.
+// with the rest of the group as it was shown. The body shown is the
+// solved one, which may miss a key a little: an edit to a key changes
+// the bones it changed, the rest of the key staying as keyed (the ghost
+// skeleton). The key's diamond on the timeline moves the playhead to
+// it, drags to retime it, and a right click deletes it.
 
 import (
 	"errors"
@@ -23,6 +26,7 @@ import (
 	"strings"
 
 	"github.com/ahmedtd/gogames/lib/anim"
+	"github.com/ahmedtd/gogames/lib/biomech"
 	"github.com/ahmedtd/gogames/lib/imui"
 	mh "github.com/ahmedtd/gogames/lib/makehuman"
 	"github.com/gogpu/gogpu/input"
@@ -40,6 +44,9 @@ type animState struct {
 	doc  *anim.Animation // nil until the mode is first opened
 	path string          // its file; "" until saved
 	clip *anim.Clip
+	// docID counts the animations made or loaded: a solve of one isn't
+	// shown for another.
+	docID int
 	// frame is the playhead; whole while not playing.
 	frame   float64
 	playing bool
@@ -50,6 +57,7 @@ type animState struct {
 	// place, to tell what an edit changed.
 	gen, shownGen int
 	shownFrame    float64
+	shownSol      *biomech.Solution
 	sampled       mh.Pose
 	sampledPlace  mh.V3
 	// undo holds the animation before each edit; editing is set while a
@@ -116,6 +124,7 @@ func (v *viewer) newAnimation() {
 	a.doc, a.path, a.frame, a.playing = doc, "", 0, false
 	a.undo, a.redo, a.modified, a.msg = nil, nil, false, ""
 	a.gen++
+	a.docID++
 }
 
 // loadAnimation opens an animation file.
@@ -130,6 +139,7 @@ func (v *viewer) loadAnimation(path string) {
 	a.undo, a.redo, a.modified, a.msg = nil, nil, false, "loaded "+path
 	a.browsing = false
 	a.gen++
+	a.docID++
 }
 
 // saveAnimation writes the animation to path, making its folder.
@@ -176,17 +186,52 @@ func (v *viewer) stepAnim(dt float64, mouseDown bool) {
 	if !a.playing {
 		a.frame = min(max(math.Round(a.frame), 0), last)
 	}
-	if a.shownGen == a.gen && a.shownFrame == a.frame {
+	// A new solve is shown when it comes, but not in the middle of an
+	// edit.
+	sol := v.solved()
+	if a.shownGen == a.gen && a.shownFrame == a.frame && (a.shownSol == sol || a.editing) {
 		return
 	}
 	if a.shownGen != a.gen || a.clip == nil {
 		a.clip = anim.Bind(a.doc, v.model.Skeleton, v.limits)
 	}
-	pose, root := a.clip.Sample(a.frame)
-	a.shownGen, a.shownFrame = a.gen, a.frame
-	a.sampled, a.sampledPlace = pose, mh.V3(root.Pos)
-	v.pose, v.place = maps2(pose), mh.V3(root.Pos)
+	var pose mh.Pose
+	var place mh.V3
+	if sol != nil {
+		pose, place = sol.PoseOn(a.clip, a.frame)
+	} else {
+		var root anim.Root
+		pose, root = a.clip.Sample(a.frame)
+		place = mh.V3(root.Pos)
+	}
+	a.shownGen, a.shownFrame, a.shownSol = a.gen, a.frame, sol
+	a.sampled, a.sampledPlace = pose, place
+	v.pose, v.place = maps2(pose), place
 	v.requestMorph()
+}
+
+// keyPose is the pose and place to key at frame for the groups a key
+// there keys: theirs as keyed, the rest as shown.
+func (v *viewer) keyPose(frame int, groups []string) (mh.Pose, mh.V3) {
+	pose, place := maps2(v.pose), v.place
+	if len(groups) == 0 {
+		return pose, place
+	}
+	s := v.model.Skeleton
+	kp, root := anim.Bind(v.anim.doc, s, v.limits).Sample(float64(frame))
+	for b := range s.Bones {
+		if g := anim.GroupOf(s, v.limits, b); g != "" && slices.Contains(groups, g) {
+			if r, ok := kp[b]; ok {
+				pose[b] = r
+			} else {
+				delete(pose, b)
+			}
+		}
+	}
+	if slices.Contains(groups, anim.GroupRoot) {
+		place = mh.V3(root.Pos)
+	}
+	return pose, place
 }
 
 // animEdited follows an edit of the pose (or place) shown at the
@@ -199,6 +244,7 @@ func (v *viewer) animEdited() {
 	}
 	s := v.model.Skeleton
 	var changed []string
+	var bones []int
 	add := func(b int) {
 		if g := anim.GroupOf(s, v.limits, b); g != "" && !slices.Contains(changed, g) {
 			changed = append(changed, g)
@@ -215,9 +261,11 @@ func (v *viewer) animEdited() {
 		}
 		if m != n {
 			add(b)
+			bones = append(bones, b)
 		}
 	}
-	if v.place != a.sampledPlace {
+	placed := v.place != a.sampledPlace
+	if placed {
 		add(rootBone(s))
 	}
 	if len(changed) == 0 {
@@ -225,19 +273,39 @@ func (v *viewer) animEdited() {
 	}
 	frame := int(math.Round(a.frame))
 	groups := changed
-	var motion anim.Motion
+	var old *anim.Key
 	if i := a.doc.KeyAt(frame); i >= 0 {
-		motion = a.doc.Keys[i].Motion
-		groups = slices.Clone(a.doc.Keys[i].Groups)
+		k := a.doc.Keys[i]
+		old = &k
+		groups = slices.Clone(k.Groups)
 		for _, g := range changed {
 			if !slices.Contains(groups, g) {
 				groups = append(groups, g)
 			}
 		}
 	}
+	// The key's groups as keyed, but for the bones changed; the rest as
+	// shown.
+	var keyed []string
+	if old != nil {
+		keyed = old.Groups
+	}
+	pose, place := v.keyPose(frame, keyed)
+	for _, b := range bones {
+		if r, ok := v.pose[b]; ok {
+			pose[b] = r
+		} else {
+			delete(pose, b)
+		}
+	}
+	if placed {
+		place = v.place
+	}
 	v.animEdit(func(doc *anim.Animation) {
-		k := anim.KeyFrom(s, v.limits, frame, groups, v.pose, v.place)
-		k.Motion = motion
+		k := anim.KeyFrom(s, v.limits, frame, groups, pose, place)
+		if old != nil {
+			k.Motion, k.Stiffness, k.Exact = old.Motion, old.Stiffness, old.Exact
+		}
 		doc.Insert(k)
 	})
 	// What is shown is what was keyed: no resample.
@@ -405,6 +473,8 @@ func (v *viewer) animateMode(ui *imui.Context) {
 	v.animKey(ui)
 	v.animPlace(ui)
 	v.loadsPanel(ui)
+	v.limpPanel(ui)
+	v.solvePanel(ui)
 	v.plausPanel(ui)
 
 	ui.SeparatorText("Pose")
@@ -570,11 +640,12 @@ func (v *viewer) animKey(ui *imui.Context) {
 				groups = append(groups, g)
 			}
 			s := v.model.Skeleton
+			pose, place := v.keyPose(frame, k.Groups)
 			v.animEdit(func(d *anim.Animation) {
-				// The pose shown is the key's for the groups it kept; a
-				// group added takes the pose shown.
-				nk := anim.KeyFrom(s, v.limits, frame, groups, v.pose, v.place)
-				nk.Motion = k.Motion
+				// The groups kept as keyed; a group added takes the pose
+				// shown.
+				nk := anim.KeyFrom(s, v.limits, frame, groups, pose, place)
+				nk.Motion, nk.Stiffness, nk.Exact = k.Motion, k.Stiffness, k.Exact
 				d.Keys[i] = nk
 			})
 		}
@@ -592,6 +663,30 @@ func (v *viewer) animKey(ui *imui.Context) {
 		a.editing = false
 	}
 	ui.SetItemTooltip("How the body moves through the key. Auto: on through it, but a joint that turns back here stops at it. Pass: on through it, even turning back (a pose mid-swing). Stop: the joints this key sets come to rest; two Stop keys with one pose hold it")
+	exact := k.Exact
+	if ui.Checkbox("Exact##key", &exact) {
+		v.animEdit(func(d *anim.Animation) { d.Keys[i].Exact = exact })
+		a.editing = false
+	}
+	ui.SetItemTooltip("The solve hits this key exactly, however hard: otherwise it may miss it a little where hitting it takes more than the body can do")
+	if !k.Exact {
+		stiff := math.Log2(anim.Or(k.Stiffness))
+		if ui.Slider("Stiffness##key", &stiff, -4, 4, imui.SliderOpts{
+			Default: 0, Snap: 0.03, Reset: 0,
+			Format: func(x float64) string { return fmt.Sprintf("%.2g×", math.Exp2(x)) },
+			Bright: math.Abs(stiff) > 0.01,
+		}) {
+			st := 0.0
+			if math.Abs(stiff) >= 0.01 {
+				st = math.Round(math.Exp2(stiff)*1000) / 1000
+			}
+			v.animEdit(func(d *anim.Animation) { d.Keys[i].Stiffness = st })
+		}
+		ui.SetItemTooltip("How hard the solve holds to the key, against the effort it takes: a factor of the default")
+	}
+	if sol := v.solved(); sol != nil && i < len(sol.Misses) && v.solveCurrent() {
+		ui.TextDisabled(missText(v.plaus.model, sol.Misses[i]))
+	}
 	if ui.Button("Delete key") {
 		v.animEdit(func(d *anim.Animation) { d.Keys = slices.Delete(d.Keys, i, i+1) })
 	}
@@ -652,7 +747,7 @@ func (v *viewer) animPlace(ui *imui.Context) {
 
 // Timeline geometry, at scale 1.
 const (
-	timelineHeight = 84
+	timelineHeight = 96
 	timelinePad    = 14 // either side of the frames
 )
 
@@ -684,13 +779,27 @@ func (v *viewer) timeline(ui *imui.Context, r imui.Rect) {
 	font := ui.Font()
 	lh := ui.LineHeight()
 	rulerY := cv.Rect.Y0 + lh + ui.Px(2)
-	// Under the keys, the loads' track (if any) and the effort strip.
+	// Under the keys: the feet's contacts, the loads' and limp spans'
+	// tracks (if any), and the effort strip.
 	stripY := cv.Rect.Y1 - ui.Px(9)
-	loadsY := stripY
+	trackH := ui.Px(12)
+	trackY := stripY
+	var loadsY, limpY float32
 	if len(doc.Loads) > 0 {
-		loadsY -= ui.Px(12)
+		trackY -= trackH
+		loadsY = trackY
 	}
-	keyY := rulerY + (loadsY-rulerY)/2
+	if len(doc.Limp) > 0 {
+		trackY -= trackH
+		limpY = trackY
+	}
+	p := &v.plaus
+	planted := p.planted
+	contactY := trackY
+	if planted[0] != nil {
+		contactY -= ui.Px(10)
+	}
+	keyY := rulerY + (contactY-rulerY)/2
 	a.tlX0, a.tlX1, a.tlKeyY, a.tlStripY = x0, x1, keyY, stripY
 
 	// The ruler: a tick a frame where they fit, labelled in steps.
@@ -718,10 +827,15 @@ func (v *viewer) timeline(ui *imui.Context, r imui.Rect) {
 		}
 	}
 
-	// The keys: diamonds, a whole-body key larger.
+	// The keys: diamonds, a whole-body key larger, coloured by how far
+	// the solve misses them.
 	frame := int(math.Round(a.frame))
 	hit := -1
 	ds := ui.Px(6)
+	var misses []biomech.Miss
+	if v.solveCurrent() && p.solFinal {
+		misses = v.solved().Misses
+	}
 	for i, k := range doc.Keys {
 		x := xOf(float64(k.Frame))
 		d := ds
@@ -729,6 +843,10 @@ func (v *viewer) timeline(ui *imui.Context, r imui.Rect) {
 			d = ds * 0.75
 		}
 		col := cols.Knob
+		if i < len(misses) {
+			c := effortColor(missLevel(misses[i]))
+			col = color.RGBA{uint8(c[0] * 255), uint8(c[1] * 255), uint8(c[2] * 255), 255}
+		}
 		if k.Frame == frame && !a.playing {
 			col = cols.Check
 		}
@@ -748,21 +866,50 @@ func (v *viewer) timeline(ui *imui.Context, r imui.Rect) {
 		}
 	}
 
-	// The loads, as bars over their spans.
-	for _, l := range doc.Loads {
-		lr := imui.Rect{X0: xOf(float64(l.From) - 0.5), Y0: loadsY + ui.Px(1), X1: xOf(float64(l.To) + 0.5), Y1: stripY - ui.Px(2)}
-		dl.RectFilled(lr, color.RGBA{0x7a, 0x6a, 0x48, 0xc0})
-		lbl := fmt.Sprintf("%g kg", l.Mass)
+	// The feet's contacts, proposed from the keys: a row a foot, left
+	// above right.
+	tip := ""
+	if planted[0] != nil {
+		rowH := ui.Px(4)
+		for fi, fp := range planted {
+			y0 := contactY + ui.Px(1) + float32(fi)*(rowH+ui.Px(1))
+			for f := 0; f < len(fp) && f < doc.Frames; {
+				if !fp[f] {
+					f++
+					continue
+				}
+				e := f
+				for e+1 < len(fp) && e+1 < doc.Frames && fp[e+1] {
+					e++
+				}
+				dl.RectFilled(imui.Rect{X0: xOf(float64(f) - 0.5), Y0: y0, X1: xOf(float64(e) + 0.5), Y1: y0 + rowH}, color.RGBA{0x5a, 0x78, 0x8c, 0xd0})
+				f = e + 1
+			}
+		}
+		if cv.Hover && cv.MouseY >= contactY && cv.MouseY < trackY {
+			tip = "The feet's contacts, left above right: where each is planted on the floor, as proposed from the keys (a foot on the floor at two keys, and barely moved between them, stays planted)"
+		}
+	}
+
+	// The loads and limp spans, as bars over their spans.
+	bar := func(y float32, from, to int, c color.RGBA, lbl string) {
+		lr := imui.Rect{X0: xOf(float64(from) - 0.5), Y0: y + ui.Px(1), X1: xOf(float64(to) + 0.5), Y1: y + trackH - ui.Px(2)}
+		dl.RectFilled(lr, c)
 		if ui.TextWidth(lbl)+ui.Px(4) < lr.W() {
 			dl.PushClip(lr)
 			dl.Text(lr.X0+ui.Px(2), lr.Y1-ui.Px(1), lbl, cols.Text)
 			dl.PopClip()
 		}
 	}
+	for _, l := range doc.Loads {
+		bar(loadsY, l.From, l.To, color.RGBA{0x7a, 0x6a, 0x48, 0xc0}, fmt.Sprintf("%g kg", l.Mass))
+	}
+	for _, l := range doc.Limp {
+		bar(limpY, l.From, l.To, color.RGBA{0x6c, 0x58, 0x7a, 0xc0}, fmt.Sprintf("%s %.0f%%", l.Group, 100*l.Strength))
+	}
 
 	// The effort strip: each frame's worst effort, green to red; dim
 	// while a newer is worked out.
-	p := &v.plaus
 	alpha := uint8(255)
 	if p.gen != a.gen || p.of != p.model {
 		alpha = 110
@@ -810,7 +957,13 @@ func (v *viewer) timeline(ui *imui.Context, r imui.Rect) {
 	}
 	if hit >= 0 && !cv.Held {
 		k := doc.Keys[hit]
-		ui.SetItemTooltip(fmt.Sprintf("Key at frame %d (%s): %s. Drag to retime, right-click to delete", k.Frame, k.Motion.Name(), strings.Join(k.Groups, ", ")))
+		txt := fmt.Sprintf("Key at frame %d (%s): %s. Drag to retime, right-click to delete", k.Frame, k.Motion.Name(), strings.Join(k.Groups, ", "))
+		if hit < len(misses) {
+			txt += ". " + missText(p.model, misses[hit])
+		}
+		ui.SetItemTooltip(txt)
+	} else if tip != "" && !cv.Held {
+		ui.SetItemTooltip(tip)
 	}
 }
 

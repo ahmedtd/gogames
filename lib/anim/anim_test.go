@@ -398,3 +398,62 @@ func TestLoads(t *testing.T) {
 		}
 	}
 }
+
+// TestSolveFields: limp spans, key stiffness and the solve's settings
+// are checked, round-trip and are cloned.
+func TestSolveFields(t *testing.T) {
+	s, lim := rig(t)
+	a := New("fall", 30)
+	a.Keys = []Key{{Frame: 0, Groups: []string{"arm.L"}, Stiffness: 0.5}, {Frame: 10, Groups: []string{"arm.L"}, Exact: true}}
+	a.Limp = []Limp{{Group: "arm.L", Strength: 0.5, From: 5, To: 20}, {Group: "arm.L", Strength: 0.5, From: 10, To: 29}}
+	a.Settings = Settings{Smoothness: 2, Follow: 0.5}
+	if err := a.Check(s, lim); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		f    int
+		want float64
+	}{{4, 1}, {5, 0.5}, {15, 0.25}, {25, 0.5}} {
+		if got := a.StrengthAt("arm.L", c.f); got != c.want {
+			t.Errorf("strength at %d: %g, want %g", c.f, got, c.want)
+		}
+	}
+	if a.StrengthAt("arm.R", 15) != 1 {
+		t.Error("the right arm weakened")
+	}
+	b, err := a.Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	back, err := Parse(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if back.Keys[0].Stiffness != 0.5 || !back.Keys[1].Exact || len(back.Limp) != 2 || back.Settings != a.Settings {
+		t.Errorf("round trip: %+v", back)
+	}
+	if Or(0) != 1 || Or(0.3) != 0.3 {
+		t.Error("Or")
+	}
+	c := a.Clone()
+	c.Limp[0].Strength = 0
+	if a.Limp[0].Strength != 0.5 {
+		t.Error("Clone shares limp spans")
+	}
+	for _, l := range []Limp{{Group: "root", Strength: 0.5}, {Group: "hand.L", Strength: 0.5}, {Group: "arm.L", Strength: 1.5}, {Group: "arm.L", From: 9, To: 3}, {Group: "arm.L", To: 30}} {
+		a.Limp = []Limp{l}
+		if a.Check(s, lim) == nil {
+			t.Errorf("limp %+v accepted", l)
+		}
+	}
+	a.Limp = nil
+	a.Keys[0].Stiffness = -1
+	if a.Check(s, lim) == nil {
+		t.Error("negative stiffness accepted")
+	}
+	a.Keys[0].Stiffness = 0
+	a.Settings.Support = -1
+	if a.Check(s, lim) == nil {
+		t.Error("negative support accepted")
+	}
+}

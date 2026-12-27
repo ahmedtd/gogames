@@ -131,9 +131,21 @@ func Lift(mods *mh.Modifiers, v mh.Values) float64 {
 // muscles can give, in the pose g: about each of its muscled axes the
 // torque over that way's peak, combined as the length of the three.
 func (m *Model) Effort(j int, tau mh.V3, g []mh.Affine) float64 {
+	r := m.EffortAxes(j, tau, g, 1)
+	return math.Sqrt(r[0]*r[0] + r[1]*r[1] + r[2]*r[2])
+}
+
+// minStrength is the least strength a joint's effort is worked out at:
+// a limp joint's effort is then large but finite.
+const minStrength = 0.05
+
+// EffortAxes are a joint's torque tau over its peaks about each axis (A,
+// B, twist; signed, 0 about an axis without muscles), for muscles at
+// strength (a fraction of their full) in the pose g.
+func (m *Model) EffortAxes(j int, tau mh.V3, g []mh.Affine, strength float64) [3]float64 {
 	a := m.JointTorque(j, tau, g)
 	jt := &m.Joints[j]
-	var e float64
+	var r [3]float64
 	for k := range 3 {
 		if jt.Hinge && k > 0 {
 			break
@@ -142,14 +154,13 @@ func (m *Model) Effort(j int, tau mh.V3, g []mh.Affine) float64 {
 		if a[k] > 0 {
 			d = 1
 		}
-		pk := jt.Peak[k][d] * m.Scale
+		pk := jt.Peak[k][d] * m.Scale * max(strength, minStrength)
 		if pk <= 0 {
 			continue
 		}
-		r := a[k] / pk
-		e += r * r
+		r[k] = a[k] / pk
 	}
-	return math.Sqrt(e)
+	return r
 }
 
 // JointTorque is joint j's torque tau (world) about its axes: swing A,

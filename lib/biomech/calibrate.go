@@ -49,18 +49,9 @@ func (m *Model) LiftPoses() ([]LiftPose, error) {
 	load := []Load{{Mass: m.Lift, Hands: BothHands}}
 	var out []LiftPose
 	for _, ls := range liftSpecs {
-		pose := mh.Pose{}
-		for name, a := range ls.joints {
-			bones := []int{m.skel.Bone(name)}
-			if bones[0] < 0 {
-				bones = []int{m.skel.Bone(name + ".L"), m.skel.Bone(name + ".R")}
-			}
-			for _, b := range bones {
-				if b < 0 {
-					return nil, fmt.Errorf("biomech: lift position %s: no bone %s", ls.name, name)
-				}
-				m.lim.SetAngles(pose, b, a[0], a[1], a[2])
-			}
+		pose, err := m.specPose(ls.joints)
+		if err != nil {
+			return nil, fmt.Errorf("biomech: lift position %s: %w", ls.name, err)
 		}
 		pose, off := m.Stand(pose, load)
 		g := m.Solve(pose, off)
@@ -69,9 +60,38 @@ func (m *Model) LiftPoses() ([]LiftPose, error) {
 	return out, nil
 }
 
-// Calibrate sets Scale so that the hardest of the lift's positions, at
-// the joints that limit a lift (Joint.Calibrated), takes the body's all:
-// an effort of exactly 1.
+// specPose is a pose of joint angles in degrees (A, B, twist) by bone
+// name, a name without .L or .R setting both sides.
+func (m *Model) specPose(joints map[string][3]float64) (mh.Pose, error) {
+	pose := mh.Pose{}
+	for name, a := range joints {
+		bones := []int{m.skel.Bone(name)}
+		if bones[0] < 0 {
+			bones = []int{m.skel.Bone(name + ".L"), m.skel.Bone(name + ".R")}
+		}
+		for _, b := range bones {
+			if b < 0 {
+				return nil, fmt.Errorf("no bone %s", name)
+			}
+			m.lim.SetAngles(pose, b, a[0], a[1], a[2])
+		}
+	}
+	return pose, nil
+}
+
+// liftDynamics is how much harder the lift is done than held: the
+// stock clean and press (data/animations/clean-and-press.anim), solved,
+// takes this times the effort of its hardest position held still. Fitted
+// to the viewer's default woman (TestCleanAndPress), whose hardest frame
+// is the pull from the floor, as hard as holding its start: 1. Other
+// bodies are within some percent. A solve takes seconds, too slow to
+// calibrate each body by.
+const liftDynamics = 1.00
+
+// Calibrate sets Scale so that the clean and press, at the joints that
+// limit a lift (Joint.Calibrated), takes the body's all: an effort of 1.
+// It is worked out on the lift's three hardest positions held still,
+// times liftDynamics for the doing.
 func (m *Model) Calibrate() error {
 	m.Scale = 1
 	poses, err := m.LiftPoses()
@@ -89,7 +109,7 @@ func (m *Model) Calibrate() error {
 	if worst <= 0 {
 		return fmt.Errorf("biomech: the lift takes no effort")
 	}
-	m.Scale = worst
+	m.Scale = worst * liftDynamics
 	return nil
 }
 
@@ -108,20 +128,13 @@ func (m *Model) Solve(pose mh.Pose, offset mh.V3) []mh.Affine {
 // Stand puts a pose on the floor, standing still with loads in its
 // hands: each foot turned flat (at the ankle), the whole body leaned
 // (at its root) until its centre of mass, with the loads, is over the
-// middle of its feet, then lowered until they meet the floor. It returns
-// the pose and the offset to lower it by.
+// middle of its feet, then lowered until they meet the floor and moved
+// so that its feet are where they stand at rest. It returns the pose and
+// the offset to move it by.
 func (m *Model) Stand(pose mh.Pose, loads []Load) (mh.Pose, mh.V3) {
 	root := m.Parts[0].Root
-	at := func(pitch float64) (mh.Pose, mh.V3, float64) {
-		p := make(mh.Pose, len(pose))
-		for b, r := range pose {
-			p[b] = r
-		}
-		p[root] = mh.AxisAngle(mh.V3{1, 0, 0}, pitch*math.Pi/180)
-		m.levelFeet(p)
-		g := m.Solve(p, mh.V3{})
-		low := math.Inf(1)
-		var mid mh.V3
+	feetAt := func(g []mh.Affine) (low float64, mid mh.V3) {
+		low = math.Inf(1)
 		n := 0
 		for _, f := range []int{m.FootL, m.FootR} {
 			for _, sp := range m.Soles[f] {
@@ -131,7 +144,18 @@ func (m *Model) Stand(pose mh.Pose, loads []Load) (mh.Pose, mh.V3) {
 				n++
 			}
 		}
-		mid = mid.Scale(1 / float64(n))
+		return low, mid.Scale(1 / float64(n))
+	}
+	_, rest := feetAt(m.Solve(mh.Pose{}, mh.V3{}))
+	at := func(pitch float64) (mh.Pose, mh.V3, float64) {
+		p := make(mh.Pose, len(pose))
+		for b, r := range pose {
+			p[b] = r
+		}
+		p[root] = mh.AxisAngle(mh.V3{1, 0, 0}, pitch*math.Pi/180)
+		m.levelFeet(p)
+		g := m.Solve(p, mh.V3{})
+		low, mid := feetAt(g)
 		com := m.CenterOfMass(g).Scale(m.Mass)
 		mass := m.Mass
 		for _, l := range loads {
@@ -142,7 +166,7 @@ func (m *Model) Stand(pose mh.Pose, loads []Load) (mh.Pose, mh.V3) {
 			}
 		}
 		com = com.Scale(1 / mass)
-		return p, mh.V3{0, m.Ground - low, 0}, com[2] - mid[2]
+		return p, mh.V3{rest[0] - mid[0], m.Ground - low, rest[2] - mid[2]}, com[2] - mid[2]
 	}
 	lo, hi := -50.0, 50.0
 	_, _, flo := at(lo)
