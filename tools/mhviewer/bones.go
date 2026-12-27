@@ -2,20 +2,24 @@ package main
 
 import (
 	"encoding/binary"
-	fr "github.com/ahmedtd/gogames/lib/figurerender"
+	"maps"
 	"math"
 	"slices"
 	"strings"
 
+	fr "github.com/ahmedtd/gogames/lib/figurerender"
 	mh "github.com/ahmedtd/gogames/lib/makehuman"
 	"github.com/gogpu/gogpu/input"
 )
 
-// Posing. With the bones shown (B), left-drag a bone to pose it: hands and
-// feet are moved by IK (the arm or leg follows, and the hand or foot keeps
-// its angle); any other bone turns about its head in the view plane, or
-// about its own axis with Shift held. Right-click a bone to reset it.
-// Joint limits (L toggles them) keep every joint in its anatomical range.
+// Posing. With the bones shown (B), left-drag a bone to pose it: it turns
+// about its head in the view plane, or about its own axis with Shift held.
+// The wrists and ankles have handles: dragging one moves its hand or foot
+// by IK (the arm or leg follows), the hand or foot keeping its pose on the
+// forearm or shin, or with Shift held its angle in the world (a planted
+// foot stays flat). Right-click a bone to reset it, a handle to reset its
+// limb. Joint limits (L toggles them) keep every joint in its anatomical
+// range.
 
 // hiddenBones are prefixes of bones not drawn or pickable: the face rig,
 // toes and other helpers that would only clutter the view.
@@ -34,7 +38,7 @@ func shownBones(s *mh.Skeleton) []int {
 // boneGrab is a drag in progress on a bone.
 type boneGrab struct {
 	bone int
-	limb *mh.Limb // IK on this limb, or nil for a rotation
+	limb *mh.Limb // IK on this limb (a handle's drag), or nil for a rotation
 	// IK: the drag plane through the end joint, facing the camera, and
 	// the end joint's offset from where the mouse hit it.
 	plane, offset v3
@@ -100,17 +104,51 @@ func segmentDist(px, py, ax, ay, bx, by float64) float64 {
 	return math.Hypot(px-(ax+t*dx), py-(ay+t*dy))
 }
 
-// startGrab begins dragging bone b from framebuffer point (x, y).
-func (v *viewer) startGrab(b int, x, y float64, vp fr.Viewport) {
-	s := v.model.Skeleton
-	g := &boneGrab{bone: b, lastX: x}
-	heads, _ := s.BoneEnds(v.joints, v.solve(v.pose))
-	for _, l := range v.limbs {
-		if l.End == b {
-			g.limb = &l
-			break
+// handleSize is a limb handle's half width (m).
+const handleSize = 0.018
+
+// handles are the limbs whose ends have handles, in a fixed order.
+func (v *viewer) handles() []mh.Limb {
+	out := make([]mh.Limb, 0, len(v.limbs))
+	for _, n := range slices.Sorted(maps.Keys(v.limbs)) {
+		out = append(out, v.limbs[n])
+	}
+	return out
+}
+
+// pickHandle returns the limb whose handle is under framebuffer point
+// (x, y), the nearest if several, or nil. A handle takes the pointer
+// before the bones do.
+func (v *viewer) pickHandle(x, y float64, vp fr.Viewport) *mh.Limb {
+	if !v.showBones || v.joints == nil {
+		return nil
+	}
+	heads, _ := v.model.Skeleton.BoneEnds(v.joints, v.solve(v.pose))
+	var best *mh.Limb
+	bestD := math.Inf(1)
+	for _, l := range v.handles() {
+		c := v.renderPos(heads[l.End])
+		cx, cy, ok := v.cam.project(c, vp)
+		if !ok {
+			continue
+		}
+		// The handle's radius on screen, but never too small to hit.
+		_, _, up, _ := v.cam.frame()
+		ex, ey, _ := v.cam.project(c.add(up.scale(handleSize)), vp)
+		r := max(math.Hypot(ex-cx, ey-cy), 5*v.devScale)
+		if d := math.Hypot(x-cx, y-cy); d <= r && d < bestD {
+			best, bestD = &l, d
 		}
 	}
+	return best
+}
+
+// startGrab begins dragging bone b from framebuffer point (x, y): its
+// limb by IK if limb is given (a handle), else turning b.
+func (v *viewer) startGrab(b int, limb *mh.Limb, x, y float64, vp fr.Viewport) {
+	s := v.model.Skeleton
+	g := &boneGrab{bone: b, limb: limb, lastX: x}
+	heads, _ := s.BoneEnds(v.joints, v.solve(v.pose))
 	if g.limb != nil {
 		end := v.renderPos(heads[b])
 		g.plane = end
@@ -138,8 +176,10 @@ func (v *viewer) dragPoint(x, y float64, vp fr.Viewport, p v3) (v3, bool) {
 	return eye.add(dir.scale(t)), t > 0
 }
 
-// moveGrab continues a drag to framebuffer point (x, y).
-func (v *viewer) moveGrab(x, y float64, vp fr.Viewport, twist bool) {
+// moveGrab continues a drag to framebuffer point (x, y). With shift, a
+// bone twists about its own axis, and a handle's hand or foot keeps its
+// angle in the world.
+func (v *viewer) moveGrab(x, y float64, vp fr.Viewport, shift bool) {
 	g, s := v.grab, v.model.Skeleton
 	pose := maps2(v.pose)
 	switch {
@@ -148,8 +188,8 @@ func (v *viewer) moveGrab(x, y float64, vp fr.Viewport, twist bool) {
 		if !ok {
 			return
 		}
-		s.SolveLimb(v.joints, pose, v.activeLimits(), *g.limb, v.restPos(hit.add(g.offset)).Sub(v.place), true)
-	case twist:
+		s.SolveLimb(v.joints, pose, v.activeLimits(), *g.limb, v.restPos(hit.add(g.offset)).Sub(v.place), shift)
+	case shift:
 		heads, tails := s.BoneEnds(v.joints, v.solve(pose))
 		axis := tails[g.bone].Sub(heads[g.bone])
 		s.Rotate(v.joints, pose, g.bone, axis, (x-g.lastX)*0.01/v.devScale)
@@ -174,15 +214,18 @@ func maps2(p mh.Pose) mh.Pose {
 	return out
 }
 
-// resetBone clears bone b's pose; for a hand or foot, the whole limb's.
+// resetBone clears bone b's pose.
 func (v *viewer) resetBone(b int) {
 	pose := maps2(v.pose)
 	delete(pose, b)
-	for _, l := range v.limbs {
-		if l.End == b {
-			delete(pose, l.Upper)
-			delete(pose, l.Lower)
-		}
+	v.setPose(pose)
+}
+
+// resetLimb clears the pose of limb l's upper, lower and end bones.
+func (v *viewer) resetLimb(l mh.Limb) {
+	pose := maps2(v.pose)
+	for _, b := range []int{l.Upper, l.Lower, l.End} {
+		delete(pose, b)
 	}
 	v.setPose(pose)
 }
@@ -200,12 +243,21 @@ func (v *viewer) handlePoseInput(ms *input.MouseState, kb *input.KeyboardState, 
 	}
 	switch {
 	case ms.JustPressed(input.MouseButtonLeft):
+		if l := v.pickHandle(x, y, vp); l != nil {
+			v.startGrab(l.End, l, x, y, vp)
+			return true
+		}
 		if b := v.pickBone(x, y, vp); b >= 0 {
-			v.startGrab(b, x, y, vp)
+			v.startGrab(b, nil, x, y, vp)
 			return true
 		}
 		v.selected = -1
 	case ms.JustPressed(input.MouseButtonRight):
+		if l := v.pickHandle(x, y, vp); l != nil {
+			v.resetLimb(*l)
+			v.selected = l.End
+			return true
+		}
 		if b := v.pickBone(x, y, vp); b >= 0 {
 			v.resetBone(b)
 			v.selected = b
@@ -233,6 +285,7 @@ func (v *viewer) updateBones() error {
 	}
 	v.boneMesh.Visible = v.showBones && v.joints != nil && v.rag == nil
 	v.selMesh.Visible = v.boneMesh.Visible && v.selected >= 0
+	v.handleMesh.Visible = false
 	for _, m := range v.effortMeshes {
 		m.Visible = false
 	}
@@ -245,6 +298,13 @@ func (v *viewer) updateBones() error {
 		g = v.solve(v.pose)
 	}
 	heads, tails := s.BoneEnds(v.joints, g)
+	var handles []byte
+	for _, l := range v.handles() {
+		handles = diamond(handles, v.renderPos(heads[l.End]), handleSize)
+	}
+	if err := v.uploadOverlay(v.handleMesh, handles); err != nil {
+		return err
+	}
 	var all, sel []byte
 	var tinted [effortBands][]byte
 	effort := v.boneEfforts()
@@ -322,6 +382,38 @@ func octahedron(out []byte, h, t v3) []byte {
 		a, b := ring[i], ring[(i+1)%4]
 		tri(h, b, a)
 		tri(t, a, b)
+	}
+	return out
+}
+
+// diamond appends a regular octahedron of half width r about c, a limb
+// handle: as many vertices as a bone's octahedron.
+func diamond(out []byte, c v3, r float64) []byte {
+	ax := [3]v3{{r, 0, 0}, {0, r, 0}, {0, 0, r}}
+	put := func(p, n v3) {
+		for _, x := range []float64{p[0], p[1], p[2], n[0], n[1], n[2], 0, 0} {
+			out = binary.LittleEndian.AppendUint32(out, math.Float32bits(float32(x)))
+		}
+	}
+	for i := range 8 {
+		a, b, z := ax[0], ax[1], ax[2]
+		if i&1 != 0 {
+			a = a.scale(-1)
+		}
+		if i&2 != 0 {
+			b = b.scale(-1)
+		}
+		if i&4 != 0 {
+			z = z.scale(-1)
+		}
+		p, q, w := c.add(a), c.add(b), c.add(z)
+		n := q.sub(p).cross(w.sub(p)).norm()
+		if n.dot(a.add(b).add(z)) < 0 { // face outwards
+			q, w, n = w, q, n.scale(-1)
+		}
+		put(p, n)
+		put(q, n)
+		put(w, n)
 	}
 	return out
 }

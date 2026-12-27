@@ -487,7 +487,7 @@ func (v *viewer) animateMode(ui *imui.Context) {
 	if ui.Checkbox("Show bones", &bones) {
 		v.setShowBones(bones)
 	}
-	ui.SetItemTooltip("B: drag a bone in the view to pose it; a hand or foot moves its whole limb")
+	ui.SetItemTooltip("B: drag a bone in the view to turn it, or a wrist's or ankle's handle to move its hand or foot (Shift keeps its angle)")
 	v.skeletonTree(ui)
 }
 

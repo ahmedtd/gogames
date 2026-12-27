@@ -17,8 +17,12 @@ status line under them, and the mode's content below, scrolling.
   mode), soft tissue swinging, the hop, the ragdoll (a checkbox) and the
   drapes' looseness. A skeleton tree selects a bone (as a click on it in
   the 3D view does); the selected bone's joint angles are sliders, and it
-  can be reset. Dragging bones in the 3D view (IK for hands and feet)
-  works as before.
+  can be reset. Dragging a bone in the 3D view turns it (Shift twists
+  it). The wrists and ankles have handles (teal diamonds): dragging one
+  moves its hand or foot by IK, the arm or leg following and the hand or
+  foot keeping its pose on the forearm or shin; with Shift, it keeps its
+  angle in the world instead (a planted foot stays flat). Right-click a
+  bone to reset it, a handle to reset its limb.
 - **View.** Turntable, eyes, garments worn, and the Front, Side and Back
   views.
 - **Garment.** A tree: "Loaded Garments" (Load... and New), each loaded

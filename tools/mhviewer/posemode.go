@@ -174,5 +174,5 @@ func (v *viewer) boneAngles(ui *imui.Context) {
 	if ui.Button("Reset bone") {
 		v.resetBone(b)
 	}
-	ui.SetItemTooltip("Right-click it in the view does too; a hand or foot resets its limb")
+	ui.SetItemTooltip("Right-click it in the view does too; right-click a handle to reset its limb")
 }

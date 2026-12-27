@@ -202,8 +202,8 @@ the ragdoll and its drives exist already.
   state (interpolated, solving, solved, and its worst effort), and the
   selected key: its time, the bone groups it keys (checkboxes), its
   stiffness and how far it was missed, and the Pose mode's skeleton
-  tree and joint sliders to edit it. Dragging bones in the 3D view (with IK for hands
-  and feet) edits the selected key, as in the Pose mode.
+  tree and joint sliders to edit it. Dragging bones in the 3D view (and the hands' and
+  feet's IK handles) edits the selected key, as in the Pose mode.
 - **Overlays**: the effort tint, floor forces, centre of mass and
   support area, and the selected key's ghost skeleton beside the
   achieved one, each a checkbox; the drapes and soft tissue play along.

@@ -202,6 +202,7 @@ type viewer struct {
 	balanceMesh  [2]*fr.Mesh
 	ghostMesh    *fr.Mesh // the key's pose, beside the solved body's
 	selMesh      *fr.Mesh
+	handleMesh   *fr.Mesh // the hands' and feet's handles
 
 	// The ragdoll (see ragdoll.go); rest is the rest body it is fitted to.
 	rest []mh.V3
@@ -794,6 +795,8 @@ func (v *viewer) infoLines() (status, keys []string) {
 		"Pose:",
 		"  B bones  P next pose  O rest pose  L joint limits",
 		"  J soft tissue " + onOff(!v.jig.off) + "  H hop  G ragdoll",
+		"  Drag a bone to turn it (Shift twists); a handle at a wrist or ankle",
+		"  to move the hand or foot (Shift keeps its angle); R-click resets",
 		"Garments:",
 		"  W garments on and off  C the Garment mode",
 		v.skinLine(),
@@ -992,6 +995,7 @@ var (
 	// Bones are drawn through the body.
 	boneMaterial         = fr.Material{Tint: [4]float32{0.45, 0.62, 0.85, 1}, Wrap: 0.6, Spec: 0.2, Shininess: 20}
 	selectedBoneMaterial = fr.Material{Tint: [4]float32{1.0, 0.55, 0.15, 1}, Wrap: 0.6, Spec: 0.2, Shininess: 20}
+	handleMaterial       = fr.Material{Tint: [4]float32{0.3, 0.9, 0.85, 1}, Wrap: 0.6, Spec: 0.2, Shininess: 20}
 )
 
 func (v *viewer) initGPU(device *wgpu.Device, queue *wgpu.Queue, format gputypes.TextureFormat) error {
@@ -1045,7 +1049,10 @@ func (v *viewer) initGPU(device *wgpu.Device, queue *wgpu.Queue, format gputypes
 	if v.selMesh, err = r.AddMesh("selected bone", octahedronVerts, idx[:octahedronVerts], selectedBoneMaterial); err != nil {
 		return err
 	}
-	v.boneMesh.Overlay, v.selMesh.Overlay = true, true
+	if v.handleMesh, err = r.AddMesh("limb handles", octahedronVerts*len(v.limbs), idx[:octahedronVerts*len(v.limbs)], handleMaterial); err != nil {
+		return err
+	}
+	v.boneMesh.Overlay, v.selMesh.Overlay, v.handleMesh.Overlay = true, true, true
 	if err := v.initPlausMeshes(r, idx); err != nil {
 		return err
 	}
