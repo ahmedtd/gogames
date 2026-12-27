@@ -421,4 +421,6 @@ viewer's default woman: starting points for an artist to tune.
   swing against the legs. The contacts are set. Solved for the default
   woman the keys are missed by about a degree, nothing pushes from
   nowhere, the planted feet don't slip (across the seam too), and the
-  hardest frame is the calf's push-off, at 0.6.
+  hardest frame is the calf's push-off, at about 0.6. The feet land about
+  20 cm apart, centre to centre, and the arms hang out from the sides
+  enough that the hands clear the hips.

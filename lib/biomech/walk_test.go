@@ -43,7 +43,7 @@ var walkFeet = [8]walkFoot{
 // walkInset is how far (m) in from where it stands at rest each foot
 // is planted: nearer one line than the hips' width, as a walk with a
 // swing of the hips does.
-const walkInset = 0.045
+const walkInset = 0.067
 
 // walkHeight is the pelvis's height (m, from where it stands at rest)
 // at each step's contact, down, passing and up poses: lowest as the
@@ -118,7 +118,7 @@ func walk(t *testing.T, m *Model) *anim.Animation {
 			// The arms against the legs: the left forward as the right
 			// leg is.
 			sw := -math.Cos(float64(k2) / 8 * 2 * math.Pi)
-			m.lim.SetAngles(p, bone("upperarm01"+sides[side]), -48, 14*sw, 0)
+			m.lim.SetAngles(p, bone("upperarm01"+sides[side]), -36, 14*sw, 0)
 			m.lim.SetAngles(p, bone("lowerarm01"+sides[side]), -18+10*max(sw, 0), 0, 0)
 		}
 		// The chest level, turned a little against the pelvis, by the
