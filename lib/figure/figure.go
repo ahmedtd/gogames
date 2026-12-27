@@ -380,6 +380,10 @@ func (f *Figure) Joints() []mh.V3 { return f.joints }
 // Limits are the joints' limits, for posing.
 func (f *Figure) Limits() mh.Limits { return f.limits }
 
+// Ground is the height of the rest feet's soles in the model's frame:
+// what Step puts on the floor.
+func (f *Figure) Ground() float64 { return f.ground }
+
 // Height is the figure's stature, in meters.
 func (f *Figure) Height() float64 { return f.height }
 

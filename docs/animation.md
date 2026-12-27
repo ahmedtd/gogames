@@ -371,9 +371,9 @@ line: the body's offset and each bone's turn as a quaternion.
   modifier and the Strength alike), `SolveMotion` and `Interpolated`.
   The stock animations have bakes for the viewer's default woman
   (`TestStockBakes` checks they are fresh, and with BIOMECH_BAKE set
-  writes them). `games/figures` plays them: the default woman's figure
-  from the bakes, the others solving for their bodies in the
-  background.
+  writes them). `games/figures` plays them through its rigs
+  (docs/humanrig.md): the default woman's figure from the bakes, the
+  others solving for their bodies in the background.
 - [x] The powered ragdoll. `lib/figure`'s `Powered` (a figure's
   `Power`): the ragdoll in a `lib/physics` world of its own, on a floor,
   each joint's drive turning its part towards the playing pose (the
@@ -390,7 +390,7 @@ line: the body's offset and each bone's turn as a quaternion.
   stands 10 s at full strength, falls with the legs limp, raises an arm
   strong and can't at a twentieth of the strength. In `games/figures`,
   K (or `-limp T`) knocks the figures out, legs limp, the arms still
-  playing; K again stands them back up. No balance controller yet: a
+  holding the pose; K again stands them back up. No balance controller yet: a
   figure with weakened legs falls rather than hobbles.
 - [x] Loops that travel (format 6, bakes 2): `Animation.Travel`, the
   curves, the solve (a frame's neighbour across the seam a round on) and

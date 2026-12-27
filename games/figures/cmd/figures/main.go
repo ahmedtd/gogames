@@ -1,21 +1,26 @@
 // Command figures draws a few dressed MakeHuman figures on a floor with
 // lib/figure and lib/figurerender, outside the viewer: the start of a
-// game engine's figures (docs/figures.md). Each figure plays animations
-// from data/animations in turn, faded one into the next
-// (docs/animation.md): a bake of one where it fits the figure's body,
-// else the keys' interpolation while the animation is solved for the
-// body in the background, faded into when it is done. K knocks the
-// figures out: each goes over to its powered ragdoll (lib/figure's
-// Powered) with the legs limp, falling while the arms still play the
-// animation; K again stands them back up on it.
+// game engine's figures (docs/figures.md), and the testbed for
+// lib/humanrig (docs/humanrig.md). Each figure has a rig, which walks it
+// to its move target (the ball on the floor) and keeps it looking at its
+// focus (the ball in the air): it walks ahead, strafes or backs up by
+// where the focus is, from the stock gaits in data/animations. Each
+// motion plays as its bake where that fits the figure's body, else as
+// the keys' interpolation while it is solved for the body in the
+// background, faded into when it is done. K knocks the figures out: each
+// goes over to its powered ragdoll (lib/figure's Powered) with the legs
+// limp, falling while the arms still hold the pose; K again stands them
+// back up.
 //
 //	go run ./games/figures/cmd/figures [-render auto|ray|raster] [-nosolve] [-limp T]
 //
-// Drag with the left button to orbit, the wheel zooms, and WASD move the
+// Drag a ball over the floor with the left button, or a handle along its
+// axis; dragging elsewhere orbits. The wheel zooms, and WASD move the
 // camera's target over the floor. R toggles ray tracing, where the GPU
 // has ray queries. -capture renders a frame offscreen to a PNG, after
 // the solves and -time seconds of motion (the legs limp from -limp
-// seconds on, if given), and exits.
+// seconds on, if given), and exits; -move and -focus place the targets
+// for it.
 package main
 
 import (
@@ -30,6 +35,8 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -37,6 +44,7 @@ import (
 	"github.com/ahmedtd/gogames/lib/biomech"
 	"github.com/ahmedtd/gogames/lib/figure"
 	fr "github.com/ahmedtd/gogames/lib/figurerender"
+	"github.com/ahmedtd/gogames/lib/humanrig"
 	mh "github.com/ahmedtd/gogames/lib/makehuman"
 	"github.com/gogpu/gogpu"
 	"github.com/gogpu/gogpu/gpu/types"
@@ -55,6 +63,12 @@ func main() {
 	flag.StringVar(&o.capture, "capture", "", "render one frame offscreen to this PNG and exit")
 	flag.Float64Var(&o.time, "time", 3, "with -capture: seconds of motion before the frame")
 	flag.Float64Var(&o.limp, "limp", -1, "with -capture: knock the figures out (legs limp) after this many seconds")
+	flag.StringVar(&o.move, "move", "", "the figures' move targets, as x,z;x,z;... (an empty entry keeps the default)")
+	flag.StringVar(&o.focus, "focus", "", "the figures' focuses, as x,y,z;x,y,z;... (an empty entry keeps the default)")
+	flag.Float64Var(&o.camYaw, "yaw", 0, "the camera's yaw (radians; 0 looks along -z)")
+	flag.Float64Var(&o.camPitch, "pitch", 0.12, "the camera's pitch (radians, down)")
+	flag.Float64Var(&o.camDist, "dist", 5.2, "the camera's distance from its target")
+	flag.StringVar(&o.camAt, "at", "0,0.95,0", "the camera's target, as x,y,z")
 	flag.IntVar(&o.width, "width", 1280, "window or capture width")
 	flag.IntVar(&o.height, "height", 800, "window or capture height")
 	flag.Parse()
@@ -65,49 +79,56 @@ func main() {
 
 type options struct {
 	data, garments, anims, render, capture string
+	move, focus, camAt                     string
 	noSolve                                bool
 	time, limp                             float64
+	camYaw, camPitch, camDist              float64
 	width, height                          int
 }
 
-// cast are the figures: bodies, outfits, where they stand and the
-// animations they play in turn.
+// cast are the figures: bodies, outfits, where they stand, and where
+// their targets start: each sets out at once, one walking ahead, one
+// strafing and one backing up to keep her focus in view.
 var cast = []struct {
 	name     string
 	body     mh.Values
 	garments []string
 	x, z     float64
 	heading  float64 // radians about +y; 0 faces +z, the camera
-	plays    []string
+	move     [2]float64
+	focus    mh.V3
+	tint     [4]float32
 }{
 	{
 		name:     "dirndl",
 		body:     mh.Values{"macrodetails/Gender": 0},
 		garments: []string{"dirndltop", "pleatedskirt"},
-		x:        -1.1, z: 0, heading: 0.35,
-		plays: []string{"wave", "jump"},
+		x:        -1.1, z: -0.5, heading: 0.35,
+		move: [2]float64{-1.6, 2}, focus: mh.V3{-1.2, 1.4, 6},
+		tint: [4]float32{0.95, 0.35, 0.3, 1},
 	},
 	{
 		name: "bodice",
 		body: mh.Values{"macrodetails/Gender": 0, "macrodetails/Age": 0.75, "macrodetails-universal/Weight": 0.65,
 			"macrodetails/African": 0.8, "macrodetails/Caucasian": 0.1, "macrodetails/Asian": 0.1},
 		garments: []string{"lacedbodice", "skirt"},
-		x:        0, z: -0.5, heading: 0,
-		plays: []string{"jump", "wave"},
+		x:        1, z: -1, heading: 0,
+		move: [2]float64{-1, -1.2}, focus: mh.V3{0, 1.5, 4},
+		tint: [4]float32{0.95, 0.75, 0.25, 1},
 	},
 	{
 		name: "tubetop",
 		body: mh.Values{"macrodetails/Gender": 0, "macrodetails/Age": 0.42, "macrodetails-height/Height": 0.35,
 			"macrodetails/African": 0.1, "macrodetails/Caucasian": 0.1, "macrodetails/Asian": 0.8},
 		garments: []string{"bodypaint", "tubetop", "skirt"},
-		x:        1.1, z: 0, heading: -0.35,
-		plays: []string{"wave", "jump", "jump"},
+		x:        1.5, z: 1, heading: -0.35,
+		move: [2]float64{1.8, -2}, focus: mh.V3{1.2, 1.3, 4},
+		tint: [4]float32{0.3, 0.8, 0.85, 1},
 	},
 }
 
-// fadeSecs is how long one animation takes to fade into the next, or
-// the interpolation into its solve.
-const fadeSecs = 0.4
+// Target balls' sizes (m).
+const moveRadius, focusRadius = 0.09, 0.06
 
 func run(o options) error {
 	for _, d := range []struct {
@@ -133,7 +154,11 @@ func run(o options) error {
 		return err
 	}
 	log.Printf("assets loaded in %v", time.Since(start).Round(time.Millisecond))
-	g := &game{o: o, a: a, cam: camera{yaw: 0, pitch: 0.12, dist: 5.2, target: [3]float64{0, 0.95, 0}, fovY: 0.62}}
+	at, ok := entry(o.camAt, 0, 3)
+	if !ok {
+		return fmt.Errorf("-at %q: want x,y,z", o.camAt)
+	}
+	g := &game{o: o, a: a, cam: camera{yaw: o.camYaw, pitch: o.camPitch, dist: o.camDist, target: [3]float64(at), fovY: 0.62}}
 	if o.capture != "" {
 		return g.runHeadless()
 	}
@@ -161,6 +186,28 @@ func run(o options) error {
 		}
 	})
 	return app.Run()
+}
+
+// entry is the i'th of a list of points (x,y;x,y;... of n numbers each),
+// if it is there and not empty.
+func entry(list string, i, n int) ([]float64, bool) {
+	es := strings.Split(list, ";")
+	if list == "" || i >= len(es) || strings.TrimSpace(es[i]) == "" {
+		return nil, false
+	}
+	fs := strings.Split(es[i], ",")
+	if len(fs) != n {
+		log.Fatalf("%q: want %d numbers", es[i], n)
+	}
+	out := make([]float64, n)
+	for k, f := range fs {
+		v, err := strconv.ParseFloat(strings.TrimSpace(f), 64)
+		if err != nil {
+			log.Fatalf("%q: %v", es[i], err)
+		}
+		out[k] = v
+	}
+	return out, true
 }
 
 // dataDir finds data/name from the working directory up.
@@ -191,9 +238,13 @@ type game struct {
 	cam    camera
 	t      float64
 
+	targets []*target
+
 	last          time.Time
 	lastX, lastY  float32
 	dragging      bool
+	held          *grab // the target dragged, if one is
+	viewW, viewH  int   // the window, in the pointer's units
 	stepTime, avg time.Duration
 	frames        int
 	// solving is the solves waiting or running in the background, which
@@ -202,18 +253,16 @@ type game struct {
 	solveMu sync.Mutex
 }
 
-// actor is a figure and what it does.
+// actor is a figure and its rig, and the motions they play.
 type actor struct {
-	f       *figure.Figure
-	plays   []*play
-	next    int // the play to start when this one ends
-	p       figure.Player
-	x, z    float64
-	heading float64
+	f           *figure.Figure
+	rig         *humanrig.Rig
+	plays       []*play
+	move, focus *target
 	// pw is the actor's powered ragdoll while it is knocked out, driven
-	// towards the playing pose; g is the pose last shown.
-	pw *figure.Powered
-	g  []mh.Affine
+	// towards the pose the rig last gave (drive); g is the pose last shown.
+	pw       *figure.Powered
+	drive, g []mh.Affine
 }
 
 // knock knocks the actor out, its legs limp in its powered ragdoll, or
@@ -251,7 +300,8 @@ func (g *game) knock() {
 
 // play is an animation an actor plays, as a motion for its body.
 type play struct {
-	a *anim.Animation
+	name string
+	a    *anim.Animation
 	// motion is what plays: a bake, the solve, or until the solve is done
 	// the interpolation; solved is the solve once it is, to swap in.
 	motion *figure.Motion
@@ -290,20 +340,38 @@ func (g *game) setup(device *wgpu.Device, queue *wgpu.Queue, format gputypes.Tex
 		if err != nil {
 			return fmt.Errorf("%s: %w", c.name, err)
 		}
-		ac := &actor{f: f, x: c.x, z: c.z, heading: c.heading}
-		loaded := map[string]*play{}
-		for _, n := range c.plays {
-			pl := loaded[n]
-			if pl == nil {
-				if pl, err = g.load(f, filepath.Join(g.o.anims, n+anim.Ext)); err != nil {
-					return fmt.Errorf("%s: %w", c.name, err)
-				}
-				loaded[n] = pl
+		ac := &actor{f: f}
+		var ms humanrig.Motions
+		for _, n := range humanrig.MotionNames {
+			pl, err := g.load(f, filepath.Join(g.o.anims, n+anim.Ext))
+			if err != nil {
+				return fmt.Errorf("%s: %w", c.name, err)
 			}
+			pl.name = n
 			ac.plays = append(ac.plays, pl)
+			if err := ms.Set(n, pl.motion); err != nil {
+				return err
+			}
 		}
-		// Each starts at another place in its list.
-		ac.next = i % len(ac.plays)
+		body := humanrig.Body{Skeleton: f.Skeleton(), Joints: f.Joints(), Ground: f.Ground()}
+		if ac.rig, err = humanrig.New(body, ms, mh.V3{c.x, 0, c.z}, c.heading); err != nil {
+			return fmt.Errorf("%s: %w", c.name, err)
+		}
+		move, focus := mh.V3{c.move[0], 0, c.move[1]}, c.focus
+		if p, ok := entry(g.o.move, i, 2); ok {
+			move = mh.V3{p[0], 0, p[1]}
+		}
+		if p, ok := entry(g.o.focus, i, 3); ok {
+			focus = mh.V3{p[0], p[1], p[2]}
+		}
+		if ac.move, err = newTarget(r, c.name+" move", move, true, moveRadius, c.tint); err != nil {
+			return err
+		}
+		light := [4]float32{0.5 + 0.5*c.tint[0], 0.5 + 0.5*c.tint[1], 0.5 + 0.5*c.tint[2], 1}
+		if ac.focus, err = newTarget(r, c.name+" focus", focus, false, focusRadius, light); err != nil {
+			return err
+		}
+		g.targets = append(g.targets, ac.move, ac.focus)
 		g.actors = append(g.actors, ac)
 		log.Printf("%s made in %v", c.name, time.Since(start).Round(time.Millisecond))
 	}
@@ -349,10 +417,11 @@ func (g *game) load(f *figure.Figure, path string) (*play, error) {
 	return pl, nil
 }
 
-// step moves the actor's playback on dt seconds and poses it: a solve
-// finished swaps in, and the next animation fades in when one ends.
+// step moves the actor on dt seconds: a solve finished swaps into its
+// rig, which steers and poses it, unless it is knocked out, when its
+// ragdoll falls driven towards the pose it had.
 func (ac *actor) step(dt float64) {
-	for _, pl := range ac.plays { // a play listed twice swaps at the first
+	for _, pl := range ac.plays {
 		pl.mu.Lock()
 		m := pl.solved
 		pl.solved = nil
@@ -360,23 +429,22 @@ func (ac *actor) step(dt float64) {
 		if m == nil {
 			continue
 		}
-		if ac.p.Motion() == pl.motion {
-			ac.p.Swap(m, fadeSecs)
-		}
 		pl.motion = m
+		if err := ac.rig.SetMotion(pl.name, m); err != nil {
+			log.Print(err)
+		}
 	}
-	ac.p.Step(dt)
-	if ac.p.Done() {
-		ac.p.Play(ac.plays[ac.next].motion, fadeSecs)
-		ac.next = (ac.next + 1) % len(ac.plays)
-	}
-	pose, place := ac.p.Pose()
-	ac.g = ac.f.Posed(pose, place)
-	if ac.pw != nil {
-		ac.pw.Step(dt, ac.g)
+	if ac.pw == nil {
+		ac.rig.MoveTo(ac.move.p)
+		ac.rig.Focus(ac.focus.p)
+		pose, off := ac.rig.Step(dt)
+		ac.drive = ac.f.Posed(pose, off)
+		ac.g = ac.drive
+	} else {
+		ac.pw.Step(dt, ac.drive)
 		ac.g = ac.pw.Transforms()
 	}
-	ac.f.Step(dt, ac.g, mh.Affine{R: mh.AxisAngle(mh.V3{0, 1, 0}, ac.heading), T: mh.V3{ac.x, 0, ac.z}})
+	ac.f.Step(dt, ac.g, ac.rig.Place())
 }
 
 // step advances the figures by dt, each on its own goroutine, and
@@ -391,6 +459,11 @@ func (g *game) step(dt float64) error {
 	wg.Wait()
 	for _, ac := range g.actors {
 		if err := ac.f.Upload(); err != nil {
+			return err
+		}
+	}
+	for _, t := range g.targets {
+		if err := t.upload(g.r); err != nil {
 			return err
 		}
 	}
@@ -426,6 +499,7 @@ func (g *game) frame(app *gogpu.App, dc *gogpu.Context) error {
 	if w <= 16 || h <= 16 {
 		return nil
 	}
+	g.viewW, g.viewH = dc.Size()
 	g.input(app.Input(), dt)
 	if err := g.step(dt); err != nil {
 		return err
@@ -438,19 +512,31 @@ func (g *game) frame(app *gogpu.App, dc *gogpu.Context) error {
 	return g.draw(enc, dc.SurfaceView(), w, h)
 }
 
-// input orbits, zooms and moves the camera, and toggles ray tracing.
+// input drags the targets; orbits, zooms and moves the camera; knocks
+// the figures out; and toggles ray tracing.
 func (g *game) input(in *input.State, dt float64) {
 	ms, kb := in.Mouse(), in.Keyboard()
 	mx, my := ms.Position()
 	dx, dy := mx-g.lastX, my-g.lastY
 	g.lastX, g.lastY = mx, my
+	c := &g.cam
+	ray := func() (mh.V3, mh.V3) {
+		return c.ray(float64(mx), float64(my), float64(max(g.viewW, 1)), float64(max(g.viewH, 1)))
+	}
 	if ms.JustPressed(input.MouseButtonLeft) {
-		g.dragging = true
+		o, d := ray()
+		if h, ok := pick(g.targets, o, d); ok {
+			g.held = &h
+		} else {
+			g.dragging = true
+		}
 	}
 	if !ms.Pressed(input.MouseButtonLeft) {
-		g.dragging = false
+		g.dragging, g.held = false, nil
 	}
-	c := &g.cam
+	if g.held != nil {
+		g.held.drag(ray())
+	}
 	if g.dragging {
 		c.yaw -= float64(dx) * 0.008
 		c.pitch = min(max(c.pitch+float64(dy)*0.006, -0.2), 1.4)
