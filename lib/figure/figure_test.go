@@ -1,6 +1,8 @@
 package figure
 
 import (
+	"encoding/binary"
+	"fmt"
 	"math"
 	"path/filepath"
 	"sync"
@@ -127,6 +129,20 @@ func TestFigure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The drapes made on the GPU are as the CPU makes them.
+	for i, f := range figs {
+		for _, d := range f.drapes {
+			fine := d.rig.FineVerts(d.x, d.rest, nil)
+			fineN := d.rig.FineNormals(fine, nil)
+			want := DrapeVertices(nil, d.rig, fine, fineN, 0)
+			for _, m := range d.meshes {
+				compareVertices(t, fmt.Sprintf("figure %d drape", i), r, m, want)
+			}
+			for _, p := range d.parts {
+				compareVertices(t, fmt.Sprintf("figure %d drape part %s", i, p.dress.Kind), r, p.mesh, p.topo.Pack(p.dress.Place(fine, fineN), 0))
+			}
+		}
+	}
 	bg := img.RGBAAt(2, 2)
 	for i, f := range figs {
 		// The middle of each figure, its hips, on screen.
@@ -167,5 +183,43 @@ func BenchmarkStep(b *testing.B) {
 	b.ResetTimer()
 	for i := range b.N {
 		f.Step(1.0/60, g, yaw(0.01*float64(i), 0, 0))
+	}
+}
+
+// compareVertices checks mesh m's vertices on the GPU against want:
+// positions to a tenth of a millimetre, normals to a degree, but for a
+// few normals of slivers.
+func compareVertices(t *testing.T, what string, r *fr.Renderer, m *fr.Mesh, want []byte) {
+	t.Helper()
+	got, err := r.ReadVertices(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != len(want) {
+		t.Fatalf("%s: %d bytes of vertices, want %d", what, len(got), len(want))
+	}
+	fl := func(b []byte, i int) float64 {
+		return float64(math.Float32frombits(binary.LittleEndian.Uint32(b[4*i:])))
+	}
+	n := len(want) / fr.VertexStride
+	badN := 0
+	for v := range n {
+		for c := range 8 {
+			g, w := fl(got, 8*v+c), fl(want, 8*v+c)
+			tol := 1e-4
+			if c >= 3 && c < 6 {
+				tol = 0.02
+			}
+			if math.Abs(g-w) > tol {
+				if c >= 3 && c < 6 {
+					badN++
+					break
+				}
+				t.Fatalf("%s: vertex %d of %d, float %d: %g, want %g", what, v, n, c, g, w)
+			}
+		}
+	}
+	if badN > n/1000 {
+		t.Errorf("%s: %d of %d normals off", what, badN, n)
 	}
 }

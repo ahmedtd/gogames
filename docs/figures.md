@@ -69,6 +69,19 @@ sets the transforms, which pose the mesh at the next `Draw` in a compute
 pass before the frame (and before the ray tracer rebuilds its
 acceleration structures).
 
+A drape's fine mesh, its two faces, and the trims and stitches on it are
+made by a deformer (`AddDeformer`): a block of words holding fixed
+arrays and the particles, which the figure writes each frame (`Write`),
+and a chain of jobs the next `Draw` runs in a compute pass: a blend of
+the fine vertices from their particles (`FineVerts`), an emit of the
+fine mesh with its normals into each material's mesh, and for each part
+a place (`DressPart.Place`) and an emit. The CPU sends a drape's
+particles and their normals, a few thousand floats, instead of its
+meshes. A figure's step falls to about 1.6 ms, all of it the cloth's
+steps; frames match to a level of colour. Normals are taken about each
+polygon's first point: in f32, positions a metre out would swamp a
+thread's millimetres.
+
 ## Skinning on the GPU
 
 A figure's shape is fixed once it is made: the body, the garments' fit
@@ -99,8 +112,9 @@ Steps:
    buffer before the frame draws (and the ray tracer's acceleration
    structures are rebuilt from it).
 3. The drapes: their targets and the garment tops they hang from are
-   skinned too; the cloth stays on the CPU, and their fine meshes and
-   the parts placed on them might move to the GPU after.
+   skinned on the CPU (a few hundred points), and the cloth stays on the
+   CPU. The fine mesh and the parts placed on it are made on the GPU
+   from the particles (figurerender's deformers, below).
 
 ## The program: `games/figures/cmd/figures`
 
@@ -117,4 +131,4 @@ motion.
 - [x] `games/figures` (`games/figures/cmd/figures`)
 - [x] Skinning at rest, on the CPU
 - [x] Skinning on the GPU
-- [ ] Drapes' targets skinned
+- [x] Drapes' fine meshes and parts on the GPU

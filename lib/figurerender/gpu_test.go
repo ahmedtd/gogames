@@ -1,7 +1,6 @@
 package figurerender
 
 import (
-	"context"
 	"encoding/binary"
 	"image"
 	"image/color"
@@ -328,33 +327,10 @@ func writePNG(t *testing.T, name string, img image.Image) {
 // readVertices reads mesh m's vertices back from the GPU.
 func readVertices(t *testing.T, r *Renderer, m *Mesh) []float32 {
 	t.Helper()
-	size := m.nverts * VertexStride
-	buf, err := r.device.CreateBuffer(&wgpu.BufferDescriptor{Label: "vertex readback", Size: size, Usage: wgpu.BufferUsageMapRead | wgpu.BufferUsageCopyDst})
+	b, err := r.ReadVertices(m)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer buf.Release()
-	enc, err := r.device.CreateCommandEncoder(&wgpu.CommandEncoderDescriptor{Label: "vertex readback"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	enc.CopyBufferToBuffer(r.vertices.buf, m.firstVertex*VertexStride, buf, 0, size)
-	cmd, err := enc.Finish()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := r.queue.Submit(cmd); err != nil {
-		t.Fatal(err)
-	}
-	if err := buf.Map(context.Background(), wgpu.MapModeRead, 0, size); err != nil {
-		t.Fatal(err)
-	}
-	defer buf.Unmap()
-	mr, err := buf.MappedRange(0, size)
-	if err != nil {
-		t.Fatal(err)
-	}
-	b := mr.Bytes()
 	out := make([]float32, len(b)/4)
 	for i := range out {
 		out[i] = math.Float32frombits(binary.LittleEndian.Uint32(b[4*i:]))

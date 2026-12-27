@@ -122,13 +122,13 @@ type drape struct {
 	// c is the simulated cloth, or nil for a skin-bound drape.
 	c *cloth.Cloth
 	// x are the particles as drawn; tg their targets.
-	x, tg       []mh.V3
-	fine, fineN []mh.V3
+	x, tg []mh.V3
 	// meshes draw the fine mesh, one for each of its materials; parts
-	// the panel's stitches, trims and decorations on it.
+	// the panel's stitches, trims and decorations on it. gpu makes them
+	// from x.
 	meshes []*fr.Mesh
 	parts  []*part
-	v      []byte
+	gpu    *gpuDrape
 }
 
 // New makes a figure from s and adds its meshes to r. It morphs the
@@ -311,6 +311,10 @@ func (f *Figure) addDrapes(g *garment, gi int) error {
 			}
 			d.parts = append(d.parts, pt)
 		}
+		var err error
+		if d.gpu, err = newGPUDrape(f.r, d); err != nil {
+			return err
+		}
 		f.drapes = append(f.drapes, d)
 	}
 	return nil
@@ -482,12 +486,6 @@ func (f *Figure) stepDrapes(dt float64, xf []mh.Affine) {
 				d.x[k] = mh.V3(p)
 			}
 		}
-		d.fine = d.rig.FineVerts(d.x, d.rest, d.fine)
-		d.fineN = d.rig.FineNormals(d.fine, d.fineN)
-		d.v = DrapeVertices(d.v, d.rig, d.fine, d.fineN, 0)
-		for _, p := range d.parts {
-			p.v = p.topo.PackInto(p.v, p.dress.Place(d.fine, d.fineN), 0)
-		}
 	}
 }
 
@@ -509,17 +507,11 @@ func (f *Figure) colliders(xf []mh.Affine) cloth.Colliders {
 // the soft tissue's swing: for attaching things to the figure.
 func (f *Figure) BoneTransforms() []mh.Affine { return f.xf }
 
-// Upload writes the last Step's vertices into the meshes and shows them.
-// Call it on the renderer's goroutine.
+// Upload sends the last Step's bone transforms and drape particles to
+// the renderer, which makes the meshes from them at the next Draw, and
+// shows the meshes. Call it on the renderer's goroutine.
 func (f *Figure) Upload() error {
 	if !f.stepped {
-		return nil
-	}
-	up := func(m *fr.Mesh, v []byte) error {
-		if err := f.r.UploadVertices(m, v); err != nil {
-			return err
-		}
-		m.Visible = true
 		return nil
 	}
 	if err := f.r.SetBones(f.bones, f.boneXF); err != nil {
@@ -535,15 +527,14 @@ func (f *Figure) Upload() error {
 		}
 	}
 	for _, d := range f.drapes {
+		if err := d.gpu.write(f.r, d.rig, d.x); err != nil {
+			return err
+		}
 		for _, m := range d.meshes {
-			if err := up(m, d.v); err != nil {
-				return err
-			}
+			m.Visible = true
 		}
 		for _, p := range d.parts {
-			if err := up(p.mesh, p.v); err != nil {
-				return err
-			}
+			p.mesh.Visible = true
 		}
 	}
 	return nil
@@ -569,6 +560,9 @@ func (f *Figure) Remove() {
 		}
 		for _, p := range d.parts {
 			rm(p.mesh)
+		}
+		if d.gpu != nil {
+			f.r.RemoveDeformer(d.gpu.d)
 		}
 	}
 	if f.bones != nil {

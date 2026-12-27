@@ -1107,6 +1107,16 @@ func (r *DrapeRig) FineVerts(x []mh.V3, rest *DrapeRest, out []mh.V3) []mh.V3 {
 	return out
 }
 
+// FineTaps are the particles FineVerts blends each fine vertex from:
+// vertex i's are k[start[i]:start[i+1]], weighted by w, as a compressed
+// list.
+func (r *DrapeRig) FineTaps() (start, k []int32, w []float64) {
+	if r.fineTaps == nil {
+		r.cacheTaps()
+	}
+	return r.fineTaps.start, r.fineTaps.k, r.fineTaps.w
+}
+
 // FineNormals are the fine mesh's vertex normals at verts, into out
 // (made if nil); a closed rig's seam is smooth.
 func (r *DrapeRig) FineNormals(verts, out []mh.V3) []mh.V3 {

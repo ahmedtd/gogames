@@ -64,8 +64,10 @@ type Renderer struct {
 	rt        *rayTracer
 	rayTraced bool
 
-	// skin poses skinned meshes (SetSkin).
-	skin *skinner
+	// skin poses skinned meshes (SetSkin); deform runs deformers
+	// (AddDeformer).
+	skin   *skinner
+	deform *deformerKit
 
 	frames int // drawn, for RemoveMesh
 	dead   []retired
@@ -265,6 +267,9 @@ func New(device *wgpu.Device, queue *wgpu.Queue, format gputypes.TextureFormat, 
 		}
 	}
 	if r.skin, err = newSkinner(r); err != nil {
+		return nil, err
+	}
+	if r.deform, err = newDeformerKit(r); err != nil {
 		return nil, err
 	}
 	return r, nil
@@ -494,6 +499,9 @@ func (r *Renderer) Draw(enc *wgpu.CommandEncoder, target *wgpu.TextureView, fbW,
 		return err
 	}
 	if err := r.pose(enc); err != nil {
+		return err
+	}
+	if err := r.runDeformers(enc); err != nil {
 		return err
 	}
 	if err := r.queue.WriteBuffer(r.uniforms, 0, view.uniforms(vp.W/vp.H, !r.srgb)); err != nil {

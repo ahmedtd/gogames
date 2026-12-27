@@ -1,0 +1,200 @@
+// Deformers: meshes made on the GPU each frame from a few points the CPU
+// sends (a cloth's particles), by a chain of jobs over a block of words
+// (u32, or f32 by bitcast) in the deform buffer:
+//
+//   blend: points from weighted taps of the source points, lifted along
+//          their tapped normals;
+//   place: points on a mesh, as clothing.DressPart.Place puts them;
+//   emit:  a mesh's vertices into the shared vertex buffer, with normals
+//          from its polygons (Newell's), one-sided or two (an inner face
+//          a little inside, facing in).
+//
+// A point or normal is 3 f32 words. NONE marks an absent array.
+
+const NONE: u32 = 0xffffffffu;
+
+struct Job {
+    count: u32,
+    out_first: u32, // emit: the first vertex written
+    a0: u32, a1: u32, a2: u32, a3: u32,
+    a4: u32, a5: u32, a6: u32, a7: u32,
+    a8: u32, a9: u32, a10: u32, a11: u32,
+    _pad0: u32, _pad1: u32,
+}
+
+@group(0) @binding(0) var<storage, read_write> words: array<u32>;
+@group(0) @binding(1) var<storage, read_write> vertices: array<f32>;
+@group(1) @binding(0) var<uniform> job: Job;
+
+fn f(at: u32) -> f32 {
+    return bitcast<f32>(words[at]);
+}
+
+fn v3(at: u32, i: u32) -> vec3<f32> {
+    let s = at + 3u * i;
+    return vec3<f32>(f(s), f(s + 1u), f(s + 2u));
+}
+
+fn put3(at: u32, i: u32, v: vec3<f32>) {
+    let s = at + 3u * i;
+    words[s] = bitcast<u32>(v.x);
+    words[s + 1u] = bitcast<u32>(v.y);
+    words[s + 2u] = bitcast<u32>(v.z);
+}
+
+fn unit(v: vec3<f32>) -> vec3<f32> {
+    let l = length(v);
+    if (l > 0.0) {
+        return v / l;
+    }
+    return v;
+}
+
+// blend: a0 tap starts (count + 1), a1 tap points, a2 tap weights, a3
+// lifts (or NONE), a4 source points, a5 source normals, a6 out points.
+@compute @workgroup_size(64)
+fn blend(@builtin(global_invocation_id) id: vec3<u32>) {
+    let i = id.x;
+    if (i >= job.count) {
+        return;
+    }
+    let lo = words[job.a0 + i];
+    let hi = words[job.a0 + i + 1u];
+    var p = vec3<f32>(0.0);
+    for (var j = lo; j < hi; j = j + 1u) {
+        p = p + v3(job.a4, words[job.a1 + j]) * f(job.a2 + j);
+    }
+    if (job.a3 != NONE) {
+        let l = f(job.a3 + i);
+        if (l != 0.0) {
+            var n = vec3<f32>(0.0);
+            for (var j = lo; j < hi; j = j + 1u) {
+                n = n + v3(job.a5, words[job.a1 + j]) * f(job.a2 + j);
+            }
+            let ln = length(n);
+            if (ln > 0.0) {
+                p = p + n * (l / ln);
+            }
+        }
+    }
+    put3(job.a6, i, p);
+}
+
+// place: a0 points (POINT_WORDS each: V[3], W[3], V2[3], W2[3], Lift,
+// Off[2], Frame[2], Frame2[2], Mix), a1 mesh points, a2 mesh normals, a3
+// out points.
+const POINT_WORDS: u32 = 20u;
+
+@compute @workgroup_size(64)
+fn place(@builtin(global_invocation_id) id: vec3<u32>) {
+    let i = id.x;
+    if (i >= job.count) {
+        return;
+    }
+    let q = job.a0 + i * POINT_WORDS;
+    var x = vec3<f32>(0.0);
+    var n = vec3<f32>(0.0);
+    for (var k = 0u; k < 3u; k = k + 1u) {
+        let w = f(q + 3u + k);
+        if (w != 0.0) {
+            let v = words[q + k];
+            x = x + v3(job.a1, v) * w;
+            n = n + v3(job.a2, v) * w;
+        }
+        let w2 = f(q + 9u + k);
+        if (w2 != 0.0) {
+            let v = words[q + 6u + k];
+            x = x + v3(job.a1, v) * w2;
+            n = n + v3(job.a2, v) * w2;
+        }
+    }
+    let fr0 = words[q + 15u];
+    let fr1 = words[q + 16u];
+    let mix_ = f(q + 19u);
+    if (fr0 != fr1) {
+        // A frame's vertices are spread along a hem: their normals are
+        // steadier than those of the slivers a cut leaves on it, but
+        // tilted where it curves, so the two are averaged.
+        var fn_ = v3(job.a2, fr0) + v3(job.a2, fr1);
+        if (mix_ > 0.0) {
+            let f2 = v3(job.a2, words[q + 17u]) + v3(job.a2, words[q + 18u]);
+            fn_ = fn_ * (1.0 - mix_) + f2 * mix_;
+        }
+        n = unit(n) + unit(fn_);
+    }
+    n = unit(n);
+    x = x + n * f(q + 12u);
+    let off = vec2<f32>(f(q + 13u), f(q + 14u));
+    if (off.x != 0.0 || off.y != 0.0) {
+        var e1 = v3(job.a1, words[q + 1u]) - v3(job.a1, words[q]);
+        if (fr0 != fr1) {
+            e1 = v3(job.a1, fr1) - v3(job.a1, fr0);
+        }
+        e1 = unit(e1 - n * dot(e1, n));
+        if (mix_ > 0.0) {
+            var g = v3(job.a1, words[q + 18u]) - v3(job.a1, words[q + 17u]);
+            g = unit(g - n * dot(g, n));
+            e1 = unit(e1 * (1.0 - mix_) + g * mix_);
+        }
+        let e2 = cross(n, e1);
+        x = x + e1 * off.x + e2 * off.y;
+    }
+    put3(job.a3, i, x);
+}
+
+// emit: count vertices; a0 points, a1 polygon starts by point (CSR over
+// a2), a2 polygons, a3 polygon vertex starts (CSR over a4), a4 polygon
+// vertices, a5 each vertex's point (or NONE: vertex i is point i), a6
+// UVs (2 f32 a vertex), a7 sides (1 or 2), a8 the inner face's depth
+// (f32), a9 out normals by point (or NONE).
+@compute @workgroup_size(64)
+fn emit(@builtin(global_invocation_id) id: vec3<u32>) {
+    let i = id.x;
+    if (i >= job.count) {
+        return;
+    }
+    var pi = i;
+    if (job.a5 != NONE) {
+        pi = words[job.a5 + i];
+    }
+    var n = vec3<f32>(0.0);
+    for (var j = words[job.a1 + pi]; j < words[job.a1 + pi + 1u]; j = j + 1u) {
+        let poly = words[job.a2 + j];
+        let lo = words[job.a3 + poly];
+        let hi = words[job.a3 + poly + 1u];
+        // Newell's method: the area vector of a polygon, planar or not,
+        // about its first point (in f32, absolute positions a metre out
+        // would swamp a thread's millimetres).
+        let o = v3(job.a0, words[job.a4 + lo]);
+        for (var k = lo + 1u; k + 1u < hi; k = k + 1u) {
+            n = n + cross(v3(job.a0, words[job.a4 + k]) - o, v3(job.a0, words[job.a4 + k + 1u]) - o);
+        }
+    }
+    n = unit(n);
+    let p = v3(job.a0, pi);
+    if (job.a9 != NONE) {
+        put3(job.a9, pi, n);
+    }
+    let uv = vec2<f32>(f(job.a6 + 2u * i), f(job.a6 + 2u * i + 1u));
+    var o = (job.out_first + i) * 8u;
+    vertices[o] = p.x;
+    vertices[o + 1u] = p.y;
+    vertices[o + 2u] = p.z;
+    vertices[o + 3u] = n.x;
+    vertices[o + 4u] = n.y;
+    vertices[o + 5u] = n.z;
+    vertices[o + 6u] = uv.x;
+    vertices[o + 7u] = uv.y;
+    if (job.a7 == 2u) {
+        let q = p - n * bitcast<f32>(job.a8);
+        o = (job.out_first + job.count + i) * 8u;
+        vertices[o] = q.x;
+        vertices[o + 1u] = q.y;
+        vertices[o + 2u] = q.z;
+        vertices[o + 3u] = -n.x;
+        vertices[o + 4u] = -n.y;
+        vertices[o + 5u] = -n.z;
+        vertices[o + 6u] = uv.x;
+        vertices[o + 7u] = uv.y;
+    }
+}
