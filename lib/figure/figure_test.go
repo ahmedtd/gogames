@@ -95,6 +95,7 @@ func TestFigure(t *testing.T) {
 		}
 	}
 	for i, f := range figs {
+		f.skinS.pose(f.xf) // as the GPU poses it
 		lo, x := math.Inf(1), 0.0
 		for _, p := range f.skinS.posed {
 			lo = min(lo, p[1])

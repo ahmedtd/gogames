@@ -48,14 +48,24 @@ func (s *skinned) pose(xf []mh.Affine) {
 	}
 }
 
-// pack packs the last pose as topo's GPU vertices, reusing out's
-// storage.
-func (s *skinned) pack(out []byte) []byte {
+// restVertices are the GPU vertices at rest, for figurerender.SetSkin.
+func (s *skinned) restVertices() []byte {
 	t := s.topo
-	out = slices.Grow(out[:0], len(t.Src)*fr.VertexStride)
+	out := make([]byte, 0, len(t.Src)*fr.VertexStride)
 	for gi, i := range t.Src {
-		v, n := s.posed[i], s.posedN[i]
+		v, n := s.pos[i], s.normal[i]
 		out = putFloats(out, v[0], v[1], v[2], n[0], n[1], n[2], float64(t.UVs[gi][0]), float64(t.UVs[gi][1]))
+	}
+	return out
+}
+
+// gpuInfluences are the GPU vertices' influences, for SetSkin.
+func (s *skinned) gpuInfluences() []fr.Influence {
+	out := make([]fr.Influence, len(s.topo.Src)*fr.MaxInfluences)
+	for gi, i := range s.topo.Src {
+		for k, in := range s.inf[i] {
+			out[gi*fr.MaxInfluences+k] = fr.Influence{Bone: uint32(in.Bone), Weight: float32(in.Weight)}
+		}
 	}
 	return out
 }
@@ -81,7 +91,8 @@ func (t *Topology) normals(verts []mh.V3) []mh.V3 {
 }
 
 // blend merges influence lists, each scaled by its weight, into one
-// normalized list. With none, it is fallback's, all of it.
+// normalized list of the strongest, at most fr.MaxInfluences. With none,
+// it is fallback's, all of it.
 func blend(lists [][]mh.Influence, weights []float64, fallback int) []mh.Influence {
 	var out []mh.Influence
 	for k, l := range lists {
@@ -98,6 +109,17 @@ func blend(lists [][]mh.Influence, weights []float64, fallback int) []mh.Influen
 			out[j].Weight += w * in.Weight
 		}
 	}
+	// The strongest, as many as the GPU takes.
+	slices.SortStableFunc(out, func(a, b mh.Influence) int {
+		switch {
+		case a.Weight > b.Weight:
+			return -1
+		case a.Weight < b.Weight:
+			return 1
+		}
+		return 0
+	})
+	out = out[:min(len(out), fr.MaxInfluences)]
 	var sum float64
 	for _, in := range out {
 		sum += in.Weight

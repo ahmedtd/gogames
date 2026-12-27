@@ -54,7 +54,7 @@ func TestViewProj(t *testing.T) {
 
 // TestShaders: the joined shaders compile (to SPIR-V, as for Vulkan).
 func TestShaders(t *testing.T) {
-	for name, src := range map[string]string{"raster": rasterWGSL, "ray": rayWGSL} {
+	for name, src := range map[string]string{"raster": rasterWGSL, "ray": rayWGSL, "skin": skinWGSL} {
 		// SPIR-V 1.4 and the ray query capability, as Vulkan ray queries need.
 		o := naga.CompileOptions{Capabilities: valid.CapRayQuery}
 		o.SPIRV.Version = spirv.Version1_4

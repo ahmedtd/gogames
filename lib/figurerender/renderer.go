@@ -1,8 +1,9 @@
 // Package figurerender draws bodies and their outfits: meshes of 32-byte
 // vertices in the materials of Material (skin, cloth, leather, lace,
 // metal, sheer layers, body paint), lit by a key and a fill light and a
-// sky. The meshes are deformed on the CPU and uploaded each frame. See
-// docs/raytracing.md for the ray-traced backend to come.
+// sky. Meshes are deformed on the CPU and uploaded, or skinned on the GPU
+// by bones (SetSkin). docs/raytracing.md describes the ray-traced
+// backend.
 package figurerender
 
 import (
@@ -63,6 +64,9 @@ type Renderer struct {
 	rt        *rayTracer
 	rayTraced bool
 
+	// skin poses skinned meshes (SetSkin).
+	skin *skinner
+
 	frames int // drawn, for RemoveMesh
 	dead   []retired
 }
@@ -98,6 +102,14 @@ type Mesh struct {
 	blas      *wgpu.Blas
 	blasDirty bool
 	mask      uint8 // the kind of surface, to rays (rayMask)
+
+	// A skinned mesh's bones, rest vertices' and influences' places, and
+	// skinning job.
+	skinned             bool
+	bones               *Bones
+	restFirst, infFirst uint64
+	jobBuf              *wgpu.Buffer
+	jobBG               *wgpu.BindGroup
 }
 
 // meshRecordSize is the size of the shaders' MeshRecord: the material,
@@ -252,6 +264,9 @@ func New(device *wgpu.Device, queue *wgpu.Queue, format gputypes.TextureFormat, 
 			return nil, err
 		}
 	}
+	if r.skin, err = newSkinner(r); err != nil {
+		return nil, err
+	}
 	return r, nil
 }
 
@@ -392,6 +407,7 @@ func (r *Renderer) free(m *Mesh) {
 	if m.blas != nil {
 		m.blas.Release()
 	}
+	r.freeSkin(m)
 }
 
 // retire runs release a few frames from now, once the GPU is surely done
@@ -475,6 +491,9 @@ func (r *Renderer) ensureDepth(w, h uint32) error {
 // Draw clears the whole framebuffer and draws the meshes into vp.
 func (r *Renderer) Draw(enc *wgpu.CommandEncoder, target *wgpu.TextureView, fbW, fbH int, vp Viewport, view *View) error {
 	if err := r.ensureDepth(uint32(fbW), uint32(fbH)); err != nil {
+		return err
+	}
+	if err := r.pose(enc); err != nil {
 		return err
 	}
 	if err := r.queue.WriteBuffer(r.uniforms, 0, view.uniforms(vp.W/vp.H, !r.srgb)); err != nil {

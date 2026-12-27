@@ -58,6 +58,16 @@ no one part dominates, so the next big saving is skinning on the GPU.
 Baked at rest (below), the step takes about 6.3 ms: skinning is 56% of
 it and the drapes 40%. Frames are the same but for the skirts' swing,
 which the cloth simulation amplifies from tiny differences at the waist.
+Skinned on the GPU, the step takes about 2.8 ms, all of it the drapes
+(the cloth's steps, the fine mesh and its packing), and frames match the
+CPU's to a level of colour.
+
+`figurerender` skins on the GPU: `AddBones` makes a set of bone
+transforms, `SetSkin` gives a mesh its rest vertices and influences (at
+most `MaxInfluences`, eight) and the bones it follows, and `SetBones`
+sets the transforms, which pose the mesh at the next `Draw` in a compute
+pass before the frame (and before the ray tracer rebuilds its
+acceleration structures).
 
 ## Skinning on the GPU
 
@@ -106,5 +116,5 @@ motion.
 - [x] `lib/figure`, and the viewer on it
 - [x] `games/figures` (`games/figures/cmd/figures`)
 - [x] Skinning at rest, on the CPU
-- [ ] Skinning on the GPU
+- [x] Skinning on the GPU
 - [ ] Drapes' targets skinned

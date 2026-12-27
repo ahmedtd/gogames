@@ -1,6 +1,7 @@
 package figurerender
 
 import (
+	"context"
 	"encoding/binary"
 	"image"
 	"image/color"
@@ -321,5 +322,163 @@ func writePNG(t *testing.T, name string, img image.Image) {
 	defer f.Close()
 	if err := png.Encode(f, img); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// readVertices reads mesh m's vertices back from the GPU.
+func readVertices(t *testing.T, r *Renderer, m *Mesh) []float32 {
+	t.Helper()
+	size := m.nverts * VertexStride
+	buf, err := r.device.CreateBuffer(&wgpu.BufferDescriptor{Label: "vertex readback", Size: size, Usage: wgpu.BufferUsageMapRead | wgpu.BufferUsageCopyDst})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer buf.Release()
+	enc, err := r.device.CreateCommandEncoder(&wgpu.CommandEncoderDescriptor{Label: "vertex readback"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	enc.CopyBufferToBuffer(r.vertices.buf, m.firstVertex*VertexStride, buf, 0, size)
+	cmd, err := enc.Finish()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.queue.Submit(cmd); err != nil {
+		t.Fatal(err)
+	}
+	if err := buf.Map(context.Background(), wgpu.MapModeRead, 0, size); err != nil {
+		t.Fatal(err)
+	}
+	defer buf.Unmap()
+	mr, err := buf.MappedRange(0, size)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := mr.Bytes()
+	out := make([]float32, len(b)/4)
+	for i := range out {
+		out[i] = math.Float32frombits(binary.LittleEndian.Uint32(b[4*i:]))
+	}
+	return out
+}
+
+// TestSkin skins a quad by two bones on the GPU, checks its vertices
+// against the same skinning on the CPU, and draws it, rastered and
+// traced, as a quad uploaded posed is drawn.
+func TestSkin(t *testing.T) {
+	device := testDevice(t)
+	r, err := New(device, device.Queue(), gputypes.TextureFormatRGBA8Unorm, Options{TextureSize: 16})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mat := Material{Tint: [4]float32{0.8, 0.5, 0.3, 1}, Wrap: 0.2, Spec: 0.3, Shininess: 20}
+	m, err := r.AddMesh("skinned", 4, quadIndices, mat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bones, err := r.AddBones(3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The bottom two vertices follow bone 1; the top two are half bone 1,
+	// half bone 2.
+	inf := make([]Influence, 4*MaxInfluences)
+	for v := range 4 {
+		inf[v*MaxInfluences] = Influence{Bone: 1, Weight: 1}
+		if v >= 2 {
+			inf[v*MaxInfluences] = Influence{Bone: 1, Weight: 0.5}
+			inf[v*MaxInfluences+3] = Influence{Bone: 2, Weight: 0.5}
+		}
+	}
+	rest := quad(0)
+	if err := r.SetSkin(m, bones, rest, inf); err != nil {
+		t.Fatal(err)
+	}
+	c, s := float32(math.Cos(0.6)), float32(math.Sin(0.6))
+	xf := []BoneTransform{
+		{1, 0, 0, 9, 0, 1, 0, 9, 0, 0, 1, 9}, // unused
+		{1, 0, 0, 0.1, 0, 1, 0, -0.2, 0, 0, 1, 0},
+		{c, 0, s, 0, 0, 1, 0, 0.3, -s, 0, c, 0}, // turned about y
+	}
+	if err := r.SetBones(bones, xf); err != nil {
+		t.Fatal(err)
+	}
+	// The same on the CPU.
+	var want []byte
+	for v := range 4 {
+		var t3 [12]float32
+		for k := range MaxInfluences {
+			in := inf[v*MaxInfluences+k]
+			for j := range t3 {
+				t3[j] += xf[in.Bone][j] * in.Weight
+			}
+		}
+		f := func(i int) float32 {
+			return math.Float32frombits(binary.LittleEndian.Uint32(rest[v*VertexStride+4*i:]))
+		}
+		p, n := [3]float32{f(0), f(1), f(2)}, [3]float32{f(3), f(4), f(5)}
+		var q, nn [3]float32
+		for row := range 3 {
+			q[row] = t3[4*row]*p[0] + t3[4*row+1]*p[1] + t3[4*row+2]*p[2] + t3[4*row+3]
+			nn[row] = t3[4*row]*n[0] + t3[4*row+1]*n[1] + t3[4*row+2]*n[2]
+		}
+		l := float32(math.Sqrt(float64(nn[0]*nn[0] + nn[1]*nn[1] + nn[2]*nn[2])))
+		for _, x := range []float32{q[0], q[1], q[2], nn[0] / l, nn[1] / l, nn[2] / l, f(6), f(7)} {
+			want = binary.LittleEndian.AppendUint32(want, math.Float32bits(x))
+		}
+	}
+	posed, err := r.AddMesh("uploaded", 4, quadIndices, mat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.UploadVertices(posed, want); err != nil {
+		t.Fatal(err)
+	}
+	view := View{Eye: [3]float64{0, 0, 4}, Right: [3]float64{1, 0, 0}, Up: [3]float64{0, 1, 0}, Back: [3]float64{0, 0, 1},
+		FovY: 0.8, Key: [3]float64{-0.3, 0.5, 0.8}, Fill: [3]float64{0.5, 0, 0.8}}
+	draw := func() *image.RGBA {
+		img, err := r.Capture(64, 64, func(enc *wgpu.CommandEncoder, target *wgpu.TextureView) error {
+			return r.Draw(enc, target, 64, 64, Viewport{W: 64, H: 64}, &view)
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return img
+	}
+	posed.Visible = false
+	modes := []bool{false}
+	if r.CanRayTrace() {
+		modes = append(modes, true)
+	}
+	for _, traced := range modes {
+		if err := r.SetRayTraced(traced); err != nil {
+			t.Fatal(err)
+		}
+		bones.dirty = true // pose again, in this mode's frame
+		m.Visible, posed.Visible = true, false
+		got := draw()
+		m.Visible, posed.Visible = false, true
+		ref := draw()
+		if !slices.Equal(got.Pix, ref.Pix) {
+			t.Errorf("traced %v: the skinned quad draws unlike the uploaded one", traced)
+		}
+		if c := got.RGBAAt(32, 32); c.R < 60 {
+			t.Errorf("traced %v: centre %v, not the quad", traced, c)
+		}
+	}
+	gotV, wantV := readVertices(t, r, m), readVertices(t, r, posed)
+	for i := range wantV {
+		if d := gotV[i] - wantV[i]; d > 1e-5 || d < -1e-5 {
+			t.Fatalf("vertex %d float %d: %g, want %g", i/8, i%8, gotV[i], wantV[i])
+		}
+	}
+	// New bones pose it again.
+	xf[1][3] = 0.5
+	if err := r.SetBones(bones, xf); err != nil {
+		t.Fatal(err)
+	}
+	draw()
+	if got := readVertices(t, r, m); math.Abs(float64(got[0]-(-1+0.5))) > 1e-5 {
+		t.Errorf("moved: x %g, want -0.5", got[0])
 	}
 }

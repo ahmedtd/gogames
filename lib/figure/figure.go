@@ -56,8 +56,12 @@ type Figure struct {
 
 	skin, eyes  *fr.Mesh
 	skinS, eyeS *skinned // baked at rest
-	garments    []*garment
-	drapes      []*drape
+	// bones are the skeleton's transforms on the GPU, which skin the
+	// baked meshes; boneXF the last step's, for Upload.
+	bones    *fr.Bones
+	boneXF   []fr.BoneTransform
+	garments []*garment
+	drapes   []*drape
 
 	tissue *jiggle.Sim
 	// rd is a ragdoll of the body, for its capsules, and soft the spheres
@@ -68,10 +72,9 @@ type Figure struct {
 	acc  float64
 	jump bool
 
-	// The last step's vertices, for Upload.
-	skinV, eyeV []byte
-	stepped     bool
-	xf          []mh.Affine
+	// stepped is set once Step has posed the figure, for Upload.
+	stepped bool
+	xf      []mh.Affine
 }
 
 // garment is one worn garment, conformed to the skin and dressed.
@@ -156,6 +159,9 @@ func New(r *fr.Renderer, a *Assets, name string, s Spec) (_ *Figure, err error) 
 	sk := m.Skeleton
 	f.joints = sk.JointPositions(f.rest)
 	f.limits = sk.Limits(f.joints)
+	if f.bones, err = r.AddBones(len(sk.Bones)); err != nil {
+		return nil, err
+	}
 	f.restSkin = f.rest[:m.BodyVerts]
 	if a.Skin != nil {
 		f.restSkin = a.Skin.Fit(f.rest)
@@ -210,6 +216,9 @@ func New(r *fr.Renderer, a *Assets, name string, s Spec) (_ *Figure, err error) 
 				return nil, err
 			}
 			pt.bake(verts, normals, inf, f.root())
+			if err := f.attach(pt.mesh, pt.s); err != nil {
+				return nil, err
+			}
 			g.parts = append(g.parts, pt)
 		}
 		f.garments = append(f.garments, g)
@@ -244,6 +253,9 @@ func New(r *fr.Renderer, a *Assets, name string, s Spec) (_ *Figure, err error) 
 		return nil, err
 	}
 	f.skin.Visible = false
+	if err := f.attach(f.skin, f.skinS); err != nil {
+		return nil, err
+	}
 	if a.Eyes != nil {
 		mat := EyeMaterial
 		mat.Texture = a.EyeTexture
@@ -251,6 +263,9 @@ func New(r *fr.Renderer, a *Assets, name string, s Spec) (_ *Figure, err error) 
 			return nil, err
 		}
 		f.eyes.Visible = false
+		if err := f.attach(f.eyes, f.eyeS); err != nil {
+			return nil, err
+		}
 	}
 
 	f.tissue = jiggle.New(sk, f.joints, jiggle.Bones(sk, a.Mods.Macro(s.Body)))
@@ -299,6 +314,11 @@ func (f *Figure) addDrapes(g *garment, gi int) error {
 		f.drapes = append(f.drapes, d)
 	}
 	return nil
+}
+
+// attach makes mesh m, baked as s, follow the figure's bones.
+func (f *Figure) attach(m *fr.Mesh, s *skinned) error {
+	return f.r.SetSkin(m, f.bones, s.restVertices(), s.gpuInfluences())
 }
 
 // root is the root bone, for vertices no bone moves.
@@ -390,17 +410,14 @@ func (f *Figure) Step(dt float64, g []mh.Affine, place mh.Affine) {
 	f.tissue.Step(xf, min(dt, 0.05))
 	f.xf = xf
 
-	f.skinS.pose(xf)
-	f.skinV = f.skinS.pack(f.skinV)
-	if f.eyes != nil {
-		f.eyeS.pose(xf)
-		f.eyeV = f.eyeS.pack(f.eyeV)
-	}
-	for _, g := range f.garments {
-		for _, p := range g.parts {
-			p.s.pose(xf)
-			p.v = p.s.pack(p.v)
-		}
+	// The baked meshes are skinned on the GPU, by these.
+	f.boneXF = slices.Grow(f.boneXF[:0], len(xf))
+	for _, t := range xf {
+		f.boneXF = append(f.boneXF, fr.BoneTransform{
+			float32(t.R[0]), float32(t.R[1]), float32(t.R[2]), float32(t.T[0]),
+			float32(t.R[3]), float32(t.R[4]), float32(t.R[5]), float32(t.T[1]),
+			float32(t.R[6]), float32(t.R[7]), float32(t.R[8]), float32(t.T[2]),
+		})
 	}
 	f.stepDrapes(dt, xf)
 	f.jump = false
@@ -505,19 +522,16 @@ func (f *Figure) Upload() error {
 		m.Visible = true
 		return nil
 	}
-	if err := up(f.skin, f.skinV); err != nil {
+	if err := f.r.SetBones(f.bones, f.boneXF); err != nil {
 		return err
 	}
+	f.skin.Visible = true
 	if f.eyes != nil {
-		if err := up(f.eyes, f.eyeV); err != nil {
-			return err
-		}
+		f.eyes.Visible = true
 	}
 	for _, g := range f.garments {
 		for _, p := range g.parts {
-			if err := up(p.mesh, p.v); err != nil {
-				return err
-			}
+			p.mesh.Visible = true
 		}
 	}
 	for _, d := range f.drapes {
@@ -557,5 +571,8 @@ func (f *Figure) Remove() {
 			rm(p.mesh)
 		}
 	}
-	f.skin, f.eyes, f.garments, f.drapes = nil, nil, nil, nil
+	if f.bones != nil {
+		f.r.RemoveBones(f.bones)
+	}
+	f.skin, f.eyes, f.garments, f.drapes, f.bones = nil, nil, nil, nil, nil
 }
