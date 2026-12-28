@@ -3,13 +3,14 @@ package main
 // The Hair (Simulated) mode: our own hairstyles (docs/hairstyles.md),
 // grown from the scalp on the morph worker with the body. A style is
 // picked from data/hairstyles (or -hairstyle), and each region's length
-// and colour edited, regrowing as they change; Save writes it back.
-// Painting regions is to come (docs/hairstyles.md, stage 2). It replaces
+// and colour edited, regrowing as they change; its regions are painted
+// in a UV view beside the body (hairpaint.go); Save writes it back. It replaces
 // the Hair mode's MakeHuman style, which is to be removed; the eyebrows
 // and eyelashes stay there.
 
 import (
 	"fmt"
+	"image/color"
 	"log"
 	"os"
 	"path/filepath"
@@ -44,6 +45,11 @@ type grownState struct {
 	meshes  []*fr.Mesh
 	verts   []mh.V3
 	err     error
+	// ed paints the style (hairpaint.go).
+	ed hairEditor
+	// wornSt is worn() of wornOf with wornHidden hidden.
+	wornOf, wornSt *hairstyle.Style
+	wornHidden     []bool
 }
 
 // defaultHairstyleDir holds the checked-in styles, from the repository's
@@ -88,13 +94,7 @@ func (v *viewer) setGrown(st *hairstyle.Style, path string) {
 		}
 	}
 	g.st, g.path, g.edited, g.err = st, path, false, nil
-	g.gen++
-}
-
-// editGrown wears st, an edit of the style worn.
-func (v *viewer) editGrown(st *hairstyle.Style) {
-	g := &v.hair.grown
-	g.st, g.edited = st, true
+	g.ed.reset(st)
 	g.gen++
 }
 
@@ -113,7 +113,7 @@ func (v *viewer) syncGrown() {
 		return
 	}
 	g.pushed = g.gen
-	v.morph.setGrown(grownSet{st: g.st, gen: g.gen, skin: v.skin})
+	v.morph.setGrown(grownSet{st: g.worn(), gen: g.gen, skin: v.skin})
 	v.requestMorph()
 }
 
@@ -194,6 +194,26 @@ func (v *viewer) updateGrown() error {
 	return nil
 }
 
+// saveGrownAs writes the style to name in the styles' directory, named so,
+// and wears it from there.
+func (v *viewer) saveGrownAs(name string) error {
+	g := &v.hair.grown
+	if strings.ContainsAny(name, `/\.`) {
+		return fmt.Errorf("%q: a name, without a directory or extension", name)
+	}
+	if g.st.Name != name {
+		st := *g.st
+		st.Name = name // the strands' randomness follows the name
+		v.editGrown(&st, "")
+	}
+	g.path = filepath.Join(g.dir, name+".json")
+	if err := v.saveGrown(); err != nil {
+		return err
+	}
+	g.ed.saveAs = ""
+	return g.listGrown(g.dir)
+}
+
 // saveGrown writes the style back to its file.
 func (v *viewer) saveGrown() error {
 	g := &v.hair.grown
@@ -208,11 +228,13 @@ func (v *viewer) saveGrown() error {
 	return nil
 }
 
-// grownMode is the Hair (Simulated) mode: the style, its regions' length
-// and colour, the highlight, and the camera to the head.
+// grownMode is the Hair (Simulated) mode: the style and its file; the
+// painting's tools; the regions, and the painted one's name, length and
+// colour; the highlight, and the camera to the head.
 func (v *viewer) grownMode(ui *imui.Context) {
 	h := &v.hair
 	g := &h.grown
+	e := &g.ed
 	items := append([]string{"none"}, g.names...)
 	sel := 0
 	if g.path != "" {
@@ -223,31 +245,31 @@ func (v *viewer) grownMode(ui *imui.Context) {
 			items = append(items, g.path)
 			sel = len(items) - 1
 		}
+	} else if g.st != nil {
+		items = append(items, "(new)")
+		sel = len(items) - 1
 	}
 	if ui.Combo("Style", &sel, items) {
-		if sel == 0 {
+		switch {
+		case sel == 0:
 			v.setGrown(nil, "")
-		} else if err := v.loadGrown(items[sel]); err != nil {
-			g.err = err
+		case g.path == "" && g.st != nil && sel == len(items)-1:
+		default:
+			if err := v.loadGrown(items[sel]); err != nil {
+				g.err = err
+			}
 		}
 	}
 	ui.SetItemTooltip("A hairstyle of ours, in data/hairstyles: grown from the scalp with the body")
 	if g.err != nil {
 		ui.TextWrappedColored(ui.Style.Colors.TextDim, "error: "+g.err.Error())
 	}
-	if g.st == nil {
-		ui.TextWrappedColored(ui.Style.Colors.TextDim, "Our own hair, grown from painted regions of the scalp (docs/hairstyles.md). The Hair mode keeps the eyebrows and eyelashes.")
-		return
+	ui.BeginFlow()
+	if ui.Button("New##grown") {
+		v.newGrown()
 	}
-	if s := g.strands; s != nil {
-		n := 0
-		for _, grp := range s.G.Groups {
-			n += len(grp.Src)
-		}
-		ui.TextDisabled(fmt.Sprintf("%d guides, %d card vertices", len(s.G.Guides), n))
-	}
-	if g.path != "" {
-		ui.BeginFlow()
+	ui.SetItemTooltip("A new style: one region, unpainted")
+	if g.st != nil && g.path != "" {
 		label := "Save"
 		if g.edited {
 			label = "Save*"
@@ -264,43 +286,115 @@ func (v *viewer) grownMode(ui *imui.Context) {
 			}
 		}
 		ui.SetItemTooltip("Load the style from its file again")
-		ui.EndFlow()
 	}
-	format := func(x float64) string { return fmt.Sprintf("%.2f", x) }
-	for ri, r := range g.st.Regions {
-		ui.SeparatorText(fmt.Sprintf("%s (%d strokes)", r.Name, len(r.Strokes)))
-		edit := func(f func(r *hairstyle.Region)) {
-			st := *g.st
-			st.Regions = slices.Clone(st.Regions)
-			f(&st.Regions[ri])
-			v.editGrown(&st)
+	ui.EndFlow()
+	if g.st == nil {
+		ui.TextWrappedColored(ui.Style.Colors.TextDim, "Our own hair, grown from painted regions of the scalp (docs/hairstyles.md). The Hair mode keeps the eyebrows and eyelashes.")
+		return
+	}
+	ui.InputText("Save as##grown", &e.saveAs)
+	ui.SetItemTooltip("A name to save the style as, in " + g.dir + "; it becomes the style's name")
+	if name := strings.TrimSpace(e.saveAs); name != "" {
+		path := filepath.Join(g.dir, name+".json")
+		label := "Save as " + name
+		if _, err := os.Stat(path); err == nil {
+			label = "Overwrite " + name
 		}
-		cm := 100 * r.Length
-		if ui.Slider(fmt.Sprintf("Length##%d", ri), &cm, 100*hairstyle.MinLength, 100*hairstyle.MaxLength, imui.SliderOpts{
-			Default: 100 * r.Length, Format: func(x float64) string { return fmt.Sprintf("%.0f cm", x) }, Bright: true,
-		}) {
-			edit(func(r *hairstyle.Region) { r.Length = cm / 100 })
-		}
-		ui.SetItemTooltip("The strands' length")
-		ui.BeginFlow()
-		for _, p := range hairPresets {
-			on := p.eu == r.Melanin[0] && p.pheo == r.Melanin[1]
-			if ui.ColorButton(fmt.Sprintf("%s##grown%d", p.name, ri), toSRGB(figure.HairColor(p.eu, p.pheo)), on, 2*ui.FrameHeight()) {
-				edit(func(r *hairstyle.Region) { r.Melanin = [2]float64{p.eu, p.pheo} })
+		if ui.Button(label + "##grownas") {
+			if err := v.saveGrownAs(name); err != nil {
+				g.err = err
 			}
-			ui.SetItemTooltip(fmt.Sprintf("%s: eumelanin %g, pheomelanin %g", p.name, p.eu, p.pheo))
 		}
-		ui.EndFlow()
-		eu, ph := r.Melanin[0], r.Melanin[1]
-		if ui.Slider(fmt.Sprintf("Eumelanin##grown%d", ri), &eu, 0, 10, imui.SliderOpts{Default: 2.4, Reset: 2.4, Format: format, Bright: true}) {
-			edit(func(r *hairstyle.Region) { r.Melanin[0] = eu })
-		}
-		ui.SetItemTooltip("Brown to black pigment: 8 is black, 2.4 brown, 0.3 blonde")
-		if ui.Slider(fmt.Sprintf("Pheomelanin##grown%d", ri), &ph, 0, 4, imui.SliderOpts{Default: 0, Reset: 0, Format: format, Bright: ph != 0}) {
-			edit(func(r *hairstyle.Region) { r.Melanin[1] = ph })
-		}
-		ui.SetItemTooltip("Red to yellow pigment: about 3 with little eumelanin is red")
+		ui.SetItemTooltip("Write the style to " + path)
 	}
+	if s := g.strands; s != nil {
+		n := 0
+		for _, grp := range s.G.Groups {
+			n += len(grp.Src)
+		}
+		ui.TextDisabled(fmt.Sprintf("%d guides, %d card vertices", len(s.G.Guides), n))
+	}
+
+	ui.SeparatorText("Paint")
+	ui.BeginFlow()
+	for t, name := range hairToolNames {
+		if ui.ToggleButton(name+"##hairtool", e.tool == hairTool(t)) {
+			e.tool = hairTool(t)
+			e.redraw = true
+		}
+	}
+	ui.EndFlow()
+	switch e.tool {
+	case hairPaint:
+		ui.SetItemTooltip("Paint the region chosen below: drag on the UV view, or shift-drag on the body; right-drag erases")
+	case hairErase:
+		ui.SetItemTooltip("Erase from the region chosen below")
+	case hairCrown:
+		ui.SetItemTooltip("Click on the head to place the crown, which the hair grows away from")
+	}
+	if e.radius == 0 {
+		e.radius = hairRadius
+	}
+	r := 1000 * e.radius
+	if ui.Slider("Radius##hairbrush", &r, 1000*hairRadiusLo, 1000*hairRadiusHi, imui.SliderOpts{
+		Default: 1000 * hairRadius, Reset: 1000 * hairRadius, Format: func(x float64) string { return fmt.Sprintf("%.1f", x) },
+	}) {
+		e.radius = r / 1000
+		e.redraw = true
+	}
+	ui.SetItemTooltip("The brush's radius, in thousandths of the UV square")
+	ui.Checkbox("Mirror##hair", &e.mirror)
+	ui.SetItemTooltip("Paint the other side of the head too")
+	ui.BeginFlow()
+	if ui.Button(fmt.Sprintf("Undo (%d)##grown", len(e.undo))) {
+		v.undoGrown(false)
+	}
+	ui.SetItemTooltip("Ctrl+Z")
+	if ui.Button(fmt.Sprintf("Redo (%d)##grown", len(e.redo))) {
+		v.undoGrown(true)
+	}
+	ui.SetItemTooltip("Ctrl+Y or ctrl+shift+Z")
+	if ui.Button("Fit the head##uv") {
+		e.view.fitHead()
+		e.redraw = true
+	}
+	ui.SetItemTooltip("Show the head's island in the UV view (the wheel zooms, a middle-drag pans)")
+	ui.EndFlow()
+
+	ui.SeparatorText("Regions")
+	for ri, rg := range g.st.Regions {
+		ui.BeginFlow()
+		on := ri == e.region
+		if ui.ColorButton(fmt.Sprintf("##regcol%d", ri), rgbOf(regionUI(ri)), on, ui.FrameHeight()) ||
+			ui.ToggleButton(fmt.Sprintf("%s (%d)##reg%d", rg.Name, len(rg.Strokes), ri), on) {
+			e.region = ri
+			e.redraw = true
+		}
+		ui.SetItemTooltip("Paint this region; the number is its strokes")
+		shown := ri >= len(e.hidden) || !e.hidden[ri]
+		if ui.Checkbox(fmt.Sprintf("Shown##reg%d", ri), &shown) && ri < len(e.hidden) {
+			e.hidden[ri] = !shown
+			g.gen++
+			e.redraw = true
+		}
+		ui.SetItemTooltip("Grow and shade the region (hide it to see under it; not saved)")
+		ui.EndFlow()
+	}
+	ui.BeginFlow()
+	if ui.Button("Add region") {
+		v.addRegion()
+	}
+	if len(g.st.Regions) > 0 && ui.Button("Remove region") {
+		v.removeRegion(e.region)
+	}
+	if len(g.st.Regions) > 0 {
+		ui.SetItemTooltip("Remove " + g.st.Regions[e.region].Name)
+	}
+	ui.EndFlow()
+	if ri := e.region; ri < len(g.st.Regions) {
+		v.regionUI(ui, ri)
+	}
+
 	ui.Spacing()
 	if ui.Checkbox("Strand highlight##grown", &h.highlight) {
 		h.recolor = true
@@ -310,4 +404,51 @@ func (v *viewer) grownMode(ui *imui.Context) {
 		v.frameHead()
 	}
 	ui.SetItemTooltip("Turn the camera to the head, close")
+}
+
+// regionUI edits region ri: its name, length and colour.
+func (v *viewer) regionUI(ui *imui.Context, ri int) {
+	g := &v.hair.grown
+	r := g.st.Regions[ri]
+	edit := func(key string, f func(r *hairstyle.Region)) {
+		v.editRegions(fmt.Sprintf("%s %d", key, ri), func(rs []hairstyle.Region) []hairstyle.Region {
+			f(&rs[ri])
+			return rs
+		})
+	}
+	name := r.Name
+	if ui.InputText(fmt.Sprintf("Name##reg%d", ri), &name) {
+		edit("name", func(r *hairstyle.Region) { r.Name = name })
+	}
+	cm := 100 * r.Length
+	if ui.Slider(fmt.Sprintf("Length##%d", ri), &cm, 100*hairstyle.MinLength, 100*hairstyle.MaxLength, imui.SliderOpts{
+		Default: 100 * r.Length, Format: func(x float64) string { return fmt.Sprintf("%.0f cm", x) }, Bright: true,
+	}) {
+		edit("length", func(r *hairstyle.Region) { r.Length = cm / 100 })
+	}
+	ui.SetItemTooltip("The strands' length")
+	ui.BeginFlow()
+	for _, p := range hairPresets {
+		on := p.eu == r.Melanin[0] && p.pheo == r.Melanin[1]
+		if ui.ColorButton(fmt.Sprintf("%s##grown%d", p.name, ri), toSRGB(figure.HairColor(p.eu, p.pheo)), on, 2*ui.FrameHeight()) {
+			edit("", func(r *hairstyle.Region) { r.Melanin = [2]float64{p.eu, p.pheo} })
+		}
+		ui.SetItemTooltip(fmt.Sprintf("%s: eumelanin %g, pheomelanin %g", p.name, p.eu, p.pheo))
+	}
+	ui.EndFlow()
+	format := func(x float64) string { return fmt.Sprintf("%.2f", x) }
+	eu, ph := r.Melanin[0], r.Melanin[1]
+	if ui.Slider(fmt.Sprintf("Eumelanin##grown%d", ri), &eu, 0, 10, imui.SliderOpts{Default: 2.4, Reset: 2.4, Format: format, Bright: true}) {
+		edit("eumelanin", func(r *hairstyle.Region) { r.Melanin[0] = eu })
+	}
+	ui.SetItemTooltip("Brown to black pigment: 8 is black, 2.4 brown, 0.3 blonde")
+	if ui.Slider(fmt.Sprintf("Pheomelanin##grown%d", ri), &ph, 0, 4, imui.SliderOpts{Default: 0, Reset: 0, Format: format, Bright: ph != 0}) {
+		edit("pheomelanin", func(r *hairstyle.Region) { r.Melanin[1] = ph })
+	}
+	ui.SetItemTooltip("Red to yellow pigment: about 3 with little eumelanin is red")
+}
+
+// rgbOf is c's colour channels, in [0, 1].
+func rgbOf(c color.RGBA) [3]float64 {
+	return [3]float64{float64(c.R) / 255, float64(c.G) / 255, float64(c.B) / 255}
 }

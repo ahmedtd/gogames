@@ -18,7 +18,7 @@ import (
 
 // captureWidth is a -capture frame's width: 900 pixels of body beside
 // the panel, or in construction mode 1500 (the layout gives the body
-// 2/5 of them, the UV view the rest).
+// 2/5 of them, the UV view the rest), and painting hair 1800 (half each).
 func (v *viewer) captureWidth() (int, error) {
 	scale := v.uiScale
 	if scale <= 0 {
@@ -30,6 +30,8 @@ func (v *viewer) captureWidth() (int, error) {
 	w := 900
 	if v.con.on && v.con.ed != nil {
 		w = 1500
+	} else if v.hairPaneOn() {
+		w = 1800 // half the body, half the UV view
 	}
 	return w + v.panel.width(v.ui), nil
 }

@@ -378,10 +378,7 @@ type mask []bool
 func newMask(r *Region) mask {
 	m := make(mask, maskSize*maskSize)
 	for _, s := range r.Strokes {
-		m.paint(s, true)
-	}
-	for _, s := range r.Erase {
-		m.paint(s, false)
+		m.paint(s, !s.Erase)
 	}
 	return m
 }

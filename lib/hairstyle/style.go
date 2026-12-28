@@ -19,7 +19,7 @@ import (
 )
 
 // Version is the style file's format version.
-const Version = 1
+const Version = 2
 
 // Style is a hairstyle: painted regions of hair, and the crown they grow
 // away from.
@@ -41,17 +41,17 @@ type Region struct {
 	// Melanin is the colour: eumelanin and pheomelanin
 	// (figure.HairColor).
 	Melanin [2]float64 `json:"melanin"`
-	// Strokes paint the region, in the skin's UV layout; Erase strokes
-	// take paint away again. They are drawn in order: all of Strokes,
-	// then all of Erase.
+	// Strokes paint the region, in the skin's UV layout, in order: an
+	// erase stroke takes away what the strokes before it painted.
 	Strokes []Stroke `json:"strokes"`
-	Erase   []Stroke `json:"erase,omitempty"`
 }
 
-// Stroke is a painted polyline in UV, Radius wide either side.
+// Stroke is a painted polyline in UV, Radius wide either side; or, with
+// Erase, one that takes paint away.
 type Stroke struct {
 	Radius float64      `json:"radius"`
 	Points [][2]float64 `json:"points"`
+	Erase  bool         `json:"erase,omitempty"`
 }
 
 // Validate checks the style is one this package can grow.
@@ -76,7 +76,7 @@ func (s *Style) Validate() error {
 				break
 			}
 		}
-		for _, st := range append(append([]Stroke(nil), r.Strokes...), r.Erase...) {
+		for _, st := range r.Strokes {
 			if !finite(st.Radius) || st.Radius <= 0 || st.Radius > 0.5 {
 				errs = append(errs, fmt.Errorf("region %d (%s): stroke radius %v", ri, r.Name, st.Radius))
 			}

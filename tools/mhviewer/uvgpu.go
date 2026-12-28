@@ -27,7 +27,9 @@ type uvTarget struct {
 	skinImg       *image.RGBA
 	skinGen       int
 	stripes, gaps srcTexture
-	pending       bool // the draw list is newer than the texture
+	// extra is a texture of the view's own: the hair regions' masks.
+	extra   srcTexture
+	pending bool // the draw list is newer than the texture
 }
 
 // srcTexture is a texture the UV view's renderer draws from.
@@ -37,80 +39,109 @@ type srcTexture struct {
 	id   imui.TextureID
 }
 
-// syncUV rebuilds the UV view's draw list when it changed, for drawFrame
-// to render, and readies the textures it uses.
+// syncUV rebuilds the UV view shown (the Garment mode's or the Hair
+// (Simulated) mode's) when it changed, for drawFrame to render, and
+// readies the textures it uses.
 func (v *viewer) syncUV(fbW, fbH int) error {
-	c := &v.con
 	_, _, w := v.layout(fbW, fbH)
-	if c.ed == nil || w <= 0 {
+	if w <= 0 {
 		return nil
 	}
-	h := fbH
-	t := &c.gpu
-	c.view.resize(w, h)
+	if v.hairPaneOn() {
+		return v.syncHairUV(w, fbH)
+	}
+	c := &v.con
+	if c.ed == nil {
+		return nil
+	}
+	changed, err := v.readyUV(&c.view, &c.gpu, &c.uvID, w, fbH)
+	if err != nil {
+		return err
+	}
 	c.ed.scale = c.view.scale
+	if changed || c.ed.redraw {
+		c.view.draw(c.ed)
+		c.ed.redraw = false
+		c.gpu.pending = true
+	}
+	return nil
+}
+
+// readyUV sizes view to w x h and readies t: its renderer, the skin
+// texture view shows, and the texture it draws into, registered with the
+// UI's renderer as *id. It reports whether the view must be drawn again.
+func (v *viewer) readyUV(view *uvView, t *uvTarget, id *imui.TextureID, w, h int) (bool, error) {
+	view.resize(w, h)
 	dev, q := v.gpu.Device(), v.gpu.Queue()
 	if t.r == nil {
 		var err error
 		if t.r, err = wgpuimui.New(dev, q, gputypes.TextureFormatRGBA8Unorm); err != nil {
-			return err
+			return false, err
 		}
 		stripes, gaps := hatchTextures()
 		if err := t.upload(dev, q, &t.stripes, stripes); err != nil {
-			return err
+			return false, err
 		}
 		if err := t.upload(dev, q, &t.gaps, gaps); err != nil {
-			return err
+			return false, err
 		}
-		c.view.stripeID, c.view.gapID = t.stripes.id, t.gaps.id
+		view.stripeID, view.gapID = t.stripes.id, t.gaps.id
 	}
-	redraw := c.ed.redraw || t.tex == nil || t.w != w || t.h != h
-	if img := c.view.tex; img != nil && (img != t.skinImg || c.view.texGen != t.skinGen) {
+	redraw := t.tex == nil || t.w != w || t.h != h
+	if img := view.tex; img != nil && (img != t.skinImg || view.texGen != t.skinGen) {
 		if err := t.upload(dev, q, &t.skin, img); err != nil {
-			return err
+			return false, err
 		}
-		c.view.skinID = t.skin.id
-		t.skinImg, t.skinGen, redraw = img, c.view.texGen, true
+		view.skinID = t.skin.id
+		t.skinImg, t.skinGen, redraw = img, view.texGen, true
 	}
 	if t.tex == nil || t.w != w || t.h != h {
-		tex, view, err := newTexture(dev, "uv view", w, h, gputypes.TextureUsageRenderAttachment)
+		tex, tv, err := newTexture(dev, "uv view", w, h, gputypes.TextureUsageRenderAttachment)
 		if err != nil {
-			return err
+			return false, err
 		}
-		if c.uvID == 0 {
-			c.uvID, err = v.uiR.RegisterTexture(view)
+		if *id == 0 {
+			*id, err = v.uiR.RegisterTexture(tv)
 		} else {
-			err = v.uiR.SetTexture(c.uvID, view)
+			err = v.uiR.SetTexture(*id, tv)
 		}
 		if err != nil {
-			view.Release()
+			tv.Release()
 			tex.Release()
-			return err
+			return false, err
 		}
 		if t.tex != nil {
 			t.view.Release()
 			t.tex.Release()
 		}
-		t.tex, t.view, t.w, t.h = tex, view, w, h
+		t.tex, t.view, t.w, t.h = tex, tv, w, h
 	}
-	if redraw {
-		c.view.draw(c.ed)
-		c.ed.redraw = false
-		t.pending = true
+	return redraw, nil
+}
+
+// uvShown is the UV view shown beside the body and its GPU state and
+// texture, or nil.
+func (v *viewer) uvShown() (*uvView, *uvTarget, imui.TextureID) {
+	switch {
+	case v.con.on && v.con.ed != nil:
+		return &v.con.view, &v.con.gpu, v.con.uvID
+	case v.hairPaneOn():
+		e := &v.hair.grown.ed
+		return &e.view, &e.gpu, e.uvID
 	}
-	return nil
+	return nil, nil, 0
 }
 
 // renderUV draws the UV view's list into its texture, if it is newer.
 func (v *viewer) renderUV(enc *wgpu.CommandEncoder) error {
-	t := &v.con.gpu
-	if !t.pending || !v.con.on {
+	view, t, _ := v.uvShown()
+	if t == nil || !t.pending {
 		return nil
 	}
 	t.pending = false
 	bg := uvBG
 	clear := gputypes.Color{R: float64(bg.R) / 255, G: float64(bg.G) / 255, B: float64(bg.B) / 255, A: 1}
-	return t.r.Render(enc, t.view, t.w, t.h, &v.con.view.dl, v.ui.Font(), &clear)
+	return t.r.Render(enc, t.view, t.w, t.h, &view.dl, v.ui.Font(), &clear)
 }
 
 // upload puts img in st, making its texture (or remaking it at img's

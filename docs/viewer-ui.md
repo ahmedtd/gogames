@@ -78,14 +78,26 @@ status line under them, and the mode's content below, scrolling.
   hair falls past the head. MakeHuman's hairstyles are to go: the
   Hair (Simulated) mode's replace them.
 - **Hair (Simulated).** Our own hairstyles (docs/hairstyles.md), grown
-  from the scalp with the body on the morph worker: the style, picked
-  from `data/hairstyles` or none, with its guides and card vertices
-  counted; for each region, its length and colour (the swatches, or
-  eumelanin and pheomelanin), regrowing as they change; Save (marked
-  `Save*` when edited) and Revert; the highlight and Frame the head, as
-  the Hair mode's. Choosing a style here takes off the Hair mode's
-  MakeHuman style, and choosing one there takes this off; the eyebrows
-  and eyelashes stay the Hair mode's. Painting regions is to come.
+  from the scalp with the body on the morph worker. With a style worn,
+  a UV view takes the right half of the body's place, zoomed to the
+  head's island: each region's mask shaded in a colour of its own (the
+  painted one stronger), and the crown marked. The panel has the style
+  (picked from `data/hairstyles`, New, or none), its guides and card
+  vertices counted, Save (`Save*` when edited), Revert and Save as (a
+  name in `data/hairstyles`, which becomes the style's name); the tools,
+  Paint, Erase and Crown, the brush's radius, Mirror, Undo and Redo
+  (ctrl+Z, ctrl+Y) and Fit the head; the regions, each a colour and a
+  button to paint it and Shown (hidden ones are neither grown nor
+  shaded, to see under them; not saved), Add region and Remove region;
+  and the painted region's name, length and colour (the swatches, or
+  eumelanin and pheomelanin). A drag on the UV view paints (shift-drag
+  on the body), a right-drag erases, a middle-drag pans and the wheel
+  zooms; with Crown a click places the crown. A stroke is the style's
+  when the button comes up, and the style regrows then; a slider's drag
+  is one undo step. The highlight and Frame the head are the Hair
+  mode's. Choosing a style here takes off the Hair mode's MakeHuman
+  style, and choosing one there takes this off; the eyebrows and
+  eyelashes stay the Hair mode's.
 
 Loading has no native dialog (no CGO): Load... opens a file browser in
 the panel, starting in the first loaded garment's folder (or
@@ -121,7 +133,8 @@ a name in `data/hairstyles`, such as `long`, or a file; in place of
   editors, the tool palette.
 - [x] Hair mode, `-hair` and `-haircolor`.
 - [x] Hair (Simulated) mode and `-hairstyle`: choosing, the regions'
-  length and colour, saving.
+  length and colour, saving; painting in a UV view, the crown, regions
+  added and removed, undo.
 - [x] Flags and tests: the tree, loading, Worn, Unload and New are
   driven by clicks in `tools/mhviewer` tests.
 

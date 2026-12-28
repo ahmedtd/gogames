@@ -129,3 +129,21 @@ func TestTexture(t *testing.T) {
 		t.Errorf("%.0f%% of the texture solid, want 30 to 90%%", 100*frac)
 	}
 }
+
+// TestStrokeOrder: strokes paint in order, so a spot erased can be
+// painted again.
+func TestStrokeOrder(t *testing.T) {
+	p := [2]float64{0.5, 0.5}
+	dot := func(r float64, erase bool) Stroke { return Stroke{Radius: r, Points: [][2]float64{p}, Erase: erase} }
+	r := Region{Strokes: []Stroke{dot(0.02, false), dot(0.01, true)}}
+	if newMask(&r).at(p) {
+		t.Error("erased, yet painted")
+	}
+	r.Strokes = append(r.Strokes, dot(0.005, false))
+	if !newMask(&r).at(p) {
+		t.Error("painted again, yet bare")
+	}
+	if m := newMask(&r); !m.at([2]float64{0.515, 0.5}) || m.at([2]float64{0.508, 0.5}) {
+		t.Error("the ring the erase left")
+	}
+}

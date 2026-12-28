@@ -102,7 +102,7 @@ func (v *viewer) requestPaint() {
 	if v.painter == nil || v.paintBase == nil {
 		return
 	}
-	k := paintKey{base: v.paintBase, version: v.wear.version, worn: v.wear.worn, edGen: -1, style: v.hair.grown.st}
+	k := paintKey{base: v.paintBase, version: v.wear.version, worn: v.wear.worn, edGen: -1, style: v.hair.grown.worn()}
 	if v.con.ed != nil {
 		k.edGen = v.con.ed.paintGen
 	}
@@ -110,7 +110,7 @@ func (v *viewer) requestPaint() {
 		return
 	}
 	v.paintKey = k
-	j := paintJob{base: v.paintBase, style: v.hair.grown.st}
+	j := paintJob{base: v.paintBase, style: v.hair.grown.worn()}
 	if v.wear.worn {
 		// The edited garment as it is now, not as last conformed.
 		for i, p := range v.wear.patterns {

@@ -56,21 +56,23 @@ and steps it; `figurerender` gets one deformer job.
 
 ```json
 {
-  "version": 1,
+  "version": 2,
   "name": "ponytail",
   "crown": [0.71, 0.52],
   "regions": [
     {"name": "top", "length": 0.35, "melanin": [0.6, 0.2],
-     "strokes": [{"radius": 0.01, "points": [[0.70, 0.50], [0.72, 0.56]]}],
-     "erase": []}
+     "strokes": [{"radius": 0.01, "points": [[0.70, 0.50], [0.72, 0.56]]},
+                 {"radius": 0.005, "points": [[0.71, 0.53]], "erase": true}]}
   ],
   "ties": [{"regions": [0], "length": 0.12, "toward": [0.69, 0.48], "radius": 0.012}]
 }
 ```
 
 - Strokes are UV polylines with a radius (as `clothing.PaintStroke`,
-  without the colour); `erase` strokes take paint away. Mirroring is the
-  editor's: a mirrored stroke is saved as a stroke.
+  without the colour), painted in order; an `erase` stroke takes away
+  what the strokes before it painted (version 2: version 1 erased after
+  all the painting, so an erased spot could not be painted again).
+  Mirroring is the editor's: a mirrored stroke is saved as a stroke.
 - `length` is the strand length in meters; `melanin` the colour.
 - A tie gathers its regions' strands at `length` from their roots,
   combed towards the UV point `toward`; `radius` is the gathered
@@ -197,21 +199,30 @@ the viewer's fallback and the tests to compare.
 
 ## The viewer: authoring in the Hair (Simulated) mode
 
-Built so far: choosing a style, each region's length and colour, Save
-and Revert (stage 1's "As built"). To come:
+As built (stage 2; docs/viewer-ui.md has the panel):
 
-- **The UV view** beside the body, as the Garment mode's, zoomed to the
-  head's island, with the regions' masks shaded in their colours, and the
-  crown and ties marked.
-- **Tools:** paint and erase (radius), on the UV view or the body, with
-  mirror; place the crown; add a tie (pick its regions, click its
-  `toward` point, its length and radius as sliders).
-- **The panel:** the regions, each with its name, length (slider),
-  colour (swatches and melanin) and visibility; add and remove; load and
-  save the style file; the MakeHuman styles until they are removed.
-- **Live:** each edit regrows the style on the morph worker, as garments
-  recompile, so the body view follows; then the simulation picks it up.
-- Undo, as the garment editor has.
+- **The UV view** takes the right half of the body's place while a
+  style is worn, zoomed to the head's island (Fit the head). Each
+  region's mask is shaded in a colour of its own, at the masks' 1024²
+  (`Style.Painted`, about 25 ms, again only when strokes change or
+  another region is chosen); the crown is marked.
+- **Tools:** Paint and Erase with a radius, on the UV view or the body
+  (shift), mirrored with Mirror (`clothing.Surface.MirrorUV`); a
+  right-drag erases with either; Crown places the crown with a click,
+  on the skin only. A drag's strokes are drawn live, and are the
+  style's when the button comes up: the style regrows then, not while
+  dragging.
+- **The panel:** New, Save, Revert, Save as (into `data/hairstyles`,
+  naming the style for its file: the strands' randomness follows the
+  name); the regions with a colour, a button to paint each and Shown
+  (hidden regions are left out of the style grown and tinted, to see
+  under them; the viewer's, not the file's); Add region (with the
+  painted one's length and colour) and Remove region; the painted
+  region's name, length and colour.
+- **Undo** keeps whole styles (they are never changed in place), up to
+  200; a slider's drag folds into one step. Loading or New forgets it.
+- To come with their stages: ties (stage 4), and the simulation picking
+  up each regrowth (stage 3).
 
 ## Stages
 
@@ -244,7 +255,7 @@ and Revert (stage 1's "As built"). To come:
 ## State
 
 - [x] Grown and drawn, static
-- [ ] Authoring
+- [x] Authoring
 - [ ] Simulated
 - [ ] Ties
 - [ ] Cut over

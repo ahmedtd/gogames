@@ -634,9 +634,11 @@ func (v *viewer) buildUI(fbW, fbH int, in *input.State) {
 		ui.Keys[imui.KeyEnter] = ui.Keys[imui.KeyEnter] || kb.Pressed(input.KeyNumpadEnter)
 	}
 	v.ui.NewFrame(ui, float32(fbW), float32(fbH))
-	if _, uvX, uvW := v.layout(fbW, fbH); uvW > 0 && v.con.uvID != 0 {
-		r := imui.Rect{X0: float32(uvX), Y0: 0, X1: float32(uvX + uvW), Y1: float32(fbH)}
-		v.ui.DrawList().Image(v.con.uvID, r, 0, 0, r.W(), r.H(), color.RGBA{255, 255, 255, 255})
+	if _, uvX, uvW := v.layout(fbW, fbH); uvW > 0 {
+		if _, _, id := v.uvShown(); id != 0 {
+			r := imui.Rect{X0: float32(uvX), Y0: 0, X1: float32(uvX + uvW), Y1: float32(fbH)}
+			v.ui.DrawList().Image(id, r, 0, 0, r.W(), r.H(), color.RGBA{255, 255, 255, 255})
+		}
 	}
 	if th := v.timelineHeightPx(); th > 0 {
 		v.timeline(v.ui, imui.Rect{X0: 0, Y0: float32(fbH - th), X1: float32(fbW - v.panelW), Y1: float32(fbH)})
@@ -931,12 +933,17 @@ func (v *viewer) handleInput(in *input.State, scale float32, fbW, fbH int, dt fl
 	// (wherever the pointer goes).
 	inPanel := v.ui.WantMouse()
 	vp, uvX, uvW := v.layout(fbW, fbH)
-	constructing := uvW > 0
+	painting := v.hairPaneOn()
+	constructing := uvW > 0 && !painting
 	edTook := false
-	if constructing && !inPanel && v.dragView == 0 {
-		edTook = v.handleConstructInput(ms, kb, mx, my, wheel, vp, uvX, uvW)
+	if uvW > 0 && !inPanel && v.dragView == 0 {
+		if painting {
+			edTook = v.handleHairInput(ms, kb, mx, my, wheel, vp, uvX, uvW)
+		} else {
+			edTook = v.handleConstructInput(ms, kb, mx, my, wheel, vp, uvX, uvW)
+		}
 	}
-	inUV := constructing && int(mx) >= uvX && int(mx) < uvX+uvW
+	inUV := uvW > 0 && int(mx) >= uvX && int(mx) < uvX+uvW
 
 	posing := edTook
 	if posing || inUV {
@@ -971,6 +978,9 @@ func (v *viewer) handleInput(in *input.State, scale float32, fbW, fbH int, dt fl
 		v.cam.yaw += 0.6 * dt
 	}
 
+	if painting && v.hairKeys(kb) {
+		return
+	}
 	if constructing && !slices.ContainsFunc(constructKeys, kb.JustPressed) {
 		v.editorKeys(kb)
 		return
