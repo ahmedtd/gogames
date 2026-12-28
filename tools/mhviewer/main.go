@@ -719,6 +719,9 @@ func (v *viewer) update(fbW, fbH int, dt float64, in *input.State) (bool, error)
 			v.joints, v.ground, v.rest = r.joints, r.ground, r.rest
 			v.restSkins, v.restGen = r.restSkins, r.restGen
 			v.limits = v.model.Skeleton.Limits(r.joints)
+			if err := v.drapeBody(); err != nil {
+				return false, err
+			}
 		}
 		v.pending = false
 		v.morphDur = time.Since(v.morphTime)

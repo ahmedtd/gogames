@@ -5,6 +5,8 @@
 //   blend: points from weighted taps of the source points, lifted along
 //          their tapped normals;
 //   place: points on a mesh, as clothing.DressPart.Place puts them;
+//   hair:  points skinned by bones, and blended towards their places on
+//          a grid of particles (figure.HairRig);
 //   emit:  a mesh's vertices into the shared vertex buffer, with normals
 //          from its polygons (Newell's), one-sided or two (an inner face
 //          a little inside, facing in).
@@ -140,6 +142,75 @@ fn place(@builtin(global_invocation_id) id: vec3<u32>) {
         x = x + e1 * off.x + e2 * off.y;
     }
     put3(job.a3, i, x);
+}
+
+// hair: a0 points (HAIR_WORDS each: bone[8], weight[8], rest[3], the
+// grid's share, the row and column (i32) before the grid point's, its
+// Catmull-Rom weights across [4] and down [4], its offset along the
+// grid's down, across and out [3]), a1 bone transforms (three rows of an
+// affine each: 12 f32), a2 grid points, a3 the grid's directions across
+// it, a4 down it, a5 the grid's columns, a6 its rows (counts), a7 out
+// points. figure.HairRig.Place is the same on the CPU.
+const HAIR_WORDS: u32 = 33u;
+
+@compute @workgroup_size(64)
+fn hair(@builtin(global_invocation_id) id: vec3<u32>) {
+    let i = id.x;
+    if (i >= job.count) {
+        return;
+    }
+    let q = job.a0 + i * HAIR_WORDS;
+    var r0 = vec4<f32>(0.0);
+    var r1 = vec4<f32>(0.0);
+    var r2 = vec4<f32>(0.0);
+    for (var k = 0u; k < 8u; k = k + 1u) {
+        let w = f(q + 8u + k);
+        if (w != 0.0) {
+            let b = job.a1 + words[q + k] * 12u;
+            r0 = r0 + vec4<f32>(f(b), f(b + 1u), f(b + 2u), f(b + 3u)) * w;
+            r1 = r1 + vec4<f32>(f(b + 4u), f(b + 5u), f(b + 6u), f(b + 7u)) * w;
+            r2 = r2 + vec4<f32>(f(b + 8u), f(b + 9u), f(b + 10u), f(b + 11u)) * w;
+        }
+    }
+    let rest = vec4<f32>(f(q + 16u), f(q + 17u), f(q + 18u), 1.0);
+    var p = vec3<f32>(dot(r0, rest), dot(r1, rest), dot(r2, rest));
+    let share = f(q + 19u);
+    if (share > 0.0) {
+        let i0 = bitcast<i32>(words[q + 20u]);
+        let j0 = bitcast<i32>(words[q + 21u]);
+        let cols = i32(job.a5);
+        let rows = i32(job.a6);
+        var g = vec3<f32>(0.0);
+        var d = vec3<f32>(0.0);
+        var a = vec3<f32>(0.0);
+        for (var r = 0; r < 4; r = r + 1) {
+            let row = clamp(i0 + r, 0, rows - 1);
+            let wv = f(q + 26u + u32(r));
+            for (var c = 0; c < 4; c = c + 1) {
+                let col = clamp(j0 + c, 0, cols - 1);
+                let w = wv * f(q + 22u + u32(c));
+                let k = u32(row * cols + col);
+                g = g + v3(job.a2, k) * w;
+                a = a + v3(job.a3, k) * w;
+                d = d + v3(job.a4, k) * w;
+            }
+        }
+        var n = cross(d, a);
+        if (length(n) > 1e-12) {
+            n = normalize(n);
+        } else {
+            n = vec3<f32>(0.0, 0.0, -1.0);
+        }
+        if (length(d) > 1e-12) {
+            d = normalize(d);
+        } else {
+            d = vec3<f32>(0.0, -1.0, 0.0);
+        }
+        a = cross(n, d);
+        g = g + d * f(q + 30u) + a * f(q + 31u) + n * f(q + 32u);
+        p = mix(p, g, share);
+    }
+    put3(job.a7, i, p);
 }
 
 // emit: count vertices; a0 points, a1 polygon starts by point (CSR over

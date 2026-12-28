@@ -21,7 +21,7 @@ var (
 	assetsErr  error
 )
 
-func testAssets(t *testing.T) *Assets {
+func testAssets(t testing.TB) *Assets {
 	t.Helper()
 	assetsOnce.Do(func() { assets, assetsErr = LoadAssets("", AssetOptions{}) })
 	if assetsErr != nil {
@@ -82,6 +82,9 @@ func TestFigure(t *testing.T) {
 		}
 		if want := len(slices.DeleteFunc([]string{s.Hair, s.Eyebrows, s.Eyelashes}, func(n string) bool { return n == "" })); len(f.hair) != want {
 			t.Fatalf("figure %d: %d hair meshes, want %d", i, len(f.hair), want)
+		}
+		if (f.hairSim != nil) != (s.Hair == "long01") {
+			t.Fatalf("figure %d: hair simulated %v, style %q", i, f.hairSim != nil, s.Hair)
 		}
 		skin, _ := a.Skin(s.Skin)
 		if n := len(f.restSkin); n != len(skin.Proxy.Verts) {
@@ -152,6 +155,16 @@ func TestFigure(t *testing.T) {
 			for _, p := range d.parts {
 				compareVertices(t, fmt.Sprintf("figure %d drape part %s", i, p.dress.Kind), r, p.mesh, p.topo.Pack(p.dress.Place(fine, fineN), 0))
 			}
+		}
+	}
+	// And the simulated hair.
+	for i, f := range figs {
+		if hs := f.hairSim; hs != nil {
+			ha, err := a.Hair(mh.Hair, specs[i].Hair)
+			if err != nil {
+				t.Fatal(err)
+			}
+			compareVertices(t, fmt.Sprintf("figure %d hair", i), r, hs.mesh, ha.Topology.Pack(hs.rig.Place(f.xf, hs.c.X, nil), 0))
 		}
 	}
 	bg := img.RGBAAt(2, 2)

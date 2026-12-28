@@ -108,7 +108,7 @@ func (v *viewer) simulateRagdoll(secs float64) {
 		r.world.Step(ragdollStep)
 		r.xf = r.rd.Transforms()
 		v.stepJiggle(ragdollStep)
-		if len(v.drapes.sims) > 0 {
+		if v.drapes.active() {
 			v.drapes.ragdoll = true
 			v.placeDrapes(ragdollStep)
 			v.stepDrapesOnce()

@@ -166,7 +166,12 @@ func (v *viewer) syncHair() error {
 			m.Visible = false // until the morpher has fitted it
 			h.cur[i], h.mesh[i] = ha, m
 			set.proxies[i], set.topos[i] = ha.Proxy, ha.Topology
+			if k == mh.Hair {
+				set.style = ha
+			}
 		}
+		// The simulated hair is for the old meshes.
+		v.drapes.hair = nil
 		if v.morph != nil {
 			v.morph.setHair(set)
 		}
@@ -191,9 +196,10 @@ func (v *viewer) uploadHair(r *morphResult) error {
 	if r.hairGen != v.hair.gen {
 		return nil
 	}
+	v.takeHairRig(r.hairRig)
 	for i, m := range v.hair.mesh {
-		if m == nil || r.hair[i] == nil {
-			continue
+		if m == nil || r.hair[i] == nil || i == 0 && v.drapes.hair != nil {
+			continue // a simulated style is drawn with the drapes
 		}
 		if err := v.gpu.UploadVertices(m, r.hair[i]); err != nil {
 			return err

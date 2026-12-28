@@ -24,6 +24,10 @@ type morphResult struct {
 	// none) of hair set hairGen.
 	hair    [3][]byte
 	hairGen int
+	// hairRig simulates the hairstyle, if it is long, on this body
+	// (figure.HairRig); it is the same rig while the choice and the
+	// body's shape are.
+	hairRig *figure.HairRig
 	// garments holds, per skin, the packed garment parts (see
 	// wardrobe.pack), of wardrobe version garmentsVersion.
 	garments        [][][]byte
@@ -111,6 +115,8 @@ type hairSet struct {
 	gen     int
 	proxies [3]*mh.Proxy
 	topos   [3]*figure.Topology
+	// style is the hairstyle, for its rig.
+	style *figure.Hair
 }
 
 // setHair changes the hair fitted, from the next morph.
@@ -150,6 +156,10 @@ func (m *morpher) run() {
 		posed        = make([]mh.V3, 0)
 		restGen      int // counts body shapes, for the garments' relaxation
 		restSkins    [][]mh.V3
+		// rig is the hairstyle's rig for the choice and body shape
+		// rigKey says.
+		rig    *figure.HairRig
+		rigKey [2]int
 	)
 	for req := range m.req {
 		r := &morphResult{}
@@ -227,6 +237,13 @@ func (m *morpher) run() {
 				r.hair[i] = hair.topos[i].Pack(fit(p), lo)
 			}
 		}
+		if k := [2]int{hair.gen, restGen}; k != rigKey {
+			rig, rigKey = nil, k
+			if hair.style != nil {
+				rig = figure.NewHairRig(hair.style, rest, joints, skel)
+			}
+		}
+		r.hairRig = rig
 		if m.wear != nil {
 			ver, packed := m.wear.pack(0, rest[:m.model.BodyVerts], restGen, xf, lo)
 			r.garments, r.garmentsVersion = append(r.garments, packed), ver

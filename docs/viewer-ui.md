@@ -70,7 +70,9 @@ status line under them, and the mode's content below, scrolling.
   eumelanin and pheomelanin sliders, with the albedo they make; the
   strands' highlight, on or off to compare; and Frame the head
   (docs/hair.md). The hair is fitted with the body, so it follows the
-  sliders, poses and the ragdoll.
+  sliders, poses and the ragdoll. A long style (long01) is simulated
+  with the drapes, held and let go as they are: `-ragdoll 2 -hold
+  ankles` hangs the body, and the hair falls past the head.
 
 Loading has no native dialog (no CGO): Load... opens a file browser in
 the panel, starting in the first loaded garment's folder (or

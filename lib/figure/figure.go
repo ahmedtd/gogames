@@ -71,8 +71,10 @@ type Figure struct {
 
 	skin, eyes  *fr.Mesh
 	skinS, eyeS *skinned // baked at rest
-	// hair are the hairstyle, eyebrows and eyelashes, skinned.
-	hair []*fr.Mesh
+	// hair are the hairstyle, eyebrows and eyelashes, skinned but for
+	// a long style's, which is simulated (hairSim).
+	hair    []*fr.Mesh
+	hairSim *hairSim
 	// bones are the skeleton's transforms on the GPU, which skin the
 	// baked meshes; boneXF the last step's, for Upload.
 	bones    *fr.Bones
@@ -129,6 +131,15 @@ func newPart(r *fr.Renderer, label string, dp *clothing.DressPart) (*part, error
 	}
 	p.mesh.Visible = false
 	return p, nil
+}
+
+// hairSim is a long hairstyle simulated on its grid (HairRig); gpu makes
+// its mesh from the particles.
+type hairSim struct {
+	rig  *HairRig
+	c    *cloth.Cloth
+	mesh *fr.Mesh
+	gpu  *gpuHair
 }
 
 // drape is one of a garment's skirts or other drapes.
@@ -294,7 +305,7 @@ func New(r *fr.Renderer, a *Assets, name string, s Spec) (_ *Figure, err error) 
 	}
 
 	f.tissue = jiggle.New(sk, f.joints, jiggle.Bones(sk, a.Mods.Macro(s.Body)))
-	if len(f.drapes) > 0 {
+	if len(f.drapes) > 0 || f.hairSim != nil {
 		if f.rd, err = ragdoll.New(sk, f.rest[:m.BodyVerts], f.joints, f.limits, ragdoll.Options{}); err != nil {
 			return nil, err
 		}
@@ -324,6 +335,15 @@ func (f *Figure) addHair(s Spec) error {
 		}
 		mesh.Visible = false
 		f.hair = append(f.hair, mesh)
+		if rig := NewHairRig(ha, f.rest, f.joints, f.a.Model.Skeleton); rig != nil {
+			hs := &hairSim{rig: rig, c: rig.NewCloth(), mesh: mesh}
+			var err error
+			if hs.gpu, err = newGPUHair(f.r, rig, ha.Topology, mesh, len(f.a.Model.Skeleton.Bones)); err != nil {
+				return err
+			}
+			f.hairSim = hs
+			continue
+		}
 		if err := f.attach(mesh, newSkinned(ha.Topology, ha.Proxy.Fit(f.rest), nil, f.proxyInfluences(ha.Proxy))); err != nil {
 			return err
 		}
@@ -384,12 +404,7 @@ func (f *Figure) root() int { return max(f.a.Model.Skeleton.Bone("root"), 0) }
 // proxyInfluences are a proxy's vertices' bone influences: the blend of
 // its reference vertices' (as mh.Proxy.FitPosed skins them).
 func (f *Figure) proxyInfluences(p *mh.Proxy) [][]mh.Influence {
-	w := f.a.Model.Skeleton.Weights
-	out := make([][]mh.Influence, len(p.Ref))
-	for i, r := range p.Ref {
-		out[i] = blend([][]mh.Influence{w[r[0]], w[r[1]], w[r[2]]}, p.Weight[i][:], f.root())
-	}
-	return out
+	return proxyInfluences(f.a.Model.Skeleton, p, f.root())
 }
 
 // bake places the part on the garment's rest vertices verts (with
@@ -485,10 +500,11 @@ func (f *Figure) Step(dt float64, g []mh.Affine, place mh.Affine) {
 	f.stepped = true
 }
 
-// stepDrapes sets the drapes' targets from the posed garments, steps the
-// simulated ones, and packs their meshes.
+// stepDrapes sets the drapes' and the hair's targets from the posed
+// garments and body, steps the simulated ones, and packs their meshes.
 func (f *Figure) stepDrapes(dt float64, xf []mh.Affine) {
-	if len(f.drapes) == 0 {
+	hs := f.hairSim
+	if len(f.drapes) == 0 && hs == nil {
 		return
 	}
 	sk := f.a.Model.Skeleton
@@ -518,6 +534,16 @@ func (f *Figure) stepDrapes(dt float64, xf []mh.Affine) {
 			}
 		}
 	}
+	if hs != nil {
+		c := hs.c
+		hs.rig.Targets(c, xf)
+		hs.rig.Hold(c, f.hold.Looseness())
+		if f.jump {
+			for k := range c.X {
+				c.X[k], c.V[k] = c.Target[k], vec3.T{}
+			}
+		}
+	}
 	f.acc = min(f.acc+dt, maxDrapeSteps*DrapeStep)
 	if f.jump {
 		f.acc = max(f.acc, DrapeStep)
@@ -532,7 +558,13 @@ func (f *Figure) stepDrapes(dt float64, xf []mh.Affine) {
 				d.c.Step(DrapeStep, col)
 			}
 		}
+		if hs != nil {
+			hs.c.Step(DrapeStep, col)
+		}
 		f.acc -= DrapeStep
+	}
+	if hs != nil {
+		hs.gpu.pack(hs.rig, f.boneXF, hs.c.X)
 	}
 	for _, d := range f.drapes {
 		if d.c != nil {
@@ -581,6 +613,11 @@ func (f *Figure) Upload() error {
 	for _, m := range f.hair {
 		m.Visible = true
 	}
+	if hs := f.hairSim; hs != nil {
+		if err := hs.gpu.write(f.r); err != nil {
+			return err
+		}
+	}
 	for _, g := range f.garments {
 		for _, p := range g.parts {
 			p.mesh.Visible = true
@@ -617,6 +654,9 @@ func (f *Figure) Remove() {
 			rm(p.mesh)
 		}
 	}
+	if hs := f.hairSim; hs != nil && hs.gpu != nil {
+		f.r.RemoveDeformer(hs.gpu.d)
+	}
 	for _, d := range f.drapes {
 		for _, m := range d.meshes {
 			rm(m)
@@ -631,5 +671,5 @@ func (f *Figure) Remove() {
 	if f.bones != nil {
 		f.r.RemoveBones(f.bones)
 	}
-	f.skin, f.eyes, f.hair, f.garments, f.drapes, f.bones = nil, nil, nil, nil, nil, nil
+	f.skin, f.eyes, f.hair, f.hairSim, f.garments, f.drapes, f.bones = nil, nil, nil, nil, nil, nil, nil
 }

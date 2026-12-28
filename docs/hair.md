@@ -205,6 +205,59 @@ A long style gets one coarse cloth grid, which all its cards ride on:
   deformer jobs place the card vertices from them, as for a drape's fine
   mesh.
 
+As built (`figure.HairRig`, lib/figure/hairsim.go):
+
+- **Which styles.** A style is rigged if it hangs at least 15 cm below
+  the grid's first row and isn't curly. Of the vendored ones that is
+  long01 and braid01. braid01's grid is 3 columns wide, a chain in all
+  but name, and hung by the ankles its braid falls past the head as it
+  should. ponytail01's tail ends too high to be rigged: its chain is
+  stage 3's.
+- **The grid** is fitted to the hair at rest, by angle round the head's
+  vertical axis and by height:
+  - The first row is at the middle of the neck (`neck02`'s joint).
+    Higher, at the base of the skull, the hair beside the ears would
+    need the grid to wrap round to them. Rows narrowing down the back
+    to follow it were tried: cards falling across a row's edge were
+    torn between skinned and simulated, and stuck out as sheets.
+  - The columns span the hair below the first cell, about 5 cm apart;
+    the rows are about 6 cm apart, down to the tips. long01 on the
+    default woman is 10 rows by 7 columns.
+  - Each grid point is at the hair's mean radius near it, and takes the
+    bone influences of the hair near it, which skin its target.
+- **Binding.** The grid's surface is Catmull-Rom over the particles.
+  Each vertex below the first row is bound to its closest point on the
+  rest surface (a few Gauss-Newton steps from its angle and height),
+  with its offset in the surface's frame there (down, across, out),
+  so the offset is almost all along the normal. A vertex beside the
+  grid's edge by more than 1.5 cm fades back to skinned over as far
+  again: an offset in the surface's plane is a lever that would swing
+  it out.
+- **The cloth:** `figure.HairGrid`, 0.15 kg, particles 2 cm across,
+  rigid along the lines, soft to fold. Its tips may be 8 cm from their
+  targets when held, pulled back at 3 per second; looser, scaled as a
+  skirt's (`clothing.LooseHold`). It shares the figure's hold, its
+  colliders (the ragdoll's capsules, the soft spheres, the floor) and
+  its fixed steps with the drapes.
+- **On the GPU.** A deformer job (`JobHair`) skins each vertex by the
+  bone transforms and blends it to its place on the grid; an emit job
+  writes the mesh with its normals. The CPU sends the bones and the
+  grid's points and directions, and steps the cloth: about 0.25 ms a
+  frame for long01. Placing the vertices on the CPU (`HairRig.Place`,
+  which the viewer uses, and the tests compare against) took about 1 ms
+  more.
+- **Tests.** `TestHairRig`: long01 is rigged and the short styles
+  aren't; placed on its rest grid the hair is where it was fitted; the
+  grid's normals face out. `TestHairHang`: upright, the grid stays
+  near its targets; turned upside down, the tips fall 30 cm past the
+  crown. `TestFigure` checks the GPU's hair against `Place`.
+- **Known looks.**
+  - Upside down, the hair folds sharply over the first row, at the
+    nape: from behind, the fold reads as a cut edge.
+  - Lying on her back, the hair is squeezed out from under her onto the
+    floor by the shoulder: the torso's capsule rests on the floor and
+    leaves it no room.
+
 ### Braids and ponytails: a chain
 
 A braid or a ponytail's tail is one particle column: the same `lib/cloth`
@@ -243,5 +296,5 @@ body, the test for stage 2).
 ## State
 
 - [x] Static hair
-- [ ] Long hair simulated
+- [x] Long hair simulated
 - [ ] Chains

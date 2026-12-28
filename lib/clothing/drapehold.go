@@ -137,17 +137,23 @@ func (h *DrapeHold) Jolted() float64 { return h.jolt }
 // top on the hips. At 1 it is free. Its fitted rows stay pinned. The
 // cloth eases in as a hold narrows (cloth.Cloth.HoldReturn).
 func (r *DrapeRig) Hold(c *cloth.Cloth, loose float64) {
-	loose = min(1, max(0, loose))
 	for k := range c.X {
 		dist, drive, down := r.hold(k)
-		l := math.Pow(loose, holdTopPower+(1-holdTopPower)*down)
-		if loose >= holdFree {
-			dist, drive = math.Inf(1), 0
-		} else {
-			dist, drive = dist/(1-l), drive*(1-l)
-		}
-		c.MaxDist[k], c.Drive[k] = dist, drive
+		c.MaxDist[k], c.Drive[k] = LooseHold(dist, drive, down, loose)
 	}
+}
+
+// LooseHold is a particle's max distance and drive at a looseness
+// (DrapeHold.Looseness), from the ones it has held (dist and drive) and
+// how far down its drape it is, 0 at the first free row to 1 at the hem:
+// as DrapeRig.Hold scales them, for other things that hang (hair).
+func LooseHold(dist, drive, down, loose float64) (float64, float64) {
+	loose = min(1, max(0, loose))
+	if loose >= holdFree {
+		return math.Inf(1), 0
+	}
+	l := math.Pow(loose, holdTopPower+(1-holdTopPower)*down)
+	return dist / (1 - l), drive * (1 - l)
 }
 
 // hold is particle k's max distance and drive as the drape's settings

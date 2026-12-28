@@ -88,6 +88,48 @@ type drapeState struct {
 	// tab's say in it, standing.
 	hold  clothing.DrapeHold
 	loose float64
+	// hair is the Hair mode's hairstyle, if it is long, simulated with
+	// the drapes.
+	hair *hairDrape
+}
+
+// hairDrape is a long hairstyle on its grid (figure.HairRig).
+type hairDrape struct {
+	rig   *figure.HairRig
+	c     *cloth.Cloth
+	verts []mh.V3
+}
+
+// active reports whether there is anything to simulate: drapes, or hair.
+func (s *drapeState) active() bool { return len(s.sims) > 0 || s.hair != nil }
+
+// takeHairRig simulates the hairstyle on rig (nil: none), if it isn't
+// already: a new rig starts on its targets.
+func (v *viewer) takeHairRig(rig *figure.HairRig) {
+	s := &v.drapes
+	switch {
+	case rig == nil:
+		s.hair = nil
+	case s.hair == nil || s.hair.rig != rig:
+		s.hair = &hairDrape{rig: rig, c: rig.NewCloth()}
+		s.jump = true
+		log.Printf("hair: %d by %d grid", rig.Rows, rig.Cols)
+	}
+}
+
+// drapeBody fits the ragdoll and soft spheres the drapes and hair
+// collide with to the body's shape, if anything is simulated.
+func (v *viewer) drapeBody() error {
+	s := &v.drapes
+	if !s.active() || s.gen == v.restGen {
+		return nil
+	}
+	rd, err := ragdoll.New(v.model.Skeleton, v.rest, v.joints, v.limits, ragdoll.Options{})
+	if err != nil {
+		return err
+	}
+	s.rd, s.soft, s.gen = rd, figure.SoftSpheres(v.model, v.rest), v.restGen
+	return nil
 }
 
 // drapeKeyNow is what the worn drapes should be built for.
@@ -174,13 +216,8 @@ func (v *viewer) takeDrapes(b drapeBuild) error {
 		}
 	}
 	s.sims, s.key, s.built = b.sims, b.key, true
-	if len(s.sims) > 0 && s.gen != v.restGen {
-		sk := v.model.Skeleton
-		rd, err := ragdoll.New(sk, v.rest, v.joints, v.limits, ragdoll.Options{})
-		if err != nil {
-			return err
-		}
-		s.rd, s.soft, s.gen = rd, figure.SoftSpheres(v.model, v.rest), v.restGen
+	if err := v.drapeBody(); err != nil {
+		return err
 	}
 	for i, sim := range s.sims {
 		r := sim.rig
@@ -239,7 +276,7 @@ func (v *viewer) drapePose() []mh.Affine {
 // holds, as loose as the body's state over the last dt seconds says.
 func (v *viewer) placeDrapes(dt float64) {
 	s := &v.drapes
-	if len(s.sims) == 0 {
+	if !s.active() {
 		return
 	}
 	xf := v.drapePose()
@@ -280,6 +317,16 @@ func (v *viewer) placeDrapes(dt float64) {
 			}
 		}
 	}
+	if h := s.hair; h != nil {
+		c := h.c
+		h.rig.Targets(c, xf)
+		h.rig.Hold(c, s.hold.Looseness())
+		if s.jump {
+			for k := range c.X {
+				c.X[k], c.V[k] = c.Target[k], vec3.T{}
+			}
+		}
+	}
 	s.jump = false
 }
 
@@ -297,7 +344,7 @@ func (v *viewer) simulatedDrapes() bool {
 // ragdoll's.
 func (v *viewer) stepDrapes(dt float64) {
 	s := &v.drapes
-	if len(s.sims) == 0 {
+	if !s.active() {
 		return
 	}
 	if (v.rag != nil) != s.ragdoll {
@@ -333,6 +380,9 @@ func (v *viewer) stepDrapesOnce() {
 			sim.x[k] = mh.V3(p)
 		}
 	}
+	if h := s.hair; h != nil {
+		h.c.Step(ragdollStep, col)
+	}
 }
 
 // drapeColliders are the body's capsules, posed as it is (animated or
@@ -351,8 +401,16 @@ func (v *viewer) drapeColliders() cloth.Colliders {
 	}
 }
 
-// updateDrapes uploads the drapes' meshes, shown with the garments.
+// updateDrapes uploads the drapes' meshes, shown with the garments, and
+// the simulated hair's.
 func (v *viewer) updateDrapes() error {
+	if h, m := v.drapes.hair, v.hair.mesh[0]; h != nil && m != nil {
+		h.verts = h.rig.Place(v.drapePose(), h.c.X, h.verts)
+		if err := v.gpu.UploadVertices(m, v.hair.cur[0].Topology.Pack(h.verts, v.ground)); err != nil {
+			return err
+		}
+		m.Visible = true
+	}
 	for _, sim := range v.drapes.sims {
 		if sim.x == nil {
 			continue

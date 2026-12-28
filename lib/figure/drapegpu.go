@@ -47,6 +47,15 @@ func (b *words) space(n int) uint32 {
 // polygons, then the polygons' points, as compressed lists. seam pairs
 // points whose normals are one: each gets both's polygons.
 func (b *words) polys(n int, faces [][3]int32, seam [][2]int32) (incStart, inc, polyStart, polyVerts uint32) {
+	fs := make([][]int32, len(faces))
+	for i := range faces {
+		fs[i] = faces[i][:]
+	}
+	return b.polyList(n, fs, seam)
+}
+
+// polyList is polys for polygons of any size.
+func (b *words) polyList(n int, faces [][]int32, seam [][2]int32) (incStart, inc, polyStart, polyVerts uint32) {
 	by := make([][]uint32, n)
 	for fi, f := range faces {
 		for _, v := range f {
@@ -69,7 +78,9 @@ func (b *words) polys(n int, faces [][3]int32, seam [][2]int32) (incStart, inc, 
 	pv := make([]uint32, 0, 3*len(faces))
 	for _, f := range faces {
 		ps = append(ps, uint32(len(pv)))
-		pv = append(pv, uint32(f[0]), uint32(f[1]), uint32(f[2]))
+		for _, v := range f {
+			pv = append(pv, uint32(v))
+		}
 	}
 	ps = append(ps, uint32(len(pv)))
 	return incStart, inc, b.u32s(ps...), b.u32s(pv...)

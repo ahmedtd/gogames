@@ -133,7 +133,7 @@ func (v *viewer) simulateHop(secs float64) {
 	v.jig.hop = 0
 	for range int(math.Round(secs / ragdollStep)) {
 		v.stepJiggle(ragdollStep)
-		if len(v.drapes.sims) > 0 {
+		if v.drapes.active() {
 			v.placeDrapes(ragdollStep)
 			v.stepDrapesOnce()
 		}
