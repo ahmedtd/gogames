@@ -162,12 +162,12 @@ func bvhRayTest4(
 	tLo, tHi archsimd.Float32x4,
 	tEnter *[bvhBranchingFactor]float32,
 ) uint8 {
-	loX := archsimd.LoadFloat32x4(childLoX)
-	loY := archsimd.LoadFloat32x4(childLoY)
-	loZ := archsimd.LoadFloat32x4(childLoZ)
-	hiX := archsimd.LoadFloat32x4(childHiX)
-	hiY := archsimd.LoadFloat32x4(childHiY)
-	hiZ := archsimd.LoadFloat32x4(childHiZ)
+	loX := archsimd.LoadFloat32x4Array(childLoX)
+	loY := archsimd.LoadFloat32x4Array(childLoY)
+	loZ := archsimd.LoadFloat32x4Array(childLoZ)
+	hiX := archsimd.LoadFloat32x4Array(childHiX)
+	hiY := archsimd.LoadFloat32x4Array(childHiY)
+	hiZ := archsimd.LoadFloat32x4Array(childHiZ)
 
 	txLo := loX.Sub(pointX).Mul(invSlopeX)
 	txHi := hiX.Sub(pointX).Mul(invSlopeX)
@@ -186,7 +186,7 @@ func bvhRayTest4(
 	tMin = tMin.Max(tLo)
 	tMax = tMax.Min(tHi)
 
-	tMin.Store(tEnter)
+	tMin.StoreArray(tEnter)
 	return tMin.LessEqual(tMax).ToBits()
 }
 

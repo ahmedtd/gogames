@@ -16,12 +16,12 @@ import (
 // ray parameter and barycentric coordinates (b1, b2) into t, b1 and b2; these
 // are only meaningful for lanes that were hit.
 func (l *leafTris) rayIntersect(point, slope fvec4.T, queryLo, queryHi float32, t, b1, b2 *[LeafSize]float32) uint8 {
-	e1x := archsimd.LoadFloat32x4(&l.E1X)
-	e1y := archsimd.LoadFloat32x4(&l.E1Y)
-	e1z := archsimd.LoadFloat32x4(&l.E1Z)
-	e2x := archsimd.LoadFloat32x4(&l.E2X)
-	e2y := archsimd.LoadFloat32x4(&l.E2Y)
-	e2z := archsimd.LoadFloat32x4(&l.E2Z)
+	e1x := archsimd.LoadFloat32x4Array(&l.E1X)
+	e1y := archsimd.LoadFloat32x4Array(&l.E1Y)
+	e1z := archsimd.LoadFloat32x4Array(&l.E1Z)
+	e2x := archsimd.LoadFloat32x4Array(&l.E2X)
+	e2y := archsimd.LoadFloat32x4Array(&l.E2Y)
+	e2z := archsimd.LoadFloat32x4Array(&l.E2Z)
 	dx := archsimd.BroadcastFloat32x4(slope[0])
 	dy := archsimd.BroadcastFloat32x4(slope[1])
 	dz := archsimd.BroadcastFloat32x4(slope[2])
@@ -35,9 +35,9 @@ func (l *leafTris) rayIntersect(point, slope fvec4.T, queryLo, queryHi float32, 
 	// check -- just as Triangle.RayIntersect rejects it up front.
 	invDet := archsimd.BroadcastFloat32x4(1).Div(det)
 
-	sx := archsimd.BroadcastFloat32x4(point[0]).Sub(archsimd.LoadFloat32x4(&l.V0X))
-	sy := archsimd.BroadcastFloat32x4(point[1]).Sub(archsimd.LoadFloat32x4(&l.V0Y))
-	sz := archsimd.BroadcastFloat32x4(point[2]).Sub(archsimd.LoadFloat32x4(&l.V0Z))
+	sx := archsimd.BroadcastFloat32x4(point[0]).Sub(archsimd.LoadFloat32x4Array(&l.V0X))
+	sy := archsimd.BroadcastFloat32x4(point[1]).Sub(archsimd.LoadFloat32x4Array(&l.V0Y))
+	sz := archsimd.BroadcastFloat32x4(point[2]).Sub(archsimd.LoadFloat32x4Array(&l.V0Z))
 	b1v := sx.Mul(px).Add(sy.Mul(py)).Add(sz.Mul(pz)).Mul(invDet)
 
 	qx := sy.Mul(e1z).Sub(sz.Mul(e1y))
@@ -56,8 +56,8 @@ func (l *leafTris) rayIntersect(point, slope fvec4.T, queryLo, queryHi float32, 
 		And(tv.Greater(archsimd.BroadcastFloat32x4(queryLo))).
 		And(tv.Less(archsimd.BroadcastFloat32x4(queryHi)))
 
-	tv.Store(t)
-	b1v.Store(b1)
-	b2v.Store(b2)
+	tv.StoreArray(t)
+	b1v.StoreArray(b1)
+	b2v.StoreArray(b2)
 	return hit.ToBits()
 }
