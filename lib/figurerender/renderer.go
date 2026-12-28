@@ -88,6 +88,8 @@ type Mesh struct {
 	Visible, Overlay bool
 
 	sheer bool // drawn blended, after the opaque meshes
+	// fringe meshes are drawn in both: solid, then their fringe blended.
+	fringe bool
 	// firstVertex and nverts are its vertices' range, firstIndex and icap
 	// its indices', and nindex the indices drawn.
 	firstVertex, nverts uint64
@@ -196,7 +198,7 @@ func New(device *wgpu.Device, queue *wgpu.Queue, format gputypes.TextureFormat, 
 	}); err != nil {
 		return nil, fmt.Errorf("pipeline layout: %w", err)
 	}
-	pipeline := func(label string, compare gputypes.CompareFunction, write bool, blend *gputypes.BlendState) (*wgpu.RenderPipeline, error) {
+	pipeline := func(label, fs string, compare gputypes.CompareFunction, write bool, blend *gputypes.BlendState) (*wgpu.RenderPipeline, error) {
 		return device.CreateRenderPipeline(&wgpu.RenderPipelineDescriptor{
 			Label:  label,
 			Layout: r.layout,
@@ -215,7 +217,7 @@ func New(device *wgpu.Device, queue *wgpu.Queue, format gputypes.TextureFormat, 
 			},
 			Fragment: &wgpu.FragmentState{
 				Module:     r.shader,
-				EntryPoint: "fs_main",
+				EntryPoint: fs,
 				Targets:    []gputypes.ColorTargetState{{Format: format, Blend: blend, WriteMask: gputypes.ColorWriteMaskAll}},
 			},
 			Primitive: gputypes.PrimitiveState{
@@ -233,16 +235,16 @@ func New(device *wgpu.Device, queue *wgpu.Queue, format gputypes.TextureFormat, 
 			Multisample: gputypes.DefaultMultisampleState(),
 		})
 	}
-	if r.pipeline, err = pipeline("mesh", gputypes.CompareFunctionLess, true, nil); err != nil {
+	if r.pipeline, err = pipeline("mesh", "fs_main", gputypes.CompareFunctionLess, true, nil); err != nil {
 		return nil, fmt.Errorf("pipeline: %w", err)
 	}
-	if r.overlay, err = pipeline("overlay", gputypes.CompareFunctionAlways, false, nil); err != nil {
+	if r.overlay, err = pipeline("overlay", "fs_main", gputypes.CompareFunctionAlways, false, nil); err != nil {
 		return nil, fmt.Errorf("overlay pipeline: %w", err)
 	}
 	// Sheer meshes: premultiplied alpha, so a highlight can be bright where
 	// the cloth lets most light through.
 	over := gputypes.BlendComponent{SrcFactor: gputypes.BlendFactorOne, DstFactor: gputypes.BlendFactorOneMinusSrcAlpha, Operation: gputypes.BlendOperationAdd}
-	if r.sheer, err = pipeline("sheer", gputypes.CompareFunctionLess, false, &gputypes.BlendState{Color: over, Alpha: over}); err != nil {
+	if r.sheer, err = pipeline("sheer", "fs_blend", gputypes.CompareFunctionLess, false, &gputypes.BlendState{Color: over, Alpha: over}); err != nil {
 		return nil, fmt.Errorf("sheer pipeline: %w", err)
 	}
 	if r.uniforms, err = device.CreateBuffer(&wgpu.BufferDescriptor{
@@ -278,7 +280,7 @@ func New(device *wgpu.Device, queue *wgpu.Queue, format gputypes.TextureFormat, 
 // AddMesh adds a mesh of nverts vertices (see UploadVertices) and these
 // triangles, which index its vertices from 0, in mat. It is visible.
 func (r *Renderer) AddMesh(label string, nverts int, indices []uint32, mat Material) (m *Mesh, err error) {
-	m = &Mesh{Visible: true, sheer: mat.Sheer > 0, mask: rayMask(&mat), nindex: uint32(len(indices))}
+	m = &Mesh{Visible: true, sheer: mat.Sheer > 0, fringe: mat.Fringe > 0 && mat.AlphaCutoff > 0, mask: rayMask(&mat), nindex: uint32(len(indices))}
 	defer func() {
 		if err != nil {
 			err = fmt.Errorf("%s: %w", label, err)
@@ -542,9 +544,9 @@ func (r *Renderer) Draw(enc *wgpu.CommandEncoder, target *wgpu.TextureView, fbW,
 		return err
 	}
 	pass.SetViewport(gputypes.Viewport{X: vp.X, Y: vp.Y, Width: vp.W, Height: vp.H, MinDepth: 0, MaxDepth: 1})
-	// Opaque meshes, then sheer ones blended over them (testing depth, not
-	// writing it), then overlays. Traced, the rays draw all but the
-	// overlays.
+	// Opaque meshes, then sheer ones and fringes blended over them
+	// (testing depth, not writing it), then overlays. Traced, the rays
+	// draw all but the overlays.
 	type stage struct {
 		p              *wgpu.RenderPipeline
 		overlay, sheer bool
@@ -560,7 +562,8 @@ func (r *Renderer) Draw(enc *wgpu.CommandEncoder, target *wgpu.TextureView, fbW,
 		pass.SetPipeline(stage.p)
 		pass.SetBindGroup(0, sceneBG, nil)
 		for _, m := range r.meshes {
-			if !m.Visible || m.Overlay != stage.overlay || m.sheer != stage.sheer || m.nindex == 0 {
+			drawn := m.sheer == stage.sheer || (m.fringe && stage.sheer && !m.Overlay)
+			if !m.Visible || m.Overlay != stage.overlay || !drawn || m.nindex == 0 {
 				continue
 			}
 			pass.SetBindGroup(1, m.bindGroup, nil)

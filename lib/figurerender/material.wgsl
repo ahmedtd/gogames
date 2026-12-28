@@ -12,8 +12,10 @@ struct Material {
     // y its pattern's repeat along the edge as a fraction of its width;
     // 3 a cord's twisted strands; 4 gathered folds, with the UVs a fold
     // phase and depth (clothing.FoldDepthUV) and y the fold spacing in
-    // meters.
+    // meters; 5 hair (hair_light).
     grain: vec4<f32>,
+    // x: the fringe's alpha floor (0: no fringe), y: hair's lobe shift.
+    extra: vec4<f32>,
 };
 
 // MeshRecord is a mesh's material and where its data is: its first
@@ -240,4 +242,45 @@ fn light(mat: Material, albedo: vec3<f32>, n: vec3<f32>, v: vec3<f32>, key: vec3
         alpha = 1.0 - pow(1.0 - mat.grain.z, 1.0 / cosv);
     }
     return vec4<f32>((c + shine / alpha) * alpha, alpha);
+}
+
+// is_hair reports whether mat shades as hair (GrainHair).
+fn is_hair(mat: Material) -> bool {
+    return mat.grain.w > 4.5 && mat.grain.w < 5.5;
+}
+
+// strand_spec is one Kajiya-Kay lobe: the highlight of strands along t
+// (unit), for the half vector h, at an exponent.
+fn strand_spec(t: vec3<f32>, h: vec3<f32>, exponent: f32) -> f32 {
+    let th = dot(t, h);
+    let sin_th = sqrt(max(1.0 - th * th, 0.0));
+    return pow(sin_th, exponent);
+}
+
+// hair_light shades hair (GrainHair) of albedo with normal n, strands
+// along t (unit, in the surface), seen along v and lit as light() lights
+// a surface: wrapped diffuse from the key, the fill and the sky, and a
+// highlight across the strands in two lobes (Scheuermann, "Hair Rendering
+// and Shading", 2004): a white one, tight, its strands tilted towards the
+// root by the shift, and one tinted with the albedo, broader, tilted the
+// other way. It is opaque (alpha 1).
+fn hair_light(mat: Material, albedo: vec3<f32>, n: vec3<f32>, t: vec3<f32>, v: vec3<f32>, key: vec3<f32>, fill: vec3<f32>, key_vis: f32) -> vec4<f32> {
+    let wrap = mat.params.y;
+    let nk = dot(n, key);
+    let dk = key_vis * max((nk + wrap) / (1.0 + wrap), 0.0);
+    let df = max((dot(n, fill) + wrap) / (1.0 + wrap), 0.0);
+    let sky = mix(vec3<f32>(0.10, 0.09, 0.08), vec3<f32>(0.22, 0.24, 0.28), n.y * 0.5 + 0.5);
+    let c = albedo * (sky + 0.95 * dk * vec3<f32>(1.0, 0.96, 0.90) + 0.30 * df * vec3<f32>(0.80, 0.88, 1.0));
+
+    let h = normalize(key + v);
+    let shift = mat.extra.y;
+    let t1 = normalize(t + n * shift);
+    let t2 = normalize(t - n * (1.5 * shift));
+    // Lit strands only: the highlight fades past the terminator.
+    let lit = key_vis * smoothstep(-0.1, 0.3, nk);
+    let tint = albedo / max(max(albedo.r, max(albedo.g, albedo.b)), 0.02);
+    let s1 = mat.params.z * strand_spec(t1, h, mat.params.w);
+    let s2 = 0.5 * mat.params.z * strand_spec(t2, h, 0.25 * mat.params.w);
+    let shine = lit * (s1 * vec3<f32>(1.0, 0.97, 0.92) + s2 * tint * vec3<f32>(1.0, 0.97, 0.92));
+    return vec4<f32>(c + shine, 1.0);
 }

@@ -38,6 +38,18 @@ fn vs_main(@location(0) pos: vec3<f32>, @location(1) normal: vec3<f32>, @locatio
 
 @fragment
 fn fs_main(in: VSOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+    return shade_fragment(in, front, false);
+}
+
+// fs_blend draws the blended meshes: sheer ones, and fringes (the texels
+// a fringed cutout's opaque pass discarded, down to its floor, blended
+// by their alpha).
+@fragment
+fn fs_blend(in: VSOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+    return shade_fragment(in, front, true);
+}
+
+fn shade_fragment(in: VSOut, front: bool, blended: bool) -> vec4<f32> {
     // Sample before any branch: implicit-derivative sampling must stay in
     // uniform control flow.
     let rec = records[slot.x];
@@ -45,6 +57,13 @@ fn fs_main(in: VSOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     let texel = textureSample(albedo_tex, albedo_sampler, in.uv, rec.albedo_layer);
     let surf = textureSample(surface_tex, albedo_sampler, in.uv, rec.surface_layer);
     let laceFine = fwidth(in.uv.y);
+    // The surface's direction of increasing v (hair's strands), from the
+    // screen derivatives: dP/dv = (ux dP/dy - uy dP/dx) / det.
+    let wx = dpdx(in.world);
+    let wy = dpdy(in.world);
+    let ux = dpdx(in.uv);
+    let uy = dpdy(in.uv);
+    let strand = ux.x * wy - uy.x * wx;
     // Grain (material.wgsl's grain), as a bump: the height's screen
     // derivatives tilt the normal (bump mapping without tangents). The
     // branch reads a uniform, so the derivatives stay in uniform control
@@ -66,7 +85,15 @@ fn fs_main(in: VSOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
         bump = sign(bumpDet) * (dpdx(hm) * r1 + dpdy(hm) * r2);
         crease = gs.crease;
     }
-    if (texel.a < mat.params.x) {
+    let fringed = mat.extra.x > 0.0 && mat.params.x > 0.0;
+    var alpha_in = 1.0;
+    if (blended && fringed) {
+        // The fringe: what the opaque pass left, down to the floor.
+        if (texel.a >= mat.params.x || texel.a < mat.extra.x) {
+            discard;
+        }
+        alpha_in = texel.a;
+    } else if (texel.a < mat.params.x) {
         discard;
     }
     if (mat.grain.w > 1.5 && mat.grain.w < 2.5) {
@@ -86,7 +113,17 @@ fn fs_main(in: VSOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     }
     let v = normalize(u.eye.xyz - in.world);
     let albedo = texel.rgb * mat.tint.rgb * crease;
-    let shaded = light(mat, albedo, n, v, normalize(u.key_dir.xyz), normalize(u.fill_dir.xyz), surf.r, surf.g, 1.0);
+    var shaded: vec4<f32>;
+    if (is_hair(mat)) {
+        // The strand direction, in the surface (sign doesn't matter but
+        // for the lobes' shift, which is small).
+        var t = strand - n * dot(strand, n);
+        t = t / max(length(t), 1e-12);
+        shaded = hair_light(mat, albedo, n, t, v, normalize(u.key_dir.xyz), normalize(u.fill_dir.xyz), 1.0);
+    } else {
+        shaded = light(mat, albedo, n, v, normalize(u.key_dir.xyz), normalize(u.fill_dir.xyz), surf.r, surf.g, 1.0);
+    }
+    shaded = vec4<f32>(shaded.rgb * alpha_in, shaded.a * alpha_in);
     // Gamma is encoded before premultiplying, as the blend expects.
     let alpha = shaded.a;
     var lit = shaded.rgb / alpha;

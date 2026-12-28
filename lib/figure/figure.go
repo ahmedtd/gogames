@@ -39,6 +39,11 @@ type Spec struct {
 	Garments []string
 	// Skin names the skin mesh (Assets.Skin); "" is the assets' default.
 	Skin string
+	// Hair, Eyebrows and Eyelashes name the hairstyle, eyebrows and
+	// eyelashes (Assets.Hair); "" is none. HairColor is their linear
+	// colour (HairColor); zero is BrownHair.
+	Hair, Eyebrows, Eyelashes string
+	HairColor                 [3]float64
 }
 
 // Figure is one person, drawn by a renderer: its body shape, skin, eyes
@@ -66,6 +71,8 @@ type Figure struct {
 
 	skin, eyes  *fr.Mesh
 	skinS, eyeS *skinned // baked at rest
+	// hair are the hairstyle, eyebrows and eyelashes, skinned.
+	hair []*fr.Mesh
 	// bones are the skeleton's transforms on the GPU, which skin the
 	// baked meshes; boneXF the last step's, for Upload.
 	bones    *fr.Bones
@@ -282,6 +289,10 @@ func New(r *fr.Renderer, a *Assets, name string, s Spec) (_ *Figure, err error) 
 		}
 	}
 
+	if err := f.addHair(s); err != nil {
+		return nil, err
+	}
+
 	f.tissue = jiggle.New(sk, f.joints, jiggle.Bones(sk, a.Mods.Macro(s.Body)))
 	if len(f.drapes) > 0 {
 		if f.rd, err = ragdoll.New(sk, f.rest[:m.BodyVerts], f.joints, f.limits, ragdoll.Options{}); err != nil {
@@ -290,6 +301,39 @@ func New(r *fr.Renderer, a *Assets, name string, s Spec) (_ *Figure, err error) 
 		f.soft = SoftSpheres(m, f.rest)
 	}
 	return f, nil
+}
+
+// addHair adds s's hairstyle, eyebrows and eyelashes, skinned with the
+// body.
+func (f *Figure) addHair(s Spec) error {
+	color := s.HairColor
+	if color == ([3]float64{}) {
+		color = BrownHair
+	}
+	for _, h := range []struct {
+		kind, name string
+		shade      float64
+	}{{mh.Hair, s.Hair, 1}, {mh.Eyebrows, s.Eyebrows, eyebrowShade}, {mh.Eyelashes, s.Eyelashes, eyelashShade}} {
+		if h.name == "" {
+			continue
+		}
+		ha, err := f.a.Hair(h.kind, h.name)
+		if err != nil {
+			return err
+		}
+		mat := HairMaterial(color, h.shade, ha.Curly)
+		mat.Texture = ha.Texture
+		mesh, err := f.r.AddMesh(f.name+": "+h.kind, len(ha.topo.Src), ha.topo.Indices, mat)
+		if err != nil {
+			return err
+		}
+		mesh.Visible = false
+		f.hair = append(f.hair, mesh)
+		if err := f.attach(mesh, newSkinned(ha.topo, ha.Proxy.Fit(f.rest), nil, f.proxyInfluences(ha.Proxy))); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // addDrapes hangs garment g's drapes at rest and adds their meshes.
@@ -539,6 +583,9 @@ func (f *Figure) Upload() error {
 	if f.eyes != nil {
 		f.eyes.Visible = true
 	}
+	for _, m := range f.hair {
+		m.Visible = true
+	}
 	for _, g := range f.garments {
 		for _, p := range g.parts {
 			p.mesh.Visible = true
@@ -567,6 +614,9 @@ func (f *Figure) Remove() {
 	}
 	rm(f.skin)
 	rm(f.eyes)
+	for _, m := range f.hair {
+		rm(m)
+	}
 	for _, g := range f.garments {
 		for _, p := range g.parts {
 			rm(p.mesh)
@@ -586,5 +636,5 @@ func (f *Figure) Remove() {
 	if f.bones != nil {
 		f.r.RemoveBones(f.bones)
 	}
-	f.skin, f.eyes, f.garments, f.drapes, f.bones = nil, nil, nil, nil, nil
+	f.skin, f.eyes, f.hair, f.garments, f.drapes, f.bones = nil, nil, nil, nil, nil, nil
 }

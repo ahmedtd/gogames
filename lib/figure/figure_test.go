@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 
@@ -64,7 +65,8 @@ func TestFigure(t *testing.T) {
 	a := testAssets(t)
 	r := testRenderer(t, a)
 	specs := []Spec{
-		{Body: mh.Values{"macrodetails/Gender": 0}, Garments: garments("dirndltop", "pleatedskirt")},
+		{Body: mh.Values{"macrodetails/Gender": 0}, Garments: garments("dirndltop", "pleatedskirt"),
+			Hair: "long01", Eyebrows: "eyebrow001", Eyelashes: "eyelashes01", HairColor: BlondeHair},
 		{Body: mh.Values{"macrodetails/Gender": 0, "macrodetails/Age": 0.8, "skin/melanin": 1}, Garments: garments("lacedbodice", "skirt")},
 		{Body: mh.Values{"macrodetails/Gender": 1}, Skin: "male_generic", Garments: garments("skirt")},
 	}
@@ -77,6 +79,9 @@ func TestFigure(t *testing.T) {
 		}
 		if len(f.drapes) == 0 {
 			t.Fatalf("figure %d: no drapes", i)
+		}
+		if want := len(slices.DeleteFunc([]string{s.Hair, s.Eyebrows, s.Eyelashes}, func(n string) bool { return n == "" })); len(f.hair) != want {
+			t.Fatalf("figure %d: %d hair meshes, want %d", i, len(f.hair), want)
 		}
 		skin, _ := a.Skin(s.Skin)
 		if n := len(f.restSkin); n != len(skin.Proxy.Verts) {

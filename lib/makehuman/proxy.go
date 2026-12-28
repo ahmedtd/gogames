@@ -59,6 +59,40 @@ func EyesPath(dataDir, variant string) string {
 	return filepath.Join(dataDir, "eyes", variant, variant+".mhclo")
 }
 
+// Kinds of vendored proxies besides skins and eyes, by their directory in
+// the data: hairstyles, eyebrows and eyelashes.
+const (
+	Hair      = "hair"
+	Eyebrows  = "eyebrows"
+	Eyelashes = "eyelashes"
+)
+
+// Proxies lists the vendored proxies of a kind (Hair, Eyebrows or
+// Eyelashes), by name. ProxyPath gives a name's .mhclo file.
+func Proxies(dataDir, kind string) ([]string, error) {
+	des, err := os.ReadDir(filepath.Join(dataDir, kind))
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	var names []string
+	for _, de := range des {
+		if de.IsDir() {
+			if _, err := os.Stat(ProxyPath(dataDir, kind, de.Name())); err == nil {
+				names = append(names, de.Name())
+			}
+		}
+	}
+	return names, nil
+}
+
+// ProxyPath returns the .mhclo file of a vendored proxy of a kind.
+func ProxyPath(dataDir, kind, name string) string {
+	return filepath.Join(dataDir, kind, name, name+".mhclo")
+}
+
 // ProxyMeshes lists the vendored replacement skins (data/proxymeshes),
 // by name. ProxyMeshPath gives a name's .proxy file.
 func ProxyMeshes(dataDir string) ([]string, error) {
@@ -114,7 +148,9 @@ func LoadProxy(path string) (*Proxy, error) {
 				}
 				continue
 			}
-			inVerts = false
+			// A header line between "verts" and the data (some hair
+			// files put their material there) doesn't end it.
+			inVerts = len(p.Ref) == 0
 		}
 		switch fs[0] {
 		case "name":

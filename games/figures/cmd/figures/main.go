@@ -102,17 +102,21 @@ var cast = []struct {
 	body     mh.Values
 	skin     string // the skin mesh; "" the female default
 	garments []string
-	x, z     float64
-	heading  float64 // radians about +y; 0 faces +z, the camera
-	move     [2]float64
-	focus    mh.V3
-	tint     [4]float32
+	// hair, eyebrows and eyelashes, and the hair's colour
+	hair, brows, lashes string
+	hairColor           [3]float64
+	x, z                float64
+	heading             float64 // radians about +y; 0 faces +z, the camera
+	move                [2]float64
+	focus               mh.V3
+	tint                [4]float32
 }{
 	{
 		name:     "dirndl",
 		body:     mh.Values{"macrodetails/Gender": 0},
 		garments: []string{"dirndltop", "pleatedskirt"},
-		x:        -1.1, z: -0.5, heading: 0.35,
+		hair:     "long01", brows: "eyebrow001", lashes: "eyelashes01", hairColor: figure.BlondeHair,
+		x: -1.1, z: -0.5, heading: 0.35,
 		move: [2]float64{-1.6, 2}, focus: mh.V3{-1.2, 1.4, 6},
 		tint: [4]float32{0.95, 0.35, 0.3, 1},
 	},
@@ -121,7 +125,8 @@ var cast = []struct {
 		body: mh.Values{"macrodetails/Gender": 0, "macrodetails/Age": 0.75, "macrodetails-universal/Weight": 0.8, "breast/BreastSize": 0.85,
 			"macrodetails/African": 0.8, "macrodetails/Caucasian": 0.1, "macrodetails/Asian": 0.1},
 		garments: []string{"lacedbodice", "skirt"},
-		x:        1, z: -1, heading: 0,
+		hair:     "afro01", brows: "eyebrow006", lashes: "eyelashes02", hairColor: figure.BlackHair,
+		x: 1, z: -1, heading: 0,
 		move: [2]float64{-1, -1.2}, focus: mh.V3{0, 1.5, 4},
 		tint: [4]float32{0.95, 0.75, 0.25, 1},
 	},
@@ -131,7 +136,8 @@ var cast = []struct {
 			"macrodetails/African": 0.1, "macrodetails/Caucasian": 0.1, "macrodetails/Asian": 0.8},
 		skin:     "male_generic",
 		garments: []string{"skirt"},
-		x:        1.5, z: 1, heading: -0.35,
+		hair:     "short02", brows: "eyebrow010", lashes: "eyelashes03", hairColor: figure.DarkBrownHair,
+		x: 1.5, z: 1, heading: -0.35,
 		move: [2]float64{1.8, -2}, focus: mh.V3{1.2, 1.3, 4},
 		tint: [4]float32{0.3, 0.8, 0.85, 1},
 	},
@@ -362,7 +368,8 @@ func (g *game) setup(device *wgpu.Device, queue *wgpu.Queue, format gputypes.Tex
 		for _, n := range c.garments {
 			paths = append(paths, filepath.Join(g.o.garments, n+".garment"))
 		}
-		f, err := figure.New(r, g.a, c.name, figure.Spec{Body: c.body, Skin: c.skin, Garments: paths})
+		f, err := figure.New(r, g.a, c.name, figure.Spec{Body: c.body, Skin: c.skin, Garments: paths,
+			Hair: c.hair, Eyebrows: c.brows, Eyelashes: c.lashes, HairColor: c.hairColor})
 		if err != nil {
 			return fmt.Errorf("%s: %w", c.name, err)
 		}

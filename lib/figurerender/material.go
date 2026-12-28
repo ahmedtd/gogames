@@ -27,6 +27,12 @@ const (
 	// a depth (clothing.FoldDepthUV); GrainScale is the fold spacing in
 	// meters.
 	GrainGather
+	// GrainHair shades hair cards whose strands run along the texture's
+	// v: a highlight across the strands (Kajiya-Kay) in two lobes, a
+	// white one shifted towards the root by HairShift and one tinted
+	// with the albedo shifted the other way. Spec and Shininess are the
+	// first lobe's; the second is broader. It needs no GrainStrength.
+	GrainHair
 )
 
 // Material is the shading of a mesh: its texture times its tint, lit by
@@ -50,6 +56,14 @@ type Material struct {
 	// 0 is opaque. Sheer meshes are drawn after the opaque ones, over
 	// them.
 	Sheer float32
+	// Fringe, with an AlphaCutoff, draws the texels the cutoff discards
+	// too, down to this alpha, blended by their alpha after the opaque
+	// meshes (soft edges for hair; ray traced, they are see-through
+	// layers). 0 is none.
+	Fringe float32
+	// HairShift is GrainHair's lobe shift along the normal, as a
+	// fraction of the strand direction.
+	HairShift float32
 	// Texture is the albedo, sRGB; nil is white.
 	Texture *image.RGBA
 	// Surface is linear: red is body paint's coverage, green its gloss
@@ -58,7 +72,7 @@ type Material struct {
 }
 
 // materialSize is the size of the shader's Material.
-const materialSize = 48
+const materialSize = 64
 
 // pack is m as the shader's Material.
 func (m *Material) pack() []byte {
@@ -67,6 +81,7 @@ func (m *Material) pack() []byte {
 		m.Tint[0], m.Tint[1], m.Tint[2], m.Tint[3],
 		m.AlphaCutoff, m.Wrap, m.Spec, m.Shininess,
 		m.GrainStrength, m.GrainScale, m.Sheer, float32(m.Grain),
+		m.Fringe, m.HairShift, 0, 0,
 	} {
 		b = binary.LittleEndian.AppendUint32(b, math.Float32bits(x))
 	}

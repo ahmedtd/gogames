@@ -3,6 +3,7 @@ package makehuman
 import (
 	"math"
 	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 )
@@ -481,6 +482,44 @@ func TestGlutes(t *testing.T) {
 	for i := range got {
 		if d := got[i].Sub(want[i]).Len(); d > 1e-12 {
 			t.Fatalf("vertex %d moved %g m", i, d)
+		}
+	}
+}
+
+// TestHairProxies loads every vendored hairstyle, eyebrow and eyelash and
+// checks each fits a morphed body without flying apart: every fitted
+// vertex within a head's reach of the head.
+func TestHairProxies(t *testing.T) {
+	m := loadTestModel(t)
+	body, err := m.Morph(DefaultFemale().Targets())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, kind := range []string{Hair, Eyebrows, Eyelashes} {
+		names, err := Proxies(m.DataDir, kind)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(names) == 0 {
+			t.Fatalf("no %s", kind)
+		}
+		for _, name := range names {
+			p, err := LoadProxy(ProxyPath(m.DataDir, kind, name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			fit := p.Fit(body)
+			lo, hi := math.Inf(1), math.Inf(-1)
+			for _, v := range fit {
+				lo, hi = min(lo, v[1]), max(hi, v[1])
+			}
+			t.Logf("%s/%s: %d verts, %d faces, %.2f to %.2f m up, texture %s", kind, name, len(fit), len(p.Faces), lo, hi, filepath.Base(p.Material.DiffuseTexture))
+			if p.Material.DiffuseTexture == "" {
+				t.Errorf("%s/%s: no texture", kind, name)
+			}
+			if hi-lo > 1.2 || hi-lo <= 0 {
+				t.Errorf("%s/%s: spans %.2f m", kind, name, hi-lo)
+			}
 		}
 	}
 }

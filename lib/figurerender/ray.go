@@ -61,9 +61,12 @@ const (
 	maskSheer              // see-through
 )
 
-// rayMask is the kind of surface mat makes.
+// rayMask is the kind of surface mat makes: a fringed cutout is both a
+// cutout, where solid, and sheer, at its fringe.
 func rayMask(mat *Material) uint8 {
 	switch {
+	case mat.Fringe > 0 && mat.AlphaCutoff > 0:
+		return maskCutout | maskSheer
 	case mat.Sheer > 0:
 		return maskSheer
 	case mat.AlphaCutoff > 0 || mat.Grain == GrainLace:

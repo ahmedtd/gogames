@@ -2,6 +2,7 @@ package figurerender
 
 import (
 	"encoding/binary"
+	"fmt"
 	"image"
 	"image/color"
 	"image/png"
@@ -457,4 +458,76 @@ func TestSkin(t *testing.T) {
 	if got := readVertices(t, r, m); math.Abs(float64(got[0]-(-1+0.5))) > 1e-5 {
 		t.Errorf("moved: x %g, want -0.5", got[0])
 	}
+}
+
+// TestFringe: a fringed cutout (hair) is solid where its texture's alpha
+// is at the cutoff or above, clear below its floor, and blended by its
+// alpha between, raster and ray traced alike.
+func TestFringe(t *testing.T) {
+	device := testDevice(t)
+	r, err := New(device, device.Queue(), gputypes.TextureFormatRGBA8Unorm, Options{TextureSize: 16})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Three bands across: clear, fringe (alpha 0.3) and solid.
+	tex := solid(16, color.RGBA{230, 200, 150, 255})
+	for y := range 16 {
+		for x := range 16 {
+			a := uint8(255)
+			switch {
+			case x < 6:
+				a = 0
+			case x < 11:
+				a = 77
+			}
+			tex.Pix[y*tex.Stride+4*x+3] = a
+		}
+	}
+	mesh, err := r.AddMesh("hair", 4, quadIndices, Material{Tint: [4]float32{1, 1, 1, 1}, AlphaCutoff: 0.6, Fringe: 0.1,
+		Grain: GrainHair, Wrap: 0.3, Spec: 0.12, Shininess: 60, HairShift: 0.1, Texture: tex})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.UploadVertices(mesh, quad(0)); err != nil {
+		t.Fatal(err)
+	}
+	view := View{Eye: [3]float64{0, 0, 3}, Right: [3]float64{1, 0, 0}, Up: [3]float64{0, 1, 0}, Back: [3]float64{0, 0, 1}, FovY: 0.9,
+		Key: [3]float64{0.3, 0.5, 1}, Fill: [3]float64{-0.7, -0.1, 0.5}}
+	const w, h = 64, 48
+	check := func(traced bool) {
+		if traced && !r.CanRayTrace() {
+			return
+		}
+		if err := r.SetRayTraced(traced); err != nil {
+			t.Fatal(err)
+		}
+		img, err := r.Capture(w, h, func(enc *wgpu.CommandEncoder, target *wgpu.TextureView) error {
+			return r.Draw(enc, target, w, h, Viewport{X: 0, Y: 0, W: w, H: h}, &view)
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The bands' middles: u 0.17, 0.53 and 0.85 across the quad.
+		bg, mid, full := img.RGBAAt(2, 2), img.RGBAAt(33, 24), img.RGBAAt(44, 24)
+		if clear := img.RGBAAt(21, 24); clear != bg {
+			t.Errorf("traced %v: the clear band is %v, not the background %v", traced, clear, bg)
+		}
+		// The rays blend in linear light, then encode gamma; the
+		// rasterizer, drawing to this target (not sRGB), blends the
+		// encoded values.
+		lin := func(c uint8) float64 {
+			if traced {
+				return math.Pow(float64(c)/255, 2.2)
+			}
+			return float64(c) / 255
+		}
+		f := (lin(mid.R) - lin(bg.R)) / (lin(full.R) - lin(bg.R))
+		t.Logf("traced %v: background %v, fringe %v, solid %v: the fringe %.2f of the way", traced, bg, mid, full, f)
+		if full.R < bg.R+60 || math.Abs(f-0.3) > 0.1 {
+			t.Errorf("traced %v: the fringe is %.2f of the way from the background to the solid band", traced, f)
+			writePNG(t, fmt.Sprintf("fringe_%v.png", traced), img)
+		}
+	}
+	check(false)
+	check(true)
 }

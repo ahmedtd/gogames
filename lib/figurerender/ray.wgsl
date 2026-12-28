@@ -176,6 +176,24 @@ fn keeps(x: RayIntersection, dir: vec3<f32>) -> bool {
     return true;
 }
 
+// fringe_alpha is a fringed cutout's opacity at a candidate hit: its
+// texel's alpha where it is fringe (below the cutoff, down to the floor),
+// else 0 (solid there, which the solid query takes, or clear).
+fn fringe_alpha(x: RayIntersection, dir: vec3<f32>) -> f32 {
+    let h = hit_of(x, dir);
+    let mat = h.rec.material;
+    let a = textureSampleLevel(albedo_tex, albedo_sampler, h.uv, h.rec.albedo_layer, lod(h, footprint(x.t), dir)).a;
+    if (a >= mat.params.x || a < mat.extra.x) {
+        return 0.0;
+    }
+    return a;
+}
+
+// is_fringed reports whether a record is a fringed cutout's.
+fn is_fringed(rec: MeshRecord) -> bool {
+    return rec.material.extra.x > 0.0 && rec.material.params.x > 0.0;
+}
+
 // sheer_alpha is a sheer layer's opacity seen along dir (as light() has
 // it).
 fn sheer_alpha(x: RayIntersection, dir: vec3<f32>) -> f32 {
@@ -204,6 +222,9 @@ fn key_visibility(h: Hit, key: vec3<f32>, t: f32) -> f32 {
         if (rec.material.grain.z > 0.0) {
             // Sheer: dimmed, and on through it.
             through *= 1.0 - sheer_alpha(c, key);
+        } else if (is_fringed(rec) && !keeps(c, key)) {
+            // A fringe: dimmed by its alpha.
+            through *= 1.0 - fringe_alpha(c, key);
         } else if (keeps(c, key)) {
             rayQueryConfirmIntersection(&rq);
         }
@@ -250,6 +271,16 @@ fn shade(hit: Hit, dir: vec3<f32>, t: f32) -> vec4<f32> {
     }
     let albedo = texel.rgb * mat.tint.rgb * crease;
     let key = normalize(u.key_dir.xyz);
+    if (is_hair(mat)) {
+        // The strands run along v: the UV gradient, in the surface.
+        var st = h.grad_v - h.normal * dot(h.grad_v, h.normal);
+        st = st / max(length(st), 1e-12);
+        var hv = 1.0;
+        if (dot(h.normal, key) > -0.2) {
+            hv = key_visibility(h, key, t);
+        }
+        return hair_light(mat, albedo, h.normal, st, -dir, key, normalize(u.fill_dir.xyz), hv);
+    }
     // Wrapped diffuse lights a surface a little past its terminator,
     // where the key's ray would find the surface itself: the shadow fades
     // in across that band rather than cutting it off.
@@ -306,6 +337,10 @@ fn fs_main(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
             break;
         }
         let c = rayQueryGetCandidateIntersection(&sq);
+        // A fringed cutout is a layer only where it is fringe.
+        if (is_fringed(records[c.instance_custom_data]) && fringe_alpha(c, dir) <= 0.0) {
+            continue;
+        }
         // Insert it in order; past the nearest MAX_LAYERS it is dropped.
         var k = min(n, MAX_LAYERS - 1);
         if (n == MAX_LAYERS && c.t >= layers[k].t) {
@@ -327,7 +362,13 @@ fn fs_main(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
     var lit = vec3<f32>(0.0);
     var through = 1.0;
     for (var i = 0; i < n; i++) {
-        let c = shade(hit_of(layers[i].x, dir), dir, layers[i].t);
+        let lh = hit_of(layers[i].x, dir);
+        var c = shade(lh, dir, layers[i].t);
+        if (is_fringed(lh.rec)) {
+            // Opaque where solid: the fringe's alpha makes it a layer.
+            let a = fringe_alpha(layers[i].x, dir);
+            c = vec4<f32>(c.rgb * a, a);
+        }
         lit += through * c.rgb;
         through *= 1.0 - c.a;
     }

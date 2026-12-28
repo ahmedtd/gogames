@@ -19,7 +19,9 @@ posed each frame and drawn by a `figurerender.Renderer`.
   values (modifiers, and the skin tone under `skin/` IDs, as in the
   viewer), the garment files, innermost first, and the skin mesh (""
   for the assets' default; `male_generic` for a man). Every skin shares
-  hm08's UV layout, so garments fit any of them. `New` morphs the body,
+  hm08's UV layout, so garments fit any of them. It also names a
+  hairstyle, eyebrows and eyelashes, and their colour (docs/hair.md).
+  `New` morphs the body,
   bakes its skin (and body paint), conforms and dresses the garments,
   hangs the drapes at rest, and adds the meshes. It is slow (a second or
   so): a game does it while loading.

@@ -53,6 +53,7 @@ type Assets struct {
 
 	mu       sync.Mutex
 	skins    map[string]*Skin
+	hair     map[string]*Hair
 	patterns map[string]*clothing.Pattern
 }
 
@@ -79,7 +80,7 @@ func LoadAssets(dataDir string, o AssetOptions) (*Assets, error) {
 	if err != nil {
 		return nil, fmt.Errorf("loading MakeHuman data from %s: %w (are the Git LFS files fetched?)", dataDir, err)
 	}
-	a := &Assets{Model: model, dataDir: dataDir, skins: map[string]*Skin{}, patterns: map[string]*clothing.Pattern{}}
+	a := &Assets{Model: model, dataDir: dataDir, skins: map[string]*Skin{}, hair: map[string]*Hair{}, patterns: map[string]*clothing.Pattern{}}
 	if a.Mods, err = mh.LoadModifiers(dataDir); err != nil {
 		return nil, err
 	}
