@@ -2,6 +2,7 @@ package figure
 
 import (
 	"fmt"
+	"image"
 	"image/png"
 	"os"
 	"testing"
@@ -19,10 +20,18 @@ import (
 func TestStyle(t *testing.T) {
 	a := testAssets(t)
 	r := testRenderer(t, a)
-	for _, name := range []string{"long", "short"} {
-		st, err := hairstyle.Load("../../data/hairstyles/" + name + ".json")
+	// bob is long, cut at the chin and lower in front.
+	for _, name := range []string{"long", "short", "bob"} {
+		file := name
+		if name == "bob" {
+			file = "long"
+		}
+		st, err := hairstyle.Load("../../data/hairstyles/" + file + ".json")
 		if err != nil {
 			t.Fatal(err)
+		}
+		if name == "bob" {
+			st.Regions[0].Cuts = []hairstyle.Cut{{Height: -0.1, Tilt: 15}}
 		}
 		start := time.Now()
 		f, err := New(r, a, "figure", Spec{Body: map[string]float64{"macrodetails/Gender": 0}, Style: st,
@@ -75,4 +84,25 @@ func TestStyle(t *testing.T) {
 		f.Remove()
 	}
 	r.Collect()
+}
+
+// TestTintScalp: a region tints the skin under it by its Scalp; at 0 it
+// leaves the skin as it is.
+func TestTintScalp(t *testing.T) {
+	base := image.NewRGBA(image.Rect(0, 0, 64, 64))
+	for i := range base.Pix {
+		base.Pix[i] = 200
+	}
+	st := &hairstyle.Style{Version: hairstyle.Version, Name: "t", Crown: [2]float64{0.5, 0.5}, Regions: []hairstyle.Region{{
+		Name: "r", Length: 0.1, Melanin: [2]float64{8, 0}, Scalp: 0.9,
+		Strokes: []hairstyle.Stroke{{Radius: 0.1, Points: [][2]float64{{0.5, 0.5}}}},
+	}}}
+	at := 4 * (32*64 + 32) // the stroke's middle
+	if got := TintScalp(base, st).Pix[at]; got > 100 {
+		t.Errorf("tinted black at 90%%: %d", got)
+	}
+	st.Regions[0].Scalp = 0
+	if got := TintScalp(base, st).Pix[at]; got != 200 {
+		t.Errorf("tint 0: %d, want 200", got)
+	}
 }

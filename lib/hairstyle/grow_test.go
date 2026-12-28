@@ -41,7 +41,7 @@ func capStyle(long float64) *Style {
 		strokes = append(strokes, Stroke{Radius: 0.04, Points: [][2]float64{{0, v}, {1, v}}})
 	}
 	return &Style{Version: Version, Name: "cap", Crown: [2]float64{0.5, 0.99},
-		Regions: []Region{{Name: "all", Length: long, Melanin: [2]float64{2.4, 0}, Strokes: strokes}}}
+		Regions: []Region{{Name: "all", Length: long, Melanin: [2]float64{2.4, 0}, Scalp: 0.9, Strokes: strokes}}}
 }
 
 func TestGrow(t *testing.T) {
@@ -145,5 +145,69 @@ func TestStrokeOrder(t *testing.T) {
 	}
 	if m := newMask(&r); !m.at([2]float64{0.515, 0.5}) || m.at([2]float64{0.508, 0.5}) {
 		t.Error("the ring the erase left")
+	}
+}
+
+// TestCut: hair cut by a level plane below the head's middle ends at it,
+// bluntly, guides and cards; tilted, it is longer in front.
+func TestCut(t *testing.T) {
+	c, r := mh.V3{0, 1.6, 0}, 0.09
+	b := sphere(c, r, 40)
+	s := capStyle(0.3)
+	cut := Cut{Height: -0.12}
+	s.Regions[0].Cuts = []Cut{cut}
+	g, err := Grow(s, b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	full := 0.3
+	var cutN int
+	for _, gd := range g.Guides {
+		l := gd.Seg * float64(gd.N-1)
+		if l > full+1e-9 {
+			t.Fatalf("guide %+v longer than the region's hair", gd)
+		}
+		// Settled again once cut, a guide hangs a little straighter, its
+		// tip a few millimetres lower; the cards are cut after that.
+		tip := g.Rest[gd.First+gd.N-1]
+		if a := cut.Above(c, tip); a < -0.006 {
+			t.Errorf("guide tip %.3f m below the cut", -a)
+		}
+		if l < full-1e-9 {
+			cutN++
+			if a := cut.Above(c, tip); a > 0.02 {
+				t.Errorf("a cut guide's tip %.3f m above the cut", a)
+			}
+		}
+	}
+	if cutN < len(g.Guides)/2 {
+		t.Errorf("%d of %d guides cut", cutN, len(g.Guides))
+	}
+	pts := g.Place(g.Rest, g.Normals(g.Rest, nil), nil)
+	low := math.Inf(1)
+	for _, p := range pts {
+		low = min(low, cut.Above(c, p))
+	}
+	if low < -0.012 {
+		t.Errorf("cards reach %.3f m below the cut", -low)
+	}
+
+	// Tilted: the front's hair (+z) hangs lower than the back's.
+	s.Regions[0].Cuts = []Cut{{Height: -0.12, Tilt: 20}}
+	if g, err = Grow(s, b); err != nil {
+		t.Fatal(err)
+	}
+	var front, back float64 = math.Inf(1), math.Inf(1)
+	for _, gd := range g.Guides {
+		tip := g.Rest[gd.First+gd.N-1]
+		root := g.Rest[gd.First]
+		if root[2]-c[2] > 0.04 {
+			front = min(front, tip[1])
+		} else if root[2]-c[2] < -0.04 {
+			back = min(back, tip[1])
+		}
+	}
+	if front > back-0.02 {
+		t.Errorf("tilted: lowest tip %.3f in front, %.3f behind", front-c[1], back-c[1])
 	}
 }

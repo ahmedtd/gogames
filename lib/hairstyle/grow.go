@@ -32,6 +32,8 @@ type Grown struct {
 	// draw them, one a colour.
 	Verts  []Vertex
 	Groups []Group
+	// cutGuides marks the guides cut, while growing.
+	cutGuides []bool
 }
 
 // Guide is one guide strand: Rest[First:First+N] are its points, Seg
@@ -212,6 +214,11 @@ func Grow(s *Style, b *Body) (*Grown, error) {
 		}
 	}
 	sk.settle(g)
+	// Cut, the shorter hair settles again.
+	if cut := g.cut(s); slices.Contains(cut, true) {
+		sk.settle(g)
+		g.cutGuides = cut
+	}
 	normals := g.Normals(g.Rest, nil)
 	// The cards.
 	groups := map[[2]float64]int{}
@@ -228,6 +235,16 @@ func Grow(s *Style, b *Body) (*Grown, error) {
 		gd := &g.Guides[st.guides[0]]
 		segs := float64(gd.N - 1)
 		end := segs * (1 - shorten*rng.Float64())
+		if len(reg.Cuts) > 0 {
+			// Cut hair ends at the cut, bluntly; its guides were cut
+			// near it, or not at all.
+			if u, ok := g.strandCut(normals, reg.Cuts, st.guides, st.w, sk.b.Head, segs); ok || g.anyCut(st.guides) {
+				if !ok {
+					u = segs
+				}
+				end = max(u-bluntCut*rng.Float64()/gd.Seg, min(segs, minCut/gd.Seg))
+			}
+		}
 		var rows []float64
 		for u := 0.0; u < end; u++ {
 			rows = append(rows, u)
@@ -291,6 +308,125 @@ func Grow(s *Style, b *Body) (*Grown, error) {
 		}
 	}
 	return g, nil
+}
+
+// The cut: at least minCut (m) of hair is left, below a cut from the
+// root; a cut strand ends up to bluntCut (m) short of it.
+const (
+	minCut   = 0.01
+	bluntCut = 0.006
+)
+
+// cut cuts each guide of a region with cuts where, as it lies, it first
+// passes below one: it keeps its points, closer together, along the
+// part of it left. It reports which it cut.
+func (g *Grown) cut(s *Style) []bool {
+	cut := make([]bool, len(g.Guides))
+	for gi := range g.Guides {
+		gd := &g.Guides[gi]
+		cuts := s.Regions[gd.Region].Cuts
+		if len(cuts) == 0 {
+			continue
+		}
+		pts := g.Rest[gd.First : gd.First+gd.N]
+		full := gd.Seg * float64(gd.N-1)
+		l, ok := cutAlong(pts, cuts, g.Head)
+		if !ok {
+			continue
+		}
+		l = min(max(l, minCut), full)
+		if l >= full {
+			continue
+		}
+		cut[gi] = true
+		seg := l / float64(gd.N-1)
+		out := make([]mh.V3, gd.N)
+		for j := range out {
+			out[j] = along(pts, gd.Seg, float64(j)*seg)
+		}
+		copy(pts, out)
+		gd.Seg = seg
+	}
+	return cut
+}
+
+// cutAlong is how far along polyline pts it first passes below one of
+// cuts, if it does.
+func cutAlong(pts []mh.V3, cuts []Cut, head mh.V3) (float64, bool) {
+	below := func(p mh.V3) float64 {
+		d := math.Inf(1)
+		for _, c := range cuts {
+			d = min(d, c.Above(head, p))
+		}
+		return d
+	}
+	var l float64
+	prev := below(pts[0])
+	if prev < 0 {
+		return 0, true
+	}
+	for j := 1; j < len(pts); j++ {
+		seg := pts[j].Sub(pts[j-1]).Len()
+		d := below(pts[j])
+		if d < 0 {
+			return l + seg*prev/(prev-d), true
+		}
+		l += seg
+		prev = d
+	}
+	return l, false
+}
+
+// along is the point l along polyline pts of segments seg long.
+func along(pts []mh.V3, seg, l float64) mh.V3 {
+	j := min(int(l/seg), len(pts)-2)
+	t := min(l/seg-float64(j), 1)
+	return pts[j].Add(pts[j+1].Sub(pts[j]).Scale(t))
+}
+
+// anyCut reports whether any of guides was cut.
+func (g *Grown) anyCut(guides [3]int32) bool {
+	for _, gi := range guides {
+		if g.cutGuides != nil && g.cutGuides[gi] {
+			return true
+		}
+	}
+	return false
+}
+
+// strandCut is where (in guide segments) the blend of guides by w first
+// passes below one of cuts, if it does within segs.
+func (g *Grown) strandCut(normals []mh.V3, cuts []Cut, guides [3]int32, w [3]float64, head mh.V3, segs float64) (float64, bool) {
+	var wf [3]float32
+	for k := range w {
+		wf[k] = float32(w[k])
+	}
+	const steps = 4 // a segment
+	n := int(segs * steps)
+	pts := make([]mh.V3, n+1)
+	for i := range pts {
+		u := min(float64(i)/steps, segs)
+		sg := min(int(u), int(segs)-1)
+		pts[i], _, _ = g.frame(g.Rest, normals, guides, wf, int32(sg), float32(u-float64(sg)))
+	}
+	// cutAlong measures in meters; here, steps a segment.
+	var l float64
+	lens := make([]float64, len(pts))
+	for i := 1; i < len(pts); i++ {
+		l += pts[i].Sub(pts[i-1]).Len()
+		lens[i] = l
+	}
+	at, ok := cutAlong(pts, cuts, head)
+	if !ok {
+		return 0, false
+	}
+	for i := 1; i < len(pts); i++ {
+		if lens[i] >= at {
+			f := (at - lens[i-1]) / max(lens[i]-lens[i-1], 1e-12)
+			return (float64(i-1) + f) / steps, true
+		}
+	}
+	return segs, true
 }
 
 // seed is a region's random seed: the same style grows the same hair.

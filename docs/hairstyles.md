@@ -56,13 +56,14 @@ and steps it; `figurerender` gets one deformer job.
 
 ```json
 {
-  "version": 2,
+  "version": 3,
   "name": "ponytail",
   "crown": [0.71, 0.52],
   "regions": [
-    {"name": "top", "length": 0.35, "melanin": [0.6, 0.2],
+    {"name": "top", "length": 0.35, "melanin": [0.6, 0.2], "scalp": 0.9,
      "strokes": [{"radius": 0.01, "points": [[0.70, 0.50], [0.72, 0.56]]},
-                 {"radius": 0.005, "points": [[0.71, 0.53]], "erase": true}]}
+                 {"radius": 0.005, "points": [[0.71, 0.53]], "erase": true}],
+     "cuts": [{"height": -0.12, "tilt": 15, "turn": 0}]}
   ],
   "ties": [{"regions": [0], "length": 0.12, "toward": [0.69, 0.48], "radius": 0.012}]
 }
@@ -73,7 +74,16 @@ and steps it; `figurerender` gets one deformer job.
   what the strokes before it painted (version 2: version 1 erased after
   all the painting, so an erased spot could not be painted again).
   Mirroring is the editor's: a mirrored stroke is saved as a stroke.
-- `length` is the strand length in meters; `melanin` the colour.
+- `length` is the strand length in meters; `melanin` the colour;
+  `scalp` how far the skin under the region takes the hair's colour, 0
+  to 1 (version 3): about 0.9 for a head of hair, 0 for body hair.
+- `cuts` trim the region's hair as it hangs at rest where it first
+  passes below any of them (version 3). A cut is a plane through the
+  point `height` (m) above the head's middle, level at `tilt` 0; `tilt`
+  (degrees, at most 80) lowers it towards the front, or with `turn`
+  (degrees about the vertical) towards the figure's left at 90, the
+  back at 180. A level cut at the chin is a bob; tilted forward, an
+  A-line; a region of bangs cut at the brows.
 - A tie gathers its regions' strands at `length` from their roots,
   combed towards the UV point `toward`; `radius` is the gathered
   bundle's. (Stage 4: version 1 has no ties.)
@@ -175,8 +185,19 @@ the viewer's fallback and the tests to compare.
   64 soft strands across, waving, tapering in their last fifth, 44%
   solid), drawn with `figure.HairMaterial` as MakeHuman's cards were.
   The skin under the painted regions is tinted their hair's colour
-  (`figure.TintScalp`: 70% as bright, 90% over), so the scalp seen
-  between the cards is the hair's.
+  (`figure.TintScalp`: 70% as bright, over as much of the skin as the
+  region's `scalp` says), so the scalp seen between the cards is the
+  hair's.
+- **Cuts.** The guides grow to the region's length and settle; each is
+  then cut where it first passes below a cut (or to 1 cm, rooted below
+  one), keeping its points, closer together along what is left, so a
+  render strand still blends its guides segment for segment (on the GPU
+  too); and the cut guides settle again (hanging a little straighter,
+  their tips sag a few millimetres). A render strand of a cut region
+  ends where its own blend passes below the cut, up to 6 mm short at
+  random, in place of the 12% shortening: the line stays blunt. Growing
+  a cut style settles twice and finds each strand's cut: the long style
+  cut at the chin takes about 0.2 s more, twice as long.
 - **Moving.** Each step the guides are skinned with their root's bone
   influences (one blend a guide), their out directions set, and sent to
   the GPU; `JobStrand` places the cards and an emit job a colour writes
@@ -217,8 +238,11 @@ As built (stage 2; docs/viewer-ui.md has the panel):
   name); the regions with a colour, a button to paint each and Shown
   (hidden regions are left out of the style grown and tinted, to see
   under them; the viewer's, not the file's); Add region (with the
-  painted one's length and colour) and Remove region; the painted
-  region's name, length and colour.
+  painted one's length, colour and tint) and Remove region; the painted
+  region's name, length, colour, scalp tint and cuts (each with its
+  height, tilt and turn; Add cut and Remove). The painted region's cuts
+  are drawn in the 3D view as gridded squares about the head, moving
+  with it.
 - **Undo** keeps whole styles (they are never changed in place), up to
   200; a slider's drag folds into one step. Loading or New forgets it.
 - To come with their stages: ties (stage 4), and the simulation picking

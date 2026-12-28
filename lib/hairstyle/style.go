@@ -16,10 +16,12 @@ import (
 	"fmt"
 	"math"
 	"os"
+
+	mh "github.com/ahmedtd/gogames/lib/makehuman"
 )
 
 // Version is the style file's format version.
-const Version = 2
+const Version = 3
 
 // Style is a hairstyle: painted regions of hair, and the crown they grow
 // away from.
@@ -41,9 +43,45 @@ type Region struct {
 	// Melanin is the colour: eumelanin and pheomelanin
 	// (figure.HairColor).
 	Melanin [2]float64 `json:"melanin"`
+	// Scalp is how far the skin under the region takes its hair's
+	// colour, 0 to 1: about 0.9 for a head of hair, so the scalp seen
+	// between the cards is the hair's; 0 for body hair, over skin that
+	// shows as it is.
+	Scalp float64 `json:"scalp"`
 	// Strokes paint the region, in the skin's UV layout, in order: an
 	// erase stroke takes away what the strokes before it painted.
 	Strokes []Stroke `json:"strokes"`
+	// Cuts trim the region's hair, as it lies at rest, where it first
+	// passes below any of them.
+	Cuts []Cut `json:"cuts,omitempty"`
+}
+
+// Cut is a plane the hair is cut at, as it lies on the body at rest:
+// through the point Height (m) above the head's middle, level when Tilt
+// is 0. Tilt (degrees) lowers it towards the front, or with Turn
+// (degrees, about the vertical) towards the figure's left at 90, the
+// back at 180, and so on.
+type Cut struct {
+	Height float64 `json:"height"`
+	Tilt   float64 `json:"tilt"`
+	Turn   float64 `json:"turn"`
+}
+
+// MaxTilt bounds a cut's tilt (degrees): steeper, it would not hang
+// below the head.
+const MaxTilt = 80
+
+// Plane is the cut's point and normal (up, into the hair kept) about a
+// head's middle at head; the body faces +z, its left is +x.
+func (c Cut) Plane(head mh.V3) (o, n mh.V3) {
+	t, r := c.Tilt*math.Pi/180, c.Turn*math.Pi/180
+	return head.Add(mh.V3{0, c.Height, 0}), mh.V3{math.Sin(t) * math.Sin(r), math.Cos(t), math.Sin(t) * math.Cos(r)}
+}
+
+// Above is how far p is above the cut (below it, negative).
+func (c Cut) Above(head, p mh.V3) float64 {
+	o, n := c.Plane(head)
+	return p.Sub(o).Dot(n)
 }
 
 // Stroke is a painted polyline in UV, Radius wide either side; or, with
@@ -74,6 +112,14 @@ func (s *Style) Validate() error {
 			if !finite(m) || m < 0 || m > 20 {
 				errs = append(errs, fmt.Errorf("region %d (%s): melanin %v", ri, r.Name, r.Melanin))
 				break
+			}
+		}
+		if !finite(r.Scalp) || r.Scalp < 0 || r.Scalp > 1 {
+			errs = append(errs, fmt.Errorf("region %d (%s): scalp %v, want 0 to 1", ri, r.Name, r.Scalp))
+		}
+		for _, c := range r.Cuts {
+			if !finite(c.Height) || math.Abs(c.Height) > 1 || !finite(c.Tilt) || math.Abs(c.Tilt) > MaxTilt || !finite(c.Turn) {
+				errs = append(errs, fmt.Errorf("region %d (%s): cut %+v", ri, r.Name, c))
 			}
 		}
 		for _, st := range r.Strokes {

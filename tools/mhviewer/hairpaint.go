@@ -17,6 +17,7 @@ import (
 	fr "github.com/ahmedtd/gogames/lib/figurerender"
 	"github.com/ahmedtd/gogames/lib/hairstyle"
 	"github.com/ahmedtd/gogames/lib/imui"
+	mh "github.com/ahmedtd/gogames/lib/makehuman"
 	"github.com/gogpu/gogpu/input"
 )
 
@@ -203,9 +204,9 @@ func (v *viewer) editRegions(key string, f func(rs []hairstyle.Region) []hairsty
 // paints it.
 func (v *viewer) addRegion() {
 	e := &v.hair.grown.ed
-	r := hairstyle.Region{Length: 0.2, Melanin: [2]float64{2.4, 0}}
+	r := hairstyle.Region{Length: 0.2, Melanin: [2]float64{2.4, 0}, Scalp: 0.9}
 	if rs := v.hair.grown.st.Regions; e.region < len(rs) {
-		r.Length, r.Melanin = rs[e.region].Length, rs[e.region].Melanin
+		r.Length, r.Melanin, r.Scalp = rs[e.region].Length, rs[e.region].Melanin, rs[e.region].Scalp
 	}
 	names := map[string]bool{}
 	for _, r := range v.hair.grown.st.Regions {
@@ -241,7 +242,7 @@ func (v *viewer) newGrown() {
 		Version: hairstyle.Version,
 		Name:    "untitled",
 		Crown:   [2]float64{0.72, 0.48},
-		Regions: []hairstyle.Region{{Name: "hair", Length: 0.2, Melanin: [2]float64{2.4, 0}}},
+		Regions: []hairstyle.Region{{Name: "hair", Length: 0.2, Melanin: [2]float64{2.4, 0}, Scalp: 0.9}},
 	}, "")
 	v.hair.grown.edited = true
 }
@@ -491,4 +492,52 @@ func (u *uvView) drawHair(e *hairEditor, st *hairstyle.Style, surf *clothing.Sur
 			u.ring(e.at, e.radius*u.scale, uvBrushRing)
 		}
 	}
+}
+
+// The cuts in the 3D view: each of the painted region's planes as a
+// square frame with lines across it, about the head, moving with it.
+const (
+	cutCap   = 1 << 12 // GPU vertices
+	cutHalf  = 0.16    // half a frame's side (m)
+	cutLines = 4       // lines across each way, inside the frame
+	cutTube  = 0.0012
+)
+
+var cutMaterial = fr.Material{Tint: [4]float32{1, 0.55, 0.15, 1}, Wrap: 0.5, Spec: 0.2, Shininess: 20}
+
+// updateCuts draws the painted region's cuts, while the hair UV view is
+// shown.
+func (v *viewer) updateCuts() error {
+	if v.cutMesh == nil {
+		return nil
+	}
+	g := &v.hair.grown
+	e := &g.ed
+	show := v.hairPaneOn() && g.strands != nil && e.region < len(g.st.Regions) && len(g.st.Regions[e.region].Cuts) > 0
+	v.cutMesh.Visible = show
+	if !show {
+		return nil
+	}
+	xf := v.shownXF
+	if xf == nil {
+		xf = v.drapePose()
+	}
+	head := xf[g.strands.HeadBone]
+	place := func(p mh.V3) v3 { return v.renderPos(head.Apply(p)) }
+	var out []byte
+	for _, c := range g.st.Regions[e.region].Cuts {
+		o, n := c.Plane(g.strands.G.Head)
+		// Across the plane: u to the side, w front to back.
+		u := mh.V3{0, 0, 1}.Cross(n).Normalize()
+		w := n.Cross(u)
+		at := func(a, b float64) v3 { return place(o.Add(u.Scale(a * cutHalf)).Add(w.Scale(b * cutHalf))) }
+		for k := range cutLines + 2 {
+			f := 2*float64(k)/float64(cutLines+1) - 1
+			out = tube(out, at(f, -1), at(f, 1), cutTube)
+			out = tube(out, at(-1, f), at(1, f), cutTube)
+		}
+	}
+	out = out[:min(len(out), cutCap*fr.VertexStride)]
+	v.cutMesh.SetIndexCount(len(out) / fr.VertexStride)
+	return v.gpu.UploadVertices(v.cutMesh, out)
 }

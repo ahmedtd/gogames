@@ -230,6 +230,8 @@ type viewer struct {
 	// The guides in 3D (guides3d.go), and what they were built for.
 	guideMesh, guideSelMesh *fr.Mesh
 	guideKey                guideKey
+	// cutMesh draws the painted hair region's cuts (hairpaint.go).
+	cutMesh *fr.Mesh
 	// restSkins holds every skin in the rest pose of the body shape,
 	// counted by restGen, for cutting guides; guideBodyKey is the shape
 	// and skin the editor last got.
@@ -797,6 +799,9 @@ func (v *viewer) update(fbW, fbH int, dt float64, in *input.State) (bool, error)
 	if err := v.updateGuides(); err != nil {
 		return false, err
 	}
+	if err := v.updateCuts(); err != nil {
+		return false, err
+	}
 	if err := v.updateBones(); err != nil {
 		return false, err
 	}
@@ -1141,6 +1146,10 @@ func (v *viewer) initGPU(device *wgpu.Device, queue *wgpu.Queue, format gputypes
 		return err
 	}
 	v.guideMesh.Visible, v.guideSelMesh.Visible = false, false
+	if v.cutMesh, err = r.AddMesh("hair cuts", cutCap, gidx[:cutCap], cutMaterial); err != nil {
+		return err
+	}
+	v.cutMesh.Visible = false
 	fv, fi := floorVertices()
 	if v.floorMesh, err = r.AddMesh("floor", 4, fi, fr.Material{Tint: [4]float32{1, 1, 1, 1}, Wrap: 0.1, Texture: floorTexture()}); err != nil {
 		return err

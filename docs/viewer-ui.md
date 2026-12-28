@@ -89,8 +89,11 @@ status line under them, and the mode's content below, scrolling.
   (ctrl+Z, ctrl+Y) and Fit the head; the regions, each a colour and a
   button to paint it and Shown (hidden ones are neither grown nor
   shaded, to see under them; not saved), Add region and Remove region;
-  and the painted region's name, length and colour (the swatches, or
-  eumelanin and pheomelanin). A drag on the UV view paints (shift-drag
+  and the painted region's name, length, colour (the swatches, or
+  eumelanin and pheomelanin), scalp tint (how far the skin under it
+  takes the hair's colour: 0 for body hair) and cuts (planes the hair is
+  cut at as it hangs at rest, each a height under the head's middle, a
+  tilt and a turn, drawn about the head in the 3D view). A drag on the UV view paints (shift-drag
   on the body), a right-drag erases, a middle-drag pans and the wheel
   zooms; with Crown a click places the crown. A stroke is the style's
   when the button comes up, and the style regrows then; a slider's drag

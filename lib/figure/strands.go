@@ -198,21 +198,25 @@ func (f *Figure) addStyle(st *hairstyle.Style, proxy *mh.Proxy) error {
 }
 
 // TintScalp is skin texture base with the style's regions painted on it
-// in their hair's colour, darker (scalpShade) and not quite opaque
-// (scalpCover): the scalp seen between the cards is the hair's.
+// in their hair's colour, darker (scalpShade), each over as much of the
+// skin as its Scalp says: the scalp seen between the cards is the
+// hair's.
 func TintScalp(base *image.RGBA, st *hairstyle.Style) *image.RGBA {
 	n := base.Bounds().Dx()
 	out := image.NewRGBA(image.Rect(0, 0, n, n))
 	copy(out.Pix, base.Pix)
 	cov := st.Painted(n)
 	for ri, c := range cov {
-		m := st.Regions[ri].Melanin
-		col := HairColor(m[0], m[1])
+		r := &st.Regions[ri]
+		if r.Scalp == 0 {
+			continue
+		}
+		col := HairColor(r.Melanin[0], r.Melanin[1])
 		for i, a := range c {
 			if a == 0 {
 				continue
 			}
-			w := float64(a) * scalpCover
+			w := float64(a) * r.Scalp
 			for k := range 3 {
 				lin := fr.SRGBToLinear(float64(out.Pix[4*i+k]) / 255)
 				lin += (scalpShade*col[k] - lin) * w
@@ -223,9 +227,8 @@ func TintScalp(base *image.RGBA, st *hairstyle.Style) *image.RGBA {
 	return out
 }
 
-// The scalp under a style is its hair's colour by scalpShade, over
-// scalpCover of the skin.
-const scalpShade, scalpCover = 0.7, 0.9
+// The scalp under a style is its hair's colour by scalpShade.
+const scalpShade = 0.7
 
 // SkinInfluences are the skin's vertices' bone influences: proxy's, or
 // the base mesh's body for nil.

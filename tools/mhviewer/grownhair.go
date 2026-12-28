@@ -446,6 +446,50 @@ func (v *viewer) regionUI(ui *imui.Context, ri int) {
 		edit("pheomelanin", func(r *hairstyle.Region) { r.Melanin[1] = ph })
 	}
 	ui.SetItemTooltip("Red to yellow pigment: about 3 with little eumelanin is red")
+	tint := 100 * r.Scalp
+	if ui.Slider(fmt.Sprintf("Scalp tint##grown%d", ri), &tint, 0, 100, imui.SliderOpts{
+		Default: 90, Reset: 90, Format: func(x float64) string { return fmt.Sprintf("%.0f%%", x) }, Bright: tint != 0,
+	}) {
+		edit("scalp", func(r *hairstyle.Region) { r.Scalp = tint / 100 })
+	}
+	ui.SetItemTooltip("How far the skin under the region takes the hair's colour: about 90% for a head of hair, so no scalp shows between the strands; 0 for body hair")
+
+	ui.SeparatorText("Cuts")
+	ui.TextWrappedColored(ui.Style.Colors.TextDim, "The region's hair is cut, as it hangs at rest, where it first passes below a plane (drawn by the head).")
+	deg := func(x float64) string { return fmt.Sprintf("%.0f°", x) }
+	for ci, c := range r.Cuts {
+		cutEdit := func(key string, f func(c *hairstyle.Cut)) {
+			edit(fmt.Sprintf("cut %s %d", key, ci), func(r *hairstyle.Region) {
+				r.Cuts = slices.Clone(r.Cuts)
+				f(&r.Cuts[ci])
+			})
+		}
+		ui.TextDisabled(fmt.Sprintf("Cut %d", ci+1))
+		hcm := 100 * c.Height
+		if ui.Slider(fmt.Sprintf("Height##cut%d.%d", ri, ci), &hcm, -60, 10, imui.SliderOpts{
+			Default: -12, Format: func(x float64) string { return fmt.Sprintf("%.0f cm", x) }, Bright: true,
+		}) {
+			cutEdit("height", func(c *hairstyle.Cut) { c.Height = hcm / 100 })
+		}
+		ui.SetItemTooltip("Where the plane passes under the head's middle (about eye level): -12 cm is about the chin, -25 the shoulders")
+		tilt := c.Tilt
+		if ui.Slider(fmt.Sprintf("Tilt##cut%d.%d", ri, ci), &tilt, -hairstyle.MaxTilt, hairstyle.MaxTilt, imui.SliderOpts{Default: 0, Reset: 0, Format: deg, Bright: tilt != 0}) {
+			cutEdit("tilt", func(c *hairstyle.Cut) { c.Tilt = tilt })
+		}
+		ui.SetItemTooltip("Lower towards the front (towards the way Turn says)")
+		turn := c.Turn
+		if ui.Slider(fmt.Sprintf("Turn##cut%d.%d", ri, ci), &turn, -180, 180, imui.SliderOpts{Default: 0, Reset: 0, Format: deg, Bright: turn != 0}) {
+			cutEdit("turn", func(c *hairstyle.Cut) { c.Turn = turn })
+		}
+		ui.SetItemTooltip("Which way the tilt lowers the plane: 0 the front, 90 the figure's left, 180 the back")
+		if ui.Button(fmt.Sprintf("Remove cut %d##cut%d.%d", ci+1, ri, ci)) {
+			edit("", func(r *hairstyle.Region) { r.Cuts = slices.Delete(slices.Clone(r.Cuts), ci, ci+1) })
+		}
+	}
+	if ui.Button(fmt.Sprintf("Add cut##reg%d", ri)) {
+		edit("", func(r *hairstyle.Region) { r.Cuts = append(slices.Clone(r.Cuts), hairstyle.Cut{Height: -0.12}) })
+	}
+	ui.SetItemTooltip("Cut the region's hair at a plane, level at the chin to start")
 }
 
 // rgbOf is c's colour channels, in [0, 1].
