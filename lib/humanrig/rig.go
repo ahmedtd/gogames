@@ -125,6 +125,19 @@ type Tuning struct {
 	StepDist, StepTurn              float64
 	StepTime, StepHeight, StepAfter float64
 	StepLead                        float64
+	// Breathing (see breath.go). Activity is how fast the motions turn
+	// her limbs and spine (rad/s, smoothed over ActivityTime) that is
+	// full effort (effort goes as its square); exertion rises towards effort with time constant
+	// ExertRise and falls with ExertFall. She takes BreathRest breaths a
+	// second at rest and BreathHard spent, Inhale of each breathing in at
+	// rest (half, spent), BreathDepth as deep at rest as spent. A full
+	// breath arches the chest BreathChest and raises the shoulders
+	// BreathShoulders; past JawFrom of exertion, the jaw opens up to
+	// BreathJaw.
+	Activity, ActivityTime                           float64
+	ExertRise, ExertFall                             float64
+	BreathRest, BreathHard, Inhale, BreathDepth      float64
+	BreathChest, BreathShoulders, BreathJaw, JawFrom float64
 }
 
 const deg = math.Pi / 180
@@ -145,6 +158,9 @@ func DefaultTuning() Tuning {
 		LockFeet: true, Pivot: 60 * deg, Slide: 0.35, SwingTime: 0.08,
 		StepDist: 0.2, StepTurn: 45 * deg,
 		StepTime: 0.35, StepHeight: 0.07, StepAfter: 0.3, StepLead: 75 * deg,
+		Activity: 1.8, ActivityTime: 0.5, ExertRise: 6, ExertFall: 15,
+		BreathRest: 0.25, BreathHard: 0.75, Inhale: 0.4, BreathDepth: 0.3,
+		BreathChest: 4 * deg, BreathShoulders: 3 * deg, BreathJaw: 8 * deg, JawFrom: 0.4,
 	}
 }
 
@@ -180,6 +196,7 @@ type Rig struct {
 
 	att Attention
 
+	breath  breath
 	feet    [2]foot
 	stepped int // the foot that last stepped standing, while the other may follow; or -1
 }
@@ -246,6 +263,9 @@ func New(b Body, m Motions, at mh.V3, heading float64) (*Rig, error) {
 		}
 	}
 	if err := r.newFeet(); err != nil {
+		return nil, err
+	}
+	if err := r.newBreath(); err != nil {
 		return nil, err
 	}
 	r.stepped = -1
@@ -334,7 +354,9 @@ func (r *Rig) Attention() Attention { return r.att }
 func (r *Rig) Step(dt float64) (mh.Pose, mh.V3) {
 	r.locomote(dt)
 	pose, off := r.motionPose(dt)
+	r.exertion(pose, dt)
 	r.plant(pose, off, dt)
+	r.breathe(pose, dt)
 	r.attend(pose, off, dt)
 	return pose, off
 }

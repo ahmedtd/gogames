@@ -17,7 +17,8 @@
 // Drag a ball over the floor with the left button, or a handle along its
 // axis; dragging elsewhere orbits. The wheel zooms, and WASD move the
 // camera's target over the floor. Space toggles running (-run starts
-// them running). F toggles holding the planted feet (letting them slide
+// them running); they breathe the harder for it (-exert starts them
+// spent). F toggles holding the planted feet (letting them slide
 // as the motions alone put them, to compare). R toggles ray tracing,
 // where the GPU has ray queries. -capture renders a frame offscreen to a
 // PNG, after the solves and -time seconds of motion (the legs limp from
@@ -66,6 +67,7 @@ func main() {
 	flag.Float64Var(&o.time, "time", 3, "with -capture: seconds of motion before the frame")
 	flag.Float64Var(&o.limp, "limp", -1, "with -capture: knock the figures out (legs limp) after this many seconds")
 	flag.BoolVar(&o.run, "run", false, "the figures run (Space toggles it)")
+	flag.Float64Var(&o.exert, "exert", 0, "the figures start this exerted, 0 to 1 (as if they had been running)")
 	flag.StringVar(&o.move, "move", "", "the figures' move targets, as x,z;x,z;... (an empty entry keeps the default)")
 	flag.StringVar(&o.focus, "focus", "", "the figures' focuses, as x,y,z;x,y,z;... (an empty entry keeps the default)")
 	flag.Float64Var(&o.camYaw, "yaw", 0, "the camera's yaw (radians; 0 looks along -z)")
@@ -84,7 +86,7 @@ type options struct {
 	data, garments, anims, render, capture string
 	move, focus, camAt                     string
 	noSolve, run                           bool
-	time, limp                             float64
+	time, limp, exert                      float64
 	camYaw, camPitch, camDist              float64
 	width, height                          int
 }
@@ -395,6 +397,9 @@ func (g *game) setup(device *wgpu.Device, queue *wgpu.Queue, format gputypes.Tex
 		log.Printf("%s made in %v", c.name, time.Since(start).Round(time.Millisecond))
 	}
 	g.setRunning(g.o.run)
+	for _, ac := range g.actors {
+		ac.rig.SetExertion(g.o.exert)
+	}
 	return nil
 }
 

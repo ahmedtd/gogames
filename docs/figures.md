@@ -134,7 +134,8 @@ each falls as her powered ragdoll, legs limp, the arms still holding
 the pose (docs/animation.md); K again stands them up. F lets the
 planted feet slide as the motions alone put them, to compare, and F
 again holds them. Space has them run (`-run` starts them running), and
-Space again walk. It is ray traced
+Space again walk. They breathe harder the more they have been running;
+`-exert` starts them spent. It is ray traced
 where the GPU has ray queries, else rastered (`-render`); R toggles.
 `-capture` renders a frame offscreen to a PNG, after the solves and
 `-time` seconds of motion (knocked out at `-limp` seconds, if given);

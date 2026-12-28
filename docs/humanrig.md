@@ -182,6 +182,37 @@ and degrees. That is under what would make them step, so they stay.
 `Feet()` reports each foot: planted, stepping, and its offset and turn
 from the motion's. In the testbed, F lets the feet slide, to compare.
 
+### Breathing
+
+She breathes faster and deeper the harder she has been working:
+
+- **Activity** is how fast the motions turn her spine, upper legs, lower
+  legs, upper arms and forearms: the mean of their turning speeds,
+  smoothed over `ActivityTime` (0.5 s). It is measured on the motion
+  pose, before the rig's own turns. So it counts any motion she plays,
+  not only her speed. The idle turns them hardly at all, the walk at
+  about 0.9 rad/s, and the run at about 1.8.
+- **Effort** is activity over `Activity` (1.8 rad/s, about the run's),
+  squared, at most 1. So a steady walk is about a quarter of a run's
+  effort.
+- **Exertion** rises towards effort with time constant `ExertRise`
+  (6 s), and falls back with `ExertFall` (15 s). So she is still
+  breathing hard a while after she stops. `SetExertion` sets it, as
+  though she had been working that hard.
+- **The breath.** She takes `BreathRest` (0.25) breaths a second at
+  rest, up to `BreathHard` (0.75) spent. Breathing in takes `Inhale`
+  (0.4) of a breath at rest, up to half when spent, both eased. A
+  breath at rest is `BreathDepth` (0.3) as deep as one spent.
+- **What a full breath does.** It arches the chest `BreathChest` (4°,
+  across `spine02` and `spine01`, with the breasts riding out). It
+  raises the shoulders `BreathShoulders` (3°, at the clavicles). Past
+  `JawFrom` (0.4) of exertion, she opens her mouth up to `BreathJaw`
+  (8°), wider as she breathes in.
+
+The breath goes on after the feet are held and before attending, so
+the head still finds the focus. `Breath()` reports her exertion,
+activity, rate and how full her lungs are.
+
 ### Tests (`lib/humanrig`)
 
 The tests use the base body and the stock bakes:
@@ -207,6 +238,11 @@ The tests use the base body and the stock bakes:
   about 6 cm over 12 m (2.4 m not held).
 - A slow pace walks at it. Strafing and backing up at full pace go no
   faster than their gaits, and don't run.
+- Standing she stays rested. After 20 s, walking has tired her to about
+  a quarter, and running nearly all the way. She breathes faster for
+  each. Stopped, she recovers more slowly than she tired.
+- Each breath raises her shoulders, beyond the motions: about 2 mm at
+  rest, 7 mm spent. Spent she opens her mouth; at rest she doesn't.
 - Every stock gait sets out at its double support, leading with either
   foot.
 
@@ -230,6 +266,7 @@ always be grabbed. The balls are part of the scene.
   one entry per figure. An empty entry keeps the default.
 - `-yaw`, `-pitch`, `-dist` and `-at` place the camera.
 - `-run` has the figures run.
+- `-exert` starts them exerted (0 to 1), breathing hard.
 
 **Keys.** Space has the figures run at full pace, and walk again.
 `-run` starts them running. F lets the feet slide, to compare.
@@ -245,6 +282,6 @@ driven towards the rig's last pose. The rig waits meanwhile.
 - [x] The testbed's targets and dragging.
 - [x] Holding the planted feet, and stepping round on the spot.
 - [x] Running: the walk blends into the run by pace.
-- [ ] Breathing that follows exertion.
+- [x] Breathing that follows exertion.
 - [ ] IK blended with the motions (a held item).
 - [ ] Uneven ground: the held feet keep the motions' heights.
