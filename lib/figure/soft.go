@@ -4,6 +4,8 @@ import (
 	"math"
 
 	mh "github.com/ahmedtd/gogames/lib/makehuman"
+	"github.com/ahmedtd/gogames/lib/physics"
+	"github.com/ahmedtd/gogames/lib/ragdoll"
 	"github.com/ahmedtd/vmath/vec3"
 )
 
@@ -100,4 +102,16 @@ func FitSphere(pts []vec3.T) (vec3.T, float64, bool) {
 		return vec3.T{}, 0, false
 	}
 	return c, math.Sqrt(r2), true
+}
+
+// BodyColliders are what drapes and hair collide with on a body posed by
+// xf: its ragdoll's capsules, then spheres (capsules of no length) round
+// its soft tissue, which the capsules leave out.
+func BodyColliders(rd *ragdoll.Ragdoll, soft []SoftSphere, xf []mh.Affine) []physics.Capsule {
+	caps := rd.Capsules(xf)
+	for _, sp := range soft {
+		p := vec3.T(xf[sp.Bone].Apply(mh.V3(sp.Center)))
+		caps = append(caps, physics.Capsule{P0: p, P1: p, Radius: sp.Radius})
+	}
+	return caps
 }

@@ -14,8 +14,10 @@ status line under them, and the mode's content below, scrolling.
   sections, and their sliders. A group or section with a slider off its
   baseline is marked. The Skin group also picks the skin mesh.
 - **Pose.** The preset pose, joint limits, the bones shown (on in this
-  mode), soft tissue swinging, the hop, the ragdoll (a checkbox) and the
-  drapes' looseness. A skeleton tree selects a bone (as a click on it in
+  mode), soft tissue swinging, the hop, the ragdoll (a checkbox), how
+  the ragdoll is held (free, hung by the ankles or by the wrists,
+  as `-hold`; choosing one drops the body held so) and the drapes'
+  looseness. A skeleton tree selects a bone (as a click on it in
   the 3D view does); the selected bone's joint angles are sliders, and it
   can be reset. Dragging a bone in the 3D view turns it (Shift twists
   it). The wrists and ankles have handles (teal diamonds): dragging one
@@ -70,9 +72,10 @@ status line under them, and the mode's content below, scrolling.
   eumelanin and pheomelanin sliders, with the albedo they make; the
   strands' highlight, on or off to compare; and Frame the head
   (docs/hair.md). The hair is fitted with the body, so it follows the
-  sliders, poses and the ragdoll. A long style (long01) is simulated
-  with the drapes, held and let go as they are: `-ragdoll 2 -hold
-  ankles` hangs the body, and the hair falls past the head.
+  sliders, poses and the ragdoll. Long styles, braids and ponytails
+  (long01, braid01, ponytail01) are simulated with the drapes, held and
+  let go as they are: `-ragdoll 2 -hold ankles` hangs the body, and the
+  hair falls past the head.
 
 Loading has no native dialog (no CGO): Load... opens a file browser in
 the panel, starting in the first loaded garment's folder (or

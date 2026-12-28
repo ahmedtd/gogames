@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"math"
+	"slices"
 
 	"github.com/ahmedtd/gogames/lib/figure"
 	"github.com/ahmedtd/gogames/lib/imui"
@@ -78,6 +79,25 @@ func (v *viewer) toggleRagdoll() {
 	}
 }
 
+// holdModes are the ragdoll's holds (-hold), and holdNames how the Pose
+// mode names them.
+var (
+	holdModes = []string{"", "ankles", "wrists"}
+	holdNames = []string{"free", "by the ankles", "by the wrists"}
+)
+
+// setHold chooses how the ragdoll is held, and drops the body as a
+// ragdoll held so, again if it is one already.
+func (v *viewer) setHold(h string) {
+	v.hold = h
+	if v.rag != nil {
+		v.stopRagdoll()
+	}
+	if err := v.startRagdoll(); err != nil {
+		log.Printf("ragdoll: %v", err)
+	}
+}
+
 // bodyTop is the top of BodyParams: the preset, the skin and Reset.
 func (v *viewer) bodyTop(ui *imui.Context) {
 	preset := 0
@@ -137,6 +157,11 @@ func (v *viewer) poseMode(ui *imui.Context) {
 		v.toggleRagdoll()
 	}
 	ui.SetItemTooltip("G: drop the body from its pose, and drag a part to pull it; off stands it up")
+	hold := slices.Index(holdModes, v.hold)
+	if ui.Combo("Ragdoll hold", &hold, holdNames) {
+		v.setHold(holdModes[hold])
+	}
+	ui.SetItemTooltip("Free falls; by the ankles hangs the body upside down; by the wrists lifts it till it hangs, arms up. Choosing one drops the body as a ragdoll, held so")
 	if v.rag == nil {
 		hop := v.jig.hop >= 0
 		if ui.Checkbox("Hop", &hop) {

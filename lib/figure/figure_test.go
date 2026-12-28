@@ -67,7 +67,8 @@ func TestFigure(t *testing.T) {
 	specs := []Spec{
 		{Body: mh.Values{"macrodetails/Gender": 0}, Garments: garments("dirndltop", "pleatedskirt"),
 			Hair: "long01", Eyebrows: "eyebrow001", Eyelashes: "eyelashes01", HairColor: BlondeHair},
-		{Body: mh.Values{"macrodetails/Gender": 0, "macrodetails/Age": 0.8, "skin/melanin": 1}, Garments: garments("lacedbodice", "skirt")},
+		{Body: mh.Values{"macrodetails/Gender": 0, "macrodetails/Age": 0.8, "skin/melanin": 1}, Garments: garments("lacedbodice", "skirt"),
+			Hair: "ponytail01", HairColor: BlackHair},
 		{Body: mh.Values{"macrodetails/Gender": 1}, Skin: "male_generic", Garments: garments("skirt")},
 	}
 	places := []mh.Affine{yaw(0, -0.6, 0), yaw(math.Pi/2, 0.6, 0), yaw(math.Pi, 0, 1.5)}
@@ -83,7 +84,7 @@ func TestFigure(t *testing.T) {
 		if want := len(slices.DeleteFunc([]string{s.Hair, s.Eyebrows, s.Eyelashes}, func(n string) bool { return n == "" })); len(f.hair) != want {
 			t.Fatalf("figure %d: %d hair meshes, want %d", i, len(f.hair), want)
 		}
-		if (f.hairSim != nil) != (s.Hair == "long01") {
+		if (f.hairSim != nil) != (s.Hair != "") {
 			t.Fatalf("figure %d: hair simulated %v, style %q", i, f.hairSim != nil, s.Hair)
 		}
 		skin, _ := a.Skin(s.Skin)

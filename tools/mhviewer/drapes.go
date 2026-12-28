@@ -10,7 +10,7 @@ package main
 // as the body's state says (clothing.DrapeHold): held standing, loosened
 // by a hop, free as a ragdoll; the View tab's looseness is gameplay's
 // say. -hold ankles or -hold wrists, with -ragdoll, hangs the body by its
-// ankles or drags it by its wrists.
+// ankles or by its wrists.
 
 import (
 	"fmt"
@@ -390,13 +390,8 @@ func (v *viewer) stepDrapesOnce() {
 func (v *viewer) drapeColliders() cloth.Colliders {
 	s := &v.drapes
 	g := v.drapePose()
-	caps := s.rd.Capsules(g)
-	for _, sp := range s.soft {
-		p := vec3.T(g[sp.Bone].Apply(mh.V3(sp.Center)))
-		caps = append(caps, physics.Capsule{P0: p, P1: p, Radius: sp.Radius})
-	}
 	return cloth.Colliders{
-		Capsules: caps,
+		Capsules: figure.BodyColliders(s.rd, s.soft, g),
 		Planes:   []physics.Plane{{Normal: vec3.T{0, 1, 0}, Offset: v.ground}},
 	}
 }
@@ -405,7 +400,14 @@ func (v *viewer) drapeColliders() cloth.Colliders {
 // the simulated hair's.
 func (v *viewer) updateDrapes() error {
 	if h, m := v.drapes.hair, v.hair.mesh[0]; h != nil && m != nil {
-		h.verts = h.rig.Place(v.drapePose(), h.c.X, h.verts)
+		// Skinned with the body drawn, which the morph worker made from
+		// an earlier pose: with the latest, the scalp would lead the head
+		// in a hop and cut into it.
+		xf := v.shownXF
+		if xf == nil {
+			xf = v.drapePose()
+		}
+		h.verts = h.rig.Place(xf, h.c.X, h.verts)
 		if err := v.gpu.UploadVertices(m, v.hair.cur[0].Topology.Pack(h.verts, v.ground)); err != nil {
 			return err
 		}
@@ -436,7 +438,7 @@ func (v *viewer) updateDrapes() error {
 }
 
 // holdBody pins the ragdoll as the -hold option says: by the ankles,
-// hanging upside down, or by the wrists, dragged along the floor.
+// hanging upside down, or by the wrists, lifted till it hangs.
 func (v *viewer) holdBody() {
 	r := v.rag
 	switch v.hold {
@@ -465,23 +467,38 @@ func (v *viewer) holdBody() {
 	}
 }
 
-// moveHolds drags the wrists' holds: down to near the floor over the
-// first second, then away at a walk.
+// moveHolds lifts the wrists' holds, at a brisk pull, to over the
+// shoulders and high enough that the body hangs, arms up, with its feet
+// wristClear off the floor.
 func (v *viewer) moveHolds(dt float64) {
 	r := v.rag
 	if v.hold != "wrists" {
 		return
 	}
 	r.held += dt
-	for _, j := range r.holds {
-		a := j.ParentAnchor
-		a[1] = max(v.ground+0.5, a[1]-0.4*dt)
-		if r.held > 1 {
-			a[2] -= 1.2 * dt
+	s := v.model.Skeleton
+	for i, side := range []string{"L", "R"} {
+		shoulder := v.joints[s.Bones[s.Bone("upperarm01."+side)].HeadJoint]
+		wrist := v.joints[s.Bones[s.Bone("wrist."+side)].HeadJoint]
+		arm := wrist.Sub(shoulder).Len()
+		to := vec3.T{wristApart * shoulder[0], shoulder[1] + arm + wristClear, shoulder[2]}
+		j := r.holds[i]
+		d := vec3.SubVV(to, j.ParentAnchor)
+		if n := d.Norm(); n > wristLift*dt {
+			d = vec3.MulVS(d, wristLift*dt/n)
 		}
-		j.ParentAnchor = a
+		j.ParentAnchor = vec3.AddVV(j.ParentAnchor, d)
 	}
 }
+
+// The wrists' holds: lifted at wristLift (m/s) to over the shoulders,
+// wristApart of their width apart, and wristClear (m) higher than the
+// arms reach up at rest, so the feet hang clear of the floor.
+const (
+	wristLift  = 0.8
+	wristApart = 0.8
+	wristClear = 0.12
+)
 
 // flipped is a pose turned upside down about the hips and lifted so the
 // head is clear of the floor, to hang by the ankles.

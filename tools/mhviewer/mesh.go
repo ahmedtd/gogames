@@ -2,7 +2,9 @@ package main
 
 import (
 	"github.com/ahmedtd/gogames/lib/figure"
+	"github.com/ahmedtd/gogames/lib/ragdoll"
 	"io/fs"
+	"log"
 	"maps"
 	"math"
 	"path/filepath"
@@ -53,6 +55,11 @@ type morphResult struct {
 	restGen   int
 	targets   int
 	err       error
+	// seq is the request's number (morpher.request's).
+	seq int
+	// xf are the bone transforms the body was skinned with (nil: the
+	// rest pose).
+	xf []mh.Affine
 }
 
 // morphRequest is a body to make: modifier values and a pose, or bone
@@ -61,6 +68,7 @@ type morphRequest struct {
 	vals mh.Values
 	pose mh.Pose
 	g    []mh.Affine
+	seq  int
 }
 
 // morpher morphs the body on a worker goroutine so slider drags never
@@ -88,8 +96,10 @@ func newMorpher(model *mh.Model, mods *mh.Modifiers, eyes *mh.Proxy, skins []*mh
 	return m
 }
 
-func (m *morpher) request(v mh.Values, pose mh.Pose, g []mh.Affine) {
-	r := morphRequest{vals: make(mh.Values, len(v)), pose: make(mh.Pose, len(pose)), g: slices.Clone(g)}
+// request asks for a body; its result carries seq, so the caller can
+// tell it from an older request's.
+func (m *morpher) request(v mh.Values, pose mh.Pose, g []mh.Affine, seq int) {
+	r := morphRequest{vals: make(mh.Values, len(v)), pose: make(mh.Pose, len(pose)), g: slices.Clone(g), seq: seq}
 	for k, x := range v {
 		r.vals[k] = x
 	}
@@ -162,7 +172,7 @@ func (m *morpher) run() {
 		rigKey [2]int
 	)
 	for req := range m.req {
-		r := &morphResult{}
+		r := &morphResult{seq: req.seq}
 		w := m.mods.Targets(req.vals)
 		if rest == nil || !maps.Equal(w, lastW) {
 			verts, err := m.model.Morph(w)
@@ -204,6 +214,7 @@ func (m *morpher) run() {
 				g = skel.Solve(joints, req.pose)
 			}
 			xf = g
+			r.xf = g
 			posed = slices.Grow(posed[:0], m.model.BodyVerts)[:m.model.BodyVerts]
 			skel.Skin(rest, m.model.BodyVerts, g, posed, nil)
 			verts = posed
@@ -240,7 +251,7 @@ func (m *morpher) run() {
 		if k := [2]int{hair.gen, restGen}; k != rigKey {
 			rig, rigKey = nil, k
 			if hair.style != nil {
-				rig = figure.NewHairRig(hair.style, rest, joints, skel)
+				rig = m.hairRig(hair.style, rest, joints)
 			}
 		}
 		r.hairRig = rig
@@ -301,4 +312,21 @@ func (m *morpher) preload() {
 		m.model.Target(rel) // errors resurface when the target is used
 		m.loaded.Add(1)
 	}
+}
+
+// hairRig rigs a hairstyle on a body (nil: not long), against the body's
+// colliders at rest.
+func (m *morpher) hairRig(h *figure.Hair, rest, joints []mh.V3) *figure.HairRig {
+	sk := m.model.Skeleton
+	body := rest[:m.model.BodyVerts]
+	rd, err := ragdoll.New(sk, body, joints, sk.Limits(joints), ragdoll.Options{})
+	if err != nil {
+		log.Printf("hair: %v", err)
+		return nil
+	}
+	xf := make([]mh.Affine, len(sk.Bones))
+	for i := range xf {
+		xf[i] = mh.Affine{R: mh.Identity3()}
+	}
+	return figure.NewHairRig(h, rest, joints, sk, figure.BodyColliders(rd, figure.SoftSpheres(m.model, rest), xf))
 }

@@ -55,7 +55,7 @@ func (v *viewer) startRagdoll() error {
 		g = v.flipped(g)
 	}
 	rd.Spawn(w, g)
-	if v.hold != "ankles" {
+	if v.hold == "" {
 		rd.Part("chest").Body.Vel = vec3.T{0, 0, -1.2}
 	}
 	v.rag = &ragdollState{rd: rd, world: w, xf: rd.Transforms()}

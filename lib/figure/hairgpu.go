@@ -4,6 +4,7 @@ import (
 	"math"
 
 	fr "github.com/ahmedtd/gogames/lib/figurerender"
+	mh "github.com/ahmedtd/gogames/lib/makehuman"
 	"github.com/ahmedtd/vmath/vec3"
 )
 
@@ -79,12 +80,13 @@ func newGPUHair(r *fr.Renderer, rig *HairRig, topo *Topology, mesh *fr.Mesh, nbo
 	return g, nil
 }
 
-// pack lays out a frame's words: the bone transforms xf, and the grid's
-// particles x and their directions (which it sets on rig).
-func (g *gpuHair) pack(rig *HairRig, xf []fr.BoneTransform, x []vec3.T) {
-	rig.frames(x)
+// pack lays out a frame's words: the bone transforms (bones, as on the
+// GPU, of xf), and the grid's particles x and their directions (which it
+// sets on rig).
+func (g *gpuHair) pack(rig *HairRig, xf []mh.Affine, bones []fr.BoneTransform, x []vec3.T) {
+	rig.frames(x, xf)
 	g.buf = g.buf[:0]
-	for _, t := range xf {
+	for _, t := range bones {
 		for _, v := range t {
 			g.buf = append(g.buf, math.Float32bits(v))
 		}

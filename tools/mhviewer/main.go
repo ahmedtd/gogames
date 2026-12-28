@@ -88,7 +88,7 @@ func main() {
 	flag.BoolVar(&o.bones, "bones", false, "show the bones")
 	flag.Float64Var(&o.ragdoll, "ragdoll", 0, "drop the body as a ragdoll and simulate this many seconds (for -capture)")
 	flag.Float64Var(&o.hop, "hop", 0, "hop in place this many seconds, then hold still (for -capture)")
-	flag.StringVar(&o.hold, "hold", "", "with -ragdoll: hang the body by its ankles (ankles) or drag it by its wrists (wrists)")
+	flag.StringVar(&o.hold, "hold", "", "with -ragdoll: hang the body by its ankles (ankles) or by its wrists (wrists)")
 	flag.BoolVar(&o.noJiggle, "nojiggle", false, "start with the soft tissue's swing off")
 	flag.StringVar(&o.anim, "anim", "", "start in the Animate mode with this .anim file")
 	flag.Float64Var(&o.frame, "frame", 0, "with -anim: the frame to show")
@@ -121,10 +121,13 @@ type viewer struct {
 	anim  animState
 	plaus plausState
 
-	eyes    *mh.Proxy
-	wear    *wardrobe // worn garments
-	con     construction
-	posed   [][]mh.V3 // each skin as last drawn, for picking
+	eyes  *mh.Proxy
+	wear  *wardrobe // worn garments
+	con   construction
+	posed [][]mh.V3 // each skin as last drawn, for picking
+	// shownXF are the bone transforms of the body drawn (nil: the rest
+	// pose): the morph worker's, a frame or more behind the pose.
+	shownXF []mh.Affine
 	eyeTex  *image.RGBA
 	skinTex *image.RGBA // debug -texture, the first bake, or plain skin
 	baker   *baker      // nil without layer maps or with -texture
@@ -156,6 +159,7 @@ type viewer struct {
 	morphTime  time.Time
 	morphDur   time.Duration
 	pending    bool
+	morphSeq   int // the last morph request's number
 
 	lastX, lastY float32
 	dragView     int // 0 none, 1 orbit, 2 pan
@@ -517,7 +521,8 @@ func (v *viewer) requestMorph() {
 	if v.morph == nil {
 		return // a viewer without a body (tests)
 	}
-	v.morph.request(v.vals, v.pose, v.boneTransforms())
+	v.morphSeq++
+	v.morph.request(v.vals, v.pose, v.boneTransforms(), v.morphSeq)
 	v.morphTime = time.Now()
 	v.pending = true
 	if v.baker != nil {
@@ -685,7 +690,7 @@ func (v *viewer) update(fbW, fbH int, dt float64, in *input.State) (bool, error)
 			if err := v.uploadHair(r); err != nil {
 				return false, err
 			}
-			v.posed = r.posed
+			v.posed, v.shownXF = r.posed, r.xf
 			for s, packed := range r.garments {
 				current, first, err := v.wear.upload(v.gpu, s, r.garmentsVersion, packed)
 				if err != nil {
@@ -723,7 +728,10 @@ func (v *viewer) update(fbW, fbH int, dt float64, in *input.State) (bool, error)
 				return false, err
 			}
 		}
-		v.pending = false
+		// Pending until the latest request's body is in: one between
+		// (a ragdoll simulated ahead asks for each of its steps) is drawn
+		// meanwhile, but isn't the body the drapes and hair are on.
+		v.pending = r.seq != v.morphSeq
 		v.morphDur = time.Since(v.morphTime)
 		if v.pendingPreset >= 0 && v.joints != nil {
 			v.applyPreset(v.pendingPreset) // re-skins: pending again
@@ -835,6 +843,9 @@ func (v *viewer) infoLines() (status, keys []string) {
 
 func (v *viewer) poseLine() string {
 	if v.rag != nil {
+		if i := slices.Index(holdModes, v.hold); i > 0 {
+			return "ragdoll, held " + holdNames[i] + ": drag a part to pull it, G to stand up"
+		}
 		return "ragdoll: drag a part to pull it, G to stand up"
 	}
 	s := "pose: " + figure.Poses[v.poseIdx].Name

@@ -300,17 +300,17 @@ func New(r *fr.Renderer, a *Assets, name string, s Spec) (_ *Figure, err error) 
 		}
 	}
 
-	if err := f.addHair(s); err != nil {
-		return nil, err
-	}
-
-	f.tissue = jiggle.New(sk, f.joints, jiggle.Bones(sk, a.Mods.Macro(s.Body)))
-	if len(f.drapes) > 0 || f.hairSim != nil {
+	// The drapes and long hair collide with the body.
+	if len(f.drapes) > 0 || s.Hair != "" {
 		if f.rd, err = ragdoll.New(sk, f.rest[:m.BodyVerts], f.joints, f.limits, ragdoll.Options{}); err != nil {
 			return nil, err
 		}
 		f.soft = SoftSpheres(m, f.rest)
 	}
+	if err := f.addHair(s); err != nil {
+		return nil, err
+	}
+	f.tissue = jiggle.New(sk, f.joints, jiggle.Bones(sk, a.Mods.Macro(s.Body)))
 	return f, nil
 }
 
@@ -335,7 +335,9 @@ func (f *Figure) addHair(s Spec) error {
 		}
 		mesh.Visible = false
 		f.hair = append(f.hair, mesh)
-		if rig := NewHairRig(ha, f.rest, f.joints, f.a.Model.Skeleton); rig != nil {
+		if h.kind != mh.Hair {
+			// Eyebrows and eyelashes aren't simulated.
+		} else if rig := NewHairRig(ha, f.rest, f.joints, f.a.Model.Skeleton, f.colliders(f.restPose()).Capsules); rig != nil {
 			hs := &hairSim{rig: rig, c: rig.NewCloth(), mesh: mesh}
 			var err error
 			if hs.gpu, err = newGPUHair(f.r, rig, ha.Topology, mesh, len(f.a.Model.Skeleton.Bones)); err != nil {
@@ -396,6 +398,15 @@ func (f *Figure) addDrapes(g *garment, gi int) error {
 // attach makes mesh m, baked as s, follow the figure's bones.
 func (f *Figure) attach(m *fr.Mesh, s *skinned) error {
 	return f.r.SetSkin(m, f.bones, s.restVertices(), s.gpuInfluences())
+}
+
+// restPose is the bone transforms of the rest pose, in the model's frame.
+func (f *Figure) restPose() []mh.Affine {
+	xf := make([]mh.Affine, len(f.a.Model.Skeleton.Bones))
+	for i := range xf {
+		xf[i] = mh.Affine{R: mh.Identity3()}
+	}
+	return xf
 }
 
 // root is the root bone, for vertices no bone moves.
@@ -564,7 +575,7 @@ func (f *Figure) stepDrapes(dt float64, xf []mh.Affine) {
 		f.acc -= DrapeStep
 	}
 	if hs != nil {
-		hs.gpu.pack(hs.rig, f.boneXF, hs.c.X)
+		hs.gpu.pack(hs.rig, xf, f.boneXF, hs.c.X)
 	}
 	for _, d := range f.drapes {
 		if d.c != nil {
@@ -581,13 +592,8 @@ func (f *Figure) stepDrapes(dt float64, xf []mh.Affine) {
 // colliders are the body's capsules, posed by xf, spheres round its soft
 // tissue, and the floor.
 func (f *Figure) colliders(xf []mh.Affine) cloth.Colliders {
-	caps := f.rd.Capsules(xf)
-	for _, sp := range f.soft {
-		p := vec3.T(xf[sp.Bone].Apply(mh.V3(sp.Center)))
-		caps = append(caps, physics.Capsule{P0: p, P1: p, Radius: sp.Radius})
-	}
 	return cloth.Colliders{
-		Capsules: caps,
+		Capsules: BodyColliders(f.rd, f.soft, xf),
 		Planes:   []physics.Plane{{Normal: vec3.T{0, 1, 0}, Offset: 0}},
 	}
 }

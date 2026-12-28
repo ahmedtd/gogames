@@ -30,7 +30,7 @@ posed each frame and drawn by a `figurerender.Renderer`.
     `mh.Pose`, or a ragdoll's) and where the figure stands (`place`, an
     affine transform of the figure's own frame, feet on y = 0, facing
     +z), swings the soft tissue, skins the skin, eyes and garments, and
-    steps the simulated drapes and long hair against the body and the
+    steps the simulated drapes and hair against the body and the
     floor (y = 0 in the world). It only touches the figure, so figures can step on their
     own goroutines.
   - `Upload()` writes the step's vertices into the renderer's meshes, on

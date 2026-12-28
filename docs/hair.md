@@ -207,12 +207,13 @@ A long style gets one coarse cloth grid, which all its cards ride on:
 
 As built (`figure.HairRig`, lib/figure/hairsim.go):
 
-- **Which styles.** A style is rigged if it hangs at least 15 cm below
-  the grid's first row and isn't curly. Of the vendored ones that is
-  long01 and braid01. braid01's grid is 3 columns wide, a chain in all
-  but name, and hung by the ankles its braid falls past the head as it
-  should. ponytail01's tail ends too high to be rigged: its chain is
-  stage 3's.
+- **Which styles.** A style is rigged if some of its pieces (connected
+  runs of faces) hang at least 10 cm below the base of the skull. Of the
+  vendored styles the scalp shells, the bobs and the short styles reach
+  at most 8 cm below it, and the tails at least 14, so the gap is wide.
+  That is long01, braid01 and ponytail01. Only the hanging pieces' vertices
+  are bound; the rest stay skinned. A style whose hanging part is
+  narrower than 12 cm gets a chain (below) and not a grid.
 - **The grid** is fitted to the hair at rest, by angle round the head's
   vertical axis and by height:
   - The first row is at the middle of the neck (`neck02`'s joint).
@@ -246,14 +247,25 @@ As built (`figure.HairRig`, lib/figure/hairsim.go):
   frame for long01. Placing the vertices on the CPU (`HairRig.Place`,
   which the viewer uses, and the tests compare against) took about 1 ms
   more.
-- **Tests.** `TestHairRig`: long01 is rigged and the short styles
-  aren't; placed on its rest grid the hair is where it was fitted; the
-  grid's normals face out. `TestHairHang`: upright, the grid stays
-  near its targets; turned upside down, the tips fall 30 cm past the
-  crown. `TestFigure` checks the GPU's hair against `Place`.
+- **Clear of the body.** Before binding, the rest grid's points are
+  pushed out of the body's colliders at rest (`figure.BodyColliders`:
+  the ragdoll's capsules and the soft spheres, as the cloth collides
+  with), so the hold's targets are places the cloth can reach. braid01
+  lies on the back, and its points were up to 3 cm inside the chest's
+  capsule: held, it was pushed 10 cm off its targets.
+- **Tests.** `TestHairRig`: long01 gets a grid and braid01 and
+  ponytail01 chains, and the short styles and bobs aren't rigged; placed
+  on its rest grid the hair is where it was fitted; the normals face
+  out. `TestHairHang`, for each: upright, the cloth settles within the
+  hold's 8 cm of its targets; turned upside down, the tips fall 25 cm
+  past the crown. `TestFigure` checks the GPU's hair against `Place`,
+  for long01 and ponytail01.
 - **Known looks.**
   - Upside down, the hair folds sharply over the first row, at the
-    nape: from behind, the fold reads as a cut edge.
+    nape: from behind, the fold reads as a cut edge. Above it the hair
+    is skinned as authored, standing up off the inverted head. A
+    MakeHuman style is only cards and a shell, with no roots or strands
+    to say how it would fall from the scalp.
   - Lying on her back, the hair is squeezed out from under her onto the
     floor by the shoulder: the torso's capsule rests on the floor and
     leaves it no room.
@@ -264,6 +276,22 @@ A braid or a ponytail's tail is one particle column: the same `lib/cloth`
 grid with one column. It is pinned at the tie, tethered and held the same
 way, and colliding with the same capsules. The tail's vertices bind to the
 chain, with their offset in the chain's frame.
+
+As built, a chain is a `HairRig` one column wide, with the grid's
+binding, cloth, hold and GPU job:
+
+- **The centreline** starts at the top of the hanging pieces (a
+  ponytail's tie, the top of the braid) and runs through the middle of
+  their vertices in 1 cm slices down to the tip, resampled every 6 cm.
+  braid01 is 9 points, ponytail01 9.
+- **The frame.** A column has no across direction of its own, so it is
+  the body's left-right, carried by the bones that skin each point; out
+  is square to both, away from the body. A vertex's offset is in that
+  frame, and it fades to skinned beside the chain only by its distance
+  across.
+- **Hung by the ankles,** braid01 and ponytail01 fall past the head, as
+  long01 does. Upright, the braid swings up to 10 cm from its targets as
+  it starts and settles at 6 cm: it is long and the hold is loose.
 
 ### Not simulated
 
@@ -293,8 +321,15 @@ fitted with the body on the viewer's morph worker, so it follows the
 sliders, the poses and the ragdoll (`-ragdoll 2 -hold ankles` hangs the
 body, the test for stage 2).
 
+The morph results carry a sequence number, and the viewer only takes
+the newest: a capture had drawn the body from a ragdoll step before the
+last one and the hair from the last, and the scalp had shown bald where
+they disagreed. The simulated hair is skinned with the bone transforms
+of the body drawn, not the latest pose, for the same reason: in a hop
+the scalp had led the head by a frame and cut into it.
+
 ## State
 
 - [x] Static hair
 - [x] Long hair simulated
-- [ ] Chains
+- [x] Chains
