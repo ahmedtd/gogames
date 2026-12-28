@@ -1,0 +1,778 @@
+package hairstyle
+
+import (
+	"fmt"
+	"hash/fnv"
+	"math"
+	"math/rand/v2"
+	"slices"
+
+	mh "github.com/ahmedtd/gogames/lib/makehuman"
+)
+
+// Body is what a style grows on: the skin at rest, with its UV layout,
+// standing upright (+y up).
+type Body struct {
+	Verts   []mh.V3
+	Faces   [][]int32 // polygons, counter-clockwise from outside
+	FaceUVs [][]int32 // their UV indices
+	UVs     [][2]float64
+	// Head is the middle of the head: cards face away from it.
+	Head mh.V3
+}
+
+// Grown is a style grown on a body: its guides at rest, and the cards on
+// them.
+type Grown struct {
+	Guides []Guide
+	// Rest holds every guide's points at rest, guide after guide.
+	Rest []mh.V3
+	Head mh.V3
+	// Verts are the cards' vertices, each placed on its guides; Groups
+	// draw them, one a colour.
+	Verts  []Vertex
+	Groups []Group
+}
+
+// Guide is one guide strand: Rest[First:First+N] are its points, Seg
+// apart; its first two points are rooted (they move with the scalp at
+// Root).
+type Guide struct {
+	Region   int
+	First, N int
+	Seg      float64
+	Root     Anchor
+}
+
+// Anchor is a point on the skin: a blend of three of its vertices.
+type Anchor struct {
+	V [3]int32
+	W [3]float64
+}
+
+// Vertex is a card's vertex: at Seg+T along its guides G, blended by W
+// (a weight of 0 for an absent guide), offset Across and Out in the
+// blend's frame (Grown.Place).
+type Vertex struct {
+	G           [3]int32
+	W           [3]float32
+	Seg         int32
+	T           float32
+	Across, Out float32
+	UV          [2]float32 // texture coordinates: u across, v root to tip
+}
+
+// Group is the cards of one colour, as figure.Topology draws a mesh: Src
+// names each GPU vertex's card vertex; Polys are quads over card vertices
+// (for normals), Indices triangles over GPU vertices.
+type Group struct {
+	Melanin [2]float64
+	Src     []int32
+	UVs     [][2]float32
+	Polys   [][]int32
+	Indices []uint32
+}
+
+// Growing's sizes (m).
+const (
+	// RenderSpacing is how far apart render strands' roots are, and
+	// GuideSpacing guides'.
+	RenderSpacing = 0.005
+	GuideSpacing  = 0.015
+	// MaxSeg is the longest a guide's segment may be.
+	MaxSeg = 0.025
+	// Lift is how far off the skin hair lies.
+	Lift = 0.003
+	// Volume is how far off the scalp a render strand may rise, at
+	// random, over its first segment: the cards lie in layers.
+	Volume = 0.008
+	// CardWidth is a card's width.
+	CardWidth = 0.01
+)
+
+const (
+	// rootAngle is how steeply hair leaves the scalp, from along it.
+	rootAngle = 10 * math.Pi / 180
+	// Below the head's middle, the comb turns down: by downTurn of down
+	// added to the way from the crown, downBelow (m) under the middle.
+	downTurn  = 3
+	downBelow = 0.05
+	// minSegs is the fewest segments a guide has: short hair's are short,
+	// so it can lie on the scalp's curve.
+	minSegs = 4
+	// clump draws a render strand's offset from its guides in towards
+	// them, by this fraction at its tip.
+	clump = 0.5
+	// shorten is how much shorter than its region's length a render
+	// strand may be, at random.
+	shorten = 0.12
+	// maskSize is the masks' resolution across the UV square.
+	maskSize = 1024
+	// settleSteps of settleDT settle the guides under gravity, damped.
+	settleSteps = 120
+	settleDT    = 1.0 / 60
+	settleDamp  = 0.9
+	gravity     = 9.81
+)
+
+// Grow grows the style on the body.
+func Grow(s *Style, b *Body) (*Grown, error) {
+	if err := s.Validate(); err != nil {
+		return nil, err
+	}
+	sk := newSkin(b)
+	crown, ok := sk.atUV(s.Crown)
+	if !ok {
+		return nil, fmt.Errorf("crown %v is on no face", s.Crown)
+	}
+	g := &Grown{Head: b.Head}
+	type strand struct {
+		region int
+		root   root
+		guides [3]int32
+		w      [3]float64
+	}
+	var strands []strand
+	masks := make([]mask, len(s.Regions))
+	for ri := range s.Regions {
+		masks[ri] = newMask(&s.Regions[ri])
+	}
+	sk.markScalp(masks)
+	for ri := range s.Regions {
+		reg := &s.Regions[ri]
+		rng := rand.New(rand.NewPCG(seed(s.Name, ri)))
+		roots := sk.sample(masks[ri], rng)
+		if len(roots) == 0 {
+			continue
+		}
+		// Guides: a Poisson-disc subset of the roots.
+		first := len(g.Guides)
+		hash := map[[3]int32][]int32{}
+		key := func(p mh.V3) [3]int32 {
+			return [3]int32{int32(math.Floor(p[0] / GuideSpacing)), int32(math.Floor(p[1] / GuideSpacing)), int32(math.Floor(p[2] / GuideSpacing))}
+		}
+		var groots []root
+		for _, rt := range roots {
+			k, far := key(rt.p), true
+			for dx := int32(-1); dx <= 1 && far; dx++ {
+				for dy := int32(-1); dy <= 1 && far; dy++ {
+					for dz := int32(-1); dz <= 1 && far; dz++ {
+						for _, o := range hash[[3]int32{k[0] + dx, k[1] + dy, k[2] + dz}] {
+							if groots[o].p.Sub(rt.p).Len() < GuideSpacing {
+								far = false
+								break
+							}
+						}
+					}
+				}
+			}
+			if far {
+				hash[k] = append(hash[k], int32(len(groots)))
+				groots = append(groots, rt)
+			}
+		}
+		nseg := max(minSegs, int(math.Ceil(reg.Length/MaxSeg)))
+		seg := reg.Length / float64(nseg)
+		for _, rt := range groots {
+			gd := Guide{Region: ri, First: len(g.Rest), N: nseg + 1, Seg: seg, Root: rt.a}
+			g.Rest = append(g.Rest, sk.layout(rt, crown, seg, nseg)...)
+			g.Guides = append(g.Guides, gd)
+		}
+		// Render strands: each on the three guides nearest its root.
+		for _, rt := range roots {
+			st := strand{region: ri, root: rt}
+			var d [3]float64
+			for k := range d {
+				d[k], st.guides[k] = math.Inf(1), -1
+			}
+			for gi, gr := range groots {
+				dd := gr.p.Sub(rt.p).Len()
+				for k := range d {
+					if dd < d[k] {
+						copy(d[k+1:], d[k:2])
+						copy(st.guides[k+1:], st.guides[k:2])
+						d[k], st.guides[k] = dd, int32(first+gi)
+						break
+					}
+				}
+			}
+			var sum float64
+			for k := range d {
+				if st.guides[k] >= 0 {
+					st.w[k] = 1 / (d[k]*d[k] + 1e-6)
+					sum += st.w[k]
+				} else {
+					st.guides[k] = st.guides[0]
+				}
+			}
+			for k := range st.w {
+				st.w[k] /= sum
+			}
+			strands = append(strands, st)
+		}
+	}
+	sk.settle(g)
+	normals := g.Normals(g.Rest, nil)
+	// The cards.
+	groups := map[[2]float64]int{}
+	for _, st := range strands {
+		reg := &s.Regions[st.region]
+		gi, ok := groups[reg.Melanin]
+		if !ok {
+			gi = len(g.Groups)
+			groups[reg.Melanin] = gi
+			g.Groups = append(g.Groups, Group{Melanin: reg.Melanin})
+		}
+		grp := &g.Groups[gi]
+		rng := rand.New(rand.NewPCG(uint64(st.root.a.V[0]), math.Float64bits(st.root.a.W[0])))
+		gd := &g.Guides[st.guides[0]]
+		segs := float64(gd.N - 1)
+		end := segs * (1 - shorten*rng.Float64())
+		var rows []float64
+		for u := 0.0; u < end; u++ {
+			rows = append(rows, u)
+		}
+		if end-rows[len(rows)-1] > 0.1 {
+			rows = append(rows, end)
+		} else {
+			rows[len(rows)-1] = end
+		}
+		var w [3]float32
+		for k := range w {
+			w[k] = float32(st.w[k])
+		}
+		at := func(u float64) (int32, float32) {
+			sg := min(int(u), gd.N-2)
+			return int32(sg), float32(u - float64(sg))
+		}
+		// The root's offset from its guides' blend, in the blend's frame.
+		lifted := st.root.p.Add(st.root.n.Scale(Lift))
+		c0, across0, out0 := g.frame(g.Rest, normals, st.guides, w, 0, 0)
+		d := lifted.Sub(c0)
+		oa, on := d.Dot(across0), d.Dot(out0)
+		flip := rng.IntN(2) == 1
+		volume := Volume * rng.Float64()
+		base := int32(len(g.Verts))
+		for ri, u := range rows {
+			sg, t := at(u)
+			k := 1 - clump*smooth(u/end)
+			// Where its guides part, their blend cuts into the head: the
+			// row is pushed back out of the skin.
+			c, across, out := g.frame(g.Rest, normals, st.guides, w, sg, t)
+			p := c.Add(across.Scale(k * oa)).Add(out.Scale(k*on + volume*smooth(u)))
+			push := sk.collide(p).Sub(p)
+			ra, ro := k*oa+push.Dot(across), k*on+volume*smooth(u)+push.Dot(out)
+			for side := range 2 {
+				hw := CardWidth / 2
+				if side == 0 {
+					hw = -hw
+				}
+				tu := float32(side)
+				if flip {
+					tu = 1 - tu
+				}
+				vi := int32(len(g.Verts))
+				g.Verts = append(g.Verts, Vertex{
+					G: st.guides, W: w, Seg: sg, T: t,
+					Across: float32(ra + hw), Out: float32(ro),
+					UV: [2]float32{tu, float32(u / end)},
+				})
+				grp.Src = append(grp.Src, vi)
+				grp.UVs = append(grp.UVs, [2]float32{tu, float32(u / end)})
+			}
+			if ri > 0 {
+				l0, r0 := base+int32(2*(ri-1)), base+int32(2*(ri-1)+1)
+				l1, r1 := l0+2, r0+2
+				grp.Polys = append(grp.Polys, []int32{l0, r0, r1, l1})
+				// GPU vertices are the group's, in order.
+				q := uint32(len(grp.Src)) - 4
+				grp.Indices = append(grp.Indices, q, q+1, q+3, q, q+3, q+2)
+			}
+		}
+	}
+	return g, nil
+}
+
+// seed is a region's random seed: the same style grows the same hair.
+func seed(name string, region int) (uint64, uint64) {
+	h := fnv.New64a()
+	h.Write([]byte(name))
+	return h.Sum64(), uint64(region)
+}
+
+func smooth(x float64) float64 {
+	x = min(max(x, 0), 1)
+	return x * x * (3 - 2*x)
+}
+
+// frame is the blend of guides G by w at seg+t: its point, and its
+// across and out directions (Place).
+func (g *Grown) frame(pts, normals []mh.V3, guides [3]int32, w [3]float32, seg int32, t float32) (c, across, out mh.V3) {
+	var tan, n mh.V3
+	for k, gi := range guides {
+		if w[k] == 0 {
+			continue
+		}
+		i := g.Guides[gi].First + int(seg)
+		p0, p1 := pts[i], pts[i+1]
+		wk, tk := float64(w[k]), float64(t)
+		c = c.Add(p0.Add(p1.Sub(p0).Scale(tk)).Scale(wk))
+		tan = tan.Add(p1.Sub(p0).Scale(wk))
+		n = n.Add(normals[i].Add(normals[i+1].Sub(normals[i]).Scale(tk)).Scale(wk))
+	}
+	across = unitOr(tan.Cross(n), mh.V3{1, 0, 0})
+	out = unitOr(across.Cross(tan), mh.V3{0, 0, -1})
+	return c, across, out
+}
+
+// Place puts the cards' vertices on guide points pts with normals
+// (Normals), into out (made if short).
+func (g *Grown) Place(pts, normals []mh.V3, out []mh.V3) []mh.V3 {
+	if len(out) < len(g.Verts) {
+		out = make([]mh.V3, len(g.Verts))
+	}
+	out = out[:len(g.Verts)]
+	for i := range g.Verts {
+		v := &g.Verts[i]
+		c, across, o := g.frame(pts, normals, v.G, v.W, v.Seg, v.T)
+		out[i] = c.Add(across.Scale(float64(v.Across))).Add(o.Scale(float64(v.Out)))
+	}
+	return out
+}
+
+// Normals are the guides' points' out directions, for Place: away from
+// the head, square to the strand, into out (made if short).
+func (g *Grown) Normals(pts []mh.V3, out []mh.V3) []mh.V3 {
+	return Normals(g.Guides, pts, g.Head, out)
+}
+
+// Normals are guides' points' out directions with the head's middle at
+// head (Grown.Normals).
+func Normals(guides []Guide, pts []mh.V3, head mh.V3, out []mh.V3) []mh.V3 {
+	if len(out) < len(pts) {
+		out = make([]mh.V3, len(pts))
+	}
+	out = out[:len(pts)]
+	for _, gd := range guides {
+		for j := range gd.N {
+			i := gd.First + j
+			a, b := gd.First+max(j-1, 0), gd.First+min(j+1, gd.N-1)
+			t := unitOr(pts[b].Sub(pts[a]), mh.V3{0, -1, 0})
+			d := pts[i].Sub(head)
+			out[i] = unitOr(d.Sub(t.Scale(d.Dot(t))), mh.V3{0, 0, -1})
+		}
+	}
+	return out
+}
+
+func unitOr(v, or mh.V3) mh.V3 {
+	if l := v.Len(); l > 1e-12 {
+		return v.Scale(1 / l)
+	}
+	return or
+}
+
+// mask is a region's paint, rasterized in UV (row 0 at v = 0).
+type mask []bool
+
+func newMask(r *Region) mask {
+	m := make(mask, maskSize*maskSize)
+	for _, s := range r.Strokes {
+		m.paint(s, true)
+	}
+	for _, s := range r.Erase {
+		m.paint(s, false)
+	}
+	return m
+}
+
+func (m mask) paint(s Stroke, on bool) {
+	pts := s.Points
+	if len(pts) == 1 {
+		pts = [][2]float64{pts[0], pts[0]}
+	}
+	for k := 0; k+1 < len(pts); k++ {
+		a, b := pts[k], pts[k+1]
+		x0 := int(math.Floor((min(a[0], b[0]) - s.Radius) * maskSize))
+		x1 := int(math.Ceil((max(a[0], b[0]) + s.Radius) * maskSize))
+		y0 := int(math.Floor((min(a[1], b[1]) - s.Radius) * maskSize))
+		y1 := int(math.Ceil((max(a[1], b[1]) + s.Radius) * maskSize))
+		for y := max(y0, 0); y <= min(y1, maskSize-1); y++ {
+			for x := max(x0, 0); x <= min(x1, maskSize-1); x++ {
+				p := [2]float64{(float64(x) + 0.5) / maskSize, (float64(y) + 0.5) / maskSize}
+				if segDist(p, a, b) <= s.Radius {
+					m[y*maskSize+x] = on
+				}
+			}
+		}
+	}
+}
+
+func (m mask) at(uv [2]float64) bool {
+	x := min(max(int(uv[0]*maskSize), 0), maskSize-1)
+	y := min(max(int(uv[1]*maskSize), 0), maskSize-1)
+	return m[y*maskSize+x]
+}
+
+func segDist(p, a, b [2]float64) float64 {
+	d := [2]float64{b[0] - a[0], b[1] - a[1]}
+	l2 := d[0]*d[0] + d[1]*d[1]
+	t := 0.0
+	if l2 > 0 {
+		t = min(max(((p[0]-a[0])*d[0]+(p[1]-a[1])*d[1])/l2, 0), 1)
+	}
+	return math.Hypot(p[0]-a[0]-t*d[0], p[1]-a[1]-t*d[1])
+}
+
+// skin is the body as growing uses it: triangles with UVs, vertex
+// normals, and a hash of the vertices for finding the nearest.
+type skin struct {
+	b       *Body
+	tris    [][3]int32
+	triUVs  [][3]int32
+	normals []mh.V3
+	// The vertices by cell of a grid of skinCell over their bounds: those
+	// of cell c are cellVerts[cellStart[c]:cellStart[c+1]].
+	lo                   mh.V3
+	dims                 [3]int32
+	cellStart, cellVerts []int32
+	// scalp marks the vertices under the style's paint: hair lies along
+	// them, held by friction.
+	scalp []bool
+}
+
+// skinCell is the vertex hash's cell size (m), and skinReach how far from
+// the nearest vertex a point may be and still collide with the skin.
+const (
+	skinCell  = 0.02
+	skinReach = 0.03
+)
+
+func newSkin(b *Body) *skin {
+	s := &skin{b: b, normals: make([]mh.V3, len(b.Verts))}
+	for fi, f := range b.Faces {
+		fu := b.FaceUVs[fi]
+		for k := 1; k+1 < len(f); k++ {
+			t := [3]int32{f[0], f[k], f[k+1]}
+			s.tris = append(s.tris, t)
+			s.triUVs = append(s.triUVs, [3]int32{fu[0], fu[k], fu[k+1]})
+			n := b.Verts[t[1]].Sub(b.Verts[t[0]]).Cross(b.Verts[t[2]].Sub(b.Verts[t[0]]))
+			for _, v := range t {
+				s.normals[v] = s.normals[v].Add(n)
+			}
+		}
+	}
+	hi := mh.V3{math.Inf(-1), math.Inf(-1), math.Inf(-1)}
+	s.lo = mh.V3{math.Inf(1), math.Inf(1), math.Inf(1)}
+	for i, p := range b.Verts {
+		s.normals[i] = unitOr(s.normals[i], mh.V3{0, 1, 0})
+		for k := range 3 {
+			s.lo[k], hi[k] = min(s.lo[k], p[k]), max(hi[k], p[k])
+		}
+	}
+	for k := range 3 {
+		s.dims[k] = int32((hi[k]-s.lo[k])/skinCell) + 1
+	}
+	cells := make([]int32, len(b.Verts))
+	s.cellStart = make([]int32, int(s.dims[0]*s.dims[1]*s.dims[2])+1)
+	for i, p := range b.Verts {
+		c, _ := s.cell(p)
+		cells[i] = c
+		s.cellStart[c+1]++
+	}
+	for c := 1; c < len(s.cellStart); c++ {
+		s.cellStart[c] += s.cellStart[c-1]
+	}
+	s.cellVerts = make([]int32, len(b.Verts))
+	fill := append([]int32(nil), s.cellStart[:len(s.cellStart)-1]...)
+	for i, c := range cells {
+		s.cellVerts[fill[c]] = int32(i)
+		fill[c]++
+	}
+	return s
+}
+
+// cell is the grid cell p is in, and its coordinates (which may be
+// outside the grid).
+func (s *skin) cell(p mh.V3) (int32, [3]int32) {
+	var k [3]int32
+	for i := range 3 {
+		k[i] = int32(math.Floor((p[i] - s.lo[i]) / skinCell))
+	}
+	return (k[2]*s.dims[1]+k[1])*s.dims[0] + k[0], k
+}
+
+// markScalp marks the vertices a mask covers at any of their UVs.
+func (s *skin) markScalp(masks []mask) {
+	s.scalp = make([]bool, len(s.b.Verts))
+	for ti, t := range s.tris {
+		for k, v := range t {
+			uv := s.b.UVs[s.triUVs[ti][k]]
+			for _, m := range masks {
+				if m.at(uv) {
+					s.scalp[v] = true
+				}
+			}
+		}
+	}
+}
+
+// nearest is the skin vertex nearest p, within skinReach, or -1.
+func (s *skin) nearest(p mh.V3) int32 {
+	_, k := s.cell(p)
+	best, bd := int32(-1), skinReach*skinReach
+	for z := max(k[2]-1, 0); z <= min(k[2]+1, s.dims[2]-1); z++ {
+		for y := max(k[1]-1, 0); y <= min(k[1]+1, s.dims[1]-1); y++ {
+			for x := max(k[0]-1, 0); x <= min(k[0]+1, s.dims[0]-1); x++ {
+				c := (z*s.dims[1]+y)*s.dims[0] + x
+				for _, v := range s.cellVerts[s.cellStart[c]:s.cellStart[c+1]] {
+					d := p.Sub(s.b.Verts[v])
+					if dd := d.Dot(d); dd < bd {
+						best, bd = v, dd
+					}
+				}
+			}
+		}
+	}
+	return best
+}
+
+// collide pushes p out to Lift off the skin, if it is near it and
+// below that: off the tangent plane of its nearest vertex.
+func (s *skin) collide(p mh.V3) mh.V3 {
+	p, _ = s.collideTouch(p)
+	return p
+}
+
+// collideTouch is collide, and whether p then rests on the scalp: within
+// touchSlack of Lift off it.
+func (s *skin) collideTouch(p mh.V3) (mh.V3, bool) {
+	v := s.nearest(p)
+	if v < 0 {
+		return p, false
+	}
+	n := s.normals[v]
+	d := p.Sub(s.b.Verts[v]).Dot(n)
+	if d < Lift {
+		p, d = p.Add(n.Scale(Lift-d)), Lift
+	}
+	return p, s.scalp[v] && d < Lift+touchSlack
+}
+
+// touching reports whether p rests on the scalp: within touchSlack of
+// Lift off it.
+func (s *skin) touching(p mh.V3) bool {
+	v := s.nearest(p)
+	return v >= 0 && s.scalp[v] && p.Sub(s.b.Verts[v]).Dot(s.normals[v]) < Lift+touchSlack
+}
+
+// touchSlack is how far past Lift off the skin hair still rests on it.
+const touchSlack = 0.002
+
+// root is a strand's root: where on the skin, and its place and normal.
+type root struct {
+	a    Anchor
+	p, n mh.V3
+}
+
+// atUV is the point of the skin at UV uv: on the triangle it is in, or
+// the nearest within uvSlack (a point on the edge of the layout, rounded
+// off it).
+func (s *skin) atUV(uv [2]float64) (mh.V3, bool) {
+	best, out := -1, uvSlack
+	var bu, bv float64
+	for ti, t := range s.triUVs {
+		a, b, c := s.b.UVs[t[0]], s.b.UVs[t[1]], s.b.UVs[t[2]]
+		det := (b[0]-a[0])*(c[1]-a[1]) - (c[0]-a[0])*(b[1]-a[1])
+		if det == 0 {
+			continue
+		}
+		u := ((uv[0]-a[0])*(c[1]-a[1]) - (c[0]-a[0])*(uv[1]-a[1])) / det
+		v := ((b[0]-a[0])*(uv[1]-a[1]) - (uv[0]-a[0])*(b[1]-a[1])) / det
+		if o := max(-u, -v, u+v-1); o < out {
+			best, out, bu, bv = ti, o, u, v
+		}
+	}
+	if best < 0 {
+		return mh.V3{}, false
+	}
+	bu, bv = max(bu, 0), max(bv, 0)
+	if sum := bu + bv; sum > 1 {
+		bu, bv = bu/sum, bv/sum
+	}
+	vs := s.tris[best]
+	return s.b.Verts[vs[0]].Scale(1 - bu - bv).Add(s.b.Verts[vs[1]].Scale(bu)).Add(s.b.Verts[vs[2]].Scale(bv)), true
+}
+
+// uvSlack is how far outside a triangle, in its barycentric coordinates,
+// atUV still takes a point to be on it.
+const uvSlack = 0.2
+
+// sample scatters roots RenderSpacing apart, on average, where m is
+// painted.
+func (s *skin) sample(m mask, rng *rand.Rand) []root {
+	density := 1 / (RenderSpacing * RenderSpacing)
+	var out []root
+	for ti, t := range s.tris {
+		uvs := s.triUVs[ti]
+		a, b, c := s.b.UVs[uvs[0]], s.b.UVs[uvs[1]], s.b.UVs[uvs[2]]
+		// Skip triangles with no paint at their corners or middle: the
+		// strokes are far wider than a triangle.
+		mid := [2]float64{(a[0] + b[0] + c[0]) / 3, (a[1] + b[1] + c[1]) / 3}
+		if !m.at(a) && !m.at(b) && !m.at(c) && !m.at(mid) {
+			continue
+		}
+		p0, p1, p2 := s.b.Verts[t[0]], s.b.Verts[t[1]], s.b.Verts[t[2]]
+		cr := p1.Sub(p0).Cross(p2.Sub(p0))
+		area := cr.Len() / 2
+		n := int(area*density + rng.Float64())
+		for range n {
+			u, v := rng.Float64(), rng.Float64()
+			if u+v > 1 {
+				u, v = 1-u, 1-v
+			}
+			w := [3]float64{1 - u - v, u, v}
+			uv := [2]float64{w[0]*a[0] + w[1]*b[0] + w[2]*c[0], w[0]*a[1] + w[1]*b[1] + w[2]*c[1]}
+			if !m.at(uv) {
+				continue
+			}
+			p := p0.Scale(w[0]).Add(p1.Scale(w[1])).Add(p2.Scale(w[2]))
+			nn := s.normals[t[0]].Scale(w[0]).Add(s.normals[t[1]].Scale(w[1])).Add(s.normals[t[2]].Scale(w[2]))
+			out = append(out, root{a: Anchor{V: t, W: w}, p: p, n: unitOr(nn, unitOr(cr, mh.V3{0, 1, 0}))})
+		}
+	}
+	return out
+}
+
+// layout lays a guide's points from its root along the scalp, away from
+// the crown: lifted off the skin while it is over the scalp, then on,
+// turning down.
+func (s *skin) layout(rt root, crown mh.V3, seg float64, nseg int) []mh.V3 {
+	n := rt.n
+	// Away from the crown, turning to down below the head's middle: the
+	// nape's hair grows down, whatever the crown.
+	away := unitOr(rt.p.Sub(crown), mh.V3{})
+	below := s.b.Head[1] - rt.p[1]
+	away = away.Add(mh.V3{0, -downTurn * smooth(below/downBelow), 0})
+	comb := away.Sub(n.Scale(away.Dot(n)))
+	if comb.Len() < 0.05 {
+		down := mh.V3{0, -1, 0}
+		comb = down.Sub(n.Scale(down.Dot(n)))
+	}
+	comb = unitOr(comb, mh.V3{0, -1, 0})
+	pts := make([]mh.V3, 0, nseg+1)
+	p := rt.p.Add(n.Scale(Lift))
+	pts = append(pts, p)
+	d := comb.Scale(math.Cos(rootAngle)).Add(n.Scale(math.Sin(rootAngle)))
+	p = p.Add(d.Scale(seg))
+	pts = append(pts, p)
+	for len(pts) <= nseg {
+		x := p.Add(d.Scale(seg))
+		if v := s.nearest(x); v >= 0 && s.scalp[v] {
+			// Along the skin: onto the plane Lift off it.
+			nv := s.normals[v]
+			x = x.Sub(nv.Scale(x.Sub(s.b.Verts[v]).Dot(nv) - Lift))
+		} else {
+			d = unitOr(d.Add(mh.V3{0, -1, 0}), mh.V3{0, -1, 0})
+			x = p.Add(d.Scale(seg))
+		}
+		d = unitOr(x.Sub(p), d)
+		p = p.Add(d.Scale(seg))
+		pts = append(pts, p)
+	}
+	return pts
+}
+
+// settle lets the guides hang under gravity from their rooted first two
+// points, against the skin, damped to rest. Hair lying on the skin stays
+// where it was laid, as friction holds it: only what hangs off falls.
+func (s *skin) settle(g *Grown) {
+	prev := slices.Clone(g.Rest)
+	x := g.Rest
+	lying := make([]bool, len(x))
+	for i, p := range x {
+		lying[i] = s.touching(p)
+	}
+	fall := mh.V3{0, -gravity * settleDT * settleDT, 0}
+	for range settleSteps {
+		for _, gd := range g.Guides {
+			for j := 2; j < gd.N; j++ {
+				i := gd.First + j
+				if lying[i] {
+					prev[i] = x[i]
+					continue
+				}
+				v := x[i].Sub(prev[i]).Scale(settleDamp)
+				prev[i] = x[i]
+				x[i] = x[i].Add(v).Add(fall)
+			}
+			// Follow the leader: each point back to its segment's length
+			// from the one before, then off the skin.
+			for j := 2; j < gd.N; j++ {
+				i := gd.First + j
+				p := x[i-1].Add(unitOr(x[i].Sub(x[i-1]), mh.V3{0, -1, 0}).Scale(gd.Seg))
+				x[i], lying[i] = s.collideTouch(p)
+			}
+		}
+		repel(g, x, lying)
+	}
+	// The skin push may stretch a segment a little: lengths last.
+	for _, gd := range g.Guides {
+		for j := 2; j < gd.N; j++ {
+			i := gd.First + j
+			x[i] = x[i-1].Add(unitOr(x[i].Sub(x[i-1]), mh.V3{0, -1, 0}).Scale(gd.Seg))
+		}
+	}
+}
+
+// repel keeps the hanging parts of guides apart, as the hair between
+// them would: points of different guides nearer than GuideSpacing are
+// pushed apart, each half the way. Without it, hair hanging down the
+// back all slides into its middle.
+func repel(g *Grown, x []mh.V3, lying []bool) {
+	type key [3]int32
+	cell := func(p mh.V3) key {
+		return key{int32(math.Floor(p[0] / GuideSpacing)), int32(math.Floor(p[1] / GuideSpacing)), int32(math.Floor(p[2] / GuideSpacing))}
+	}
+	owner := make([]int32, len(x))
+	cells := map[key][]int32{}
+	for gi, gd := range g.Guides {
+		for j := 2; j < gd.N; j++ {
+			i := gd.First + j
+			owner[i] = int32(gi)
+			if !lying[i] {
+				k := cell(x[i])
+				cells[k] = append(cells[k], int32(i))
+			}
+		}
+	}
+	// In index order, each pair once (b after a), so the same style grows
+	// the same hair.
+	for gi, gd := range g.Guides {
+		for j := 2; j < gd.N; j++ {
+			a := int32(gd.First + j)
+			if lying[a] {
+				continue
+			}
+			k := cell(x[a])
+			for dx := int32(-1); dx <= 1; dx++ {
+				for dy := int32(-1); dy <= 1; dy++ {
+					for dz := int32(-1); dz <= 1; dz++ {
+						for _, b := range cells[key{k[0] + dx, k[1] + dy, k[2] + dz}] {
+							if b <= a || owner[b] == int32(gi) {
+								continue
+							}
+							d := x[b].Sub(x[a])
+							l := d.Len()
+							if l >= GuideSpacing || l < 1e-9 {
+								continue
+							}
+							push := d.Scale(0.25 * (GuideSpacing - l) / l)
+							x[a], x[b] = x[a].Sub(push), x[b].Add(push)
+						}
+					}
+				}
+			}
+		}
+	}
+}

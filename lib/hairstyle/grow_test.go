@@ -1,0 +1,131 @@
+package hairstyle
+
+import (
+	"math"
+	"testing"
+
+	mh "github.com/ahmedtd/gogames/lib/makehuman"
+)
+
+// sphere is a head: a sphere of radius r about c, with latitude and
+// longitude as its UVs (u round from behind, v from the bottom up).
+func sphere(c mh.V3, r float64, n int) *Body {
+	b := &Body{Head: c}
+	for i := 0; i <= n; i++ {
+		v := float64(i) / float64(n)
+		lat := math.Pi * (v - 0.5)
+		for j := 0; j <= 2*n; j++ {
+			u := float64(j) / float64(2*n)
+			lon := 2 * math.Pi * u
+			b.Verts = append(b.Verts, c.Add(mh.V3{-math.Cos(lat) * math.Sin(lon), math.Sin(lat), -math.Cos(lat) * math.Cos(lon)}.Scale(r)))
+			b.UVs = append(b.UVs, [2]float64{u, v})
+		}
+	}
+	at := func(i, j int) int32 { return int32(i*(2*n+1) + j) }
+	for i := range n {
+		for j := range 2 * n {
+			// Counter-clockwise from outside.
+			f := []int32{at(i, j), at(i, j+1), at(i+1, j+1), at(i+1, j)}
+			b.Faces = append(b.Faces, f)
+			b.FaceUVs = append(b.FaceUVs, f)
+		}
+	}
+	return b
+}
+
+// capStyle is hair over the sphere's top half, length long, growing from
+// a crown at the top.
+func capStyle(long float64) *Style {
+	var strokes []Stroke
+	for v := 0.55; v <= 1; v += 0.05 {
+		strokes = append(strokes, Stroke{Radius: 0.04, Points: [][2]float64{{0, v}, {1, v}}})
+	}
+	return &Style{Version: Version, Name: "cap", Crown: [2]float64{0.5, 0.99},
+		Regions: []Region{{Name: "all", Length: long, Melanin: [2]float64{2.4, 0}, Strokes: strokes}}}
+}
+
+func TestGrow(t *testing.T) {
+	c, r := mh.V3{0, 1.6, 0}, 0.09
+	b := sphere(c, r, 40)
+	g, err := Grow(capStyle(0.3), b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The top half's area over the guides' and the render strands'.
+	area := 2 * math.Pi * r * r
+	t.Logf("%d guides of %d points, %d card vertices in %d groups", len(g.Guides), g.Guides[0].N, len(g.Verts), len(g.Groups))
+	if want := area / (GuideSpacing * GuideSpacing); float64(len(g.Guides)) < 0.3*want || float64(len(g.Guides)) > want {
+		t.Errorf("%d guides, want about %.0f", len(g.Guides), 0.6*want)
+	}
+	for _, gd := range g.Guides {
+		for j := 1; j < gd.N; j++ {
+			if l := g.Rest[gd.First+j].Sub(g.Rest[gd.First+j-1]).Len(); math.Abs(l-gd.Seg) > 1e-9 {
+				t.Fatalf("a segment %v long, want %v", l, gd.Seg)
+			}
+		}
+		for j := range gd.N {
+			if d := g.Rest[gd.First+j].Sub(c).Len(); d < r-1e-3 {
+				t.Fatalf("a guide point %.4f from the middle, inside the sphere of %v", d, r)
+			}
+		}
+		// Settled: the tips hang below their roots.
+		if tip, rt := g.Rest[gd.First+gd.N-1], g.Rest[gd.First]; tip[1] > rt[1] {
+			t.Errorf("a tip at %.3f above its root at %.3f", tip[1], rt[1])
+		}
+	}
+	// Placed on the rest guides, each card's root row is either side of
+	// its root, CardWidth apart, Lift off the sphere.
+	x := g.Place(g.Rest, g.Normals(g.Rest, nil), nil)
+	for i := 0; i < len(g.Verts); i++ {
+		v := &g.Verts[i]
+		if v.UV[1] != 0 || i%2 != 0 {
+			continue
+		}
+		mid := x[i].Add(x[i+1]).Scale(0.5)
+		if d := mid.Sub(c).Len() - r; d < 0 || d > 2*Lift {
+			t.Fatalf("card root %.4f off the sphere, want about %v", d, Lift)
+		}
+		if w := x[i].Sub(x[i+1]).Len(); math.Abs(w-CardWidth) > 1e-6 {
+			t.Fatalf("card root %v wide, want %v", w, CardWidth)
+		}
+	}
+	// Turned and moved with the head, the cards move with it.
+	rot := mh.AxisAngle(mh.V3{1, 0, 0}, 1)
+	xf := mh.Affine{R: rot, T: mh.V3{0.3, 0, 0}}
+	moved := make([]mh.V3, len(g.Rest))
+	for i, p := range g.Rest {
+		moved[i] = xf.Apply(p)
+	}
+	head := g.Head
+	g.Head = xf.Apply(head)
+	y := g.Place(moved, g.Normals(moved, nil), nil)
+	g.Head = head
+	for i := range x {
+		if d := y[i].Sub(xf.Apply(x[i])).Len(); d > 1e-6 {
+			t.Fatalf("vertex %d %v off where the head took it", i, d)
+		}
+	}
+	// The same style grows the same hair.
+	g2, _ := Grow(capStyle(0.3), b)
+	if len(g2.Verts) != len(g.Verts) || g2.Rest[len(g2.Rest)-1] != g.Rest[len(g.Rest)-1] {
+		t.Error("growing again grew other hair")
+	}
+}
+
+func TestTexture(t *testing.T) {
+	img := Texture(256)
+	var solid, half int
+	for i := 0; i < len(img.Pix); i += 4 {
+		if img.Pix[i+3] >= 128 {
+			solid++
+		}
+		if img.Pix[i+3] > 0 {
+			half++
+		}
+	}
+	frac := float64(solid) / float64(256*256)
+	t.Logf("%.0f%% solid, %.0f%% covered", 100*frac, 100*float64(half)/float64(256*256))
+	if frac < 0.3 || frac > 0.9 {
+		t.Errorf("%.0f%% of the texture solid, want 30 to 90%%", 100*frac)
+	}
+}

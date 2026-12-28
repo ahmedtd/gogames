@@ -40,13 +40,17 @@ const (
 	// JobHair skins points by bones and blends them towards their
 	// places on a grid of particles (figure.HairRig's).
 	JobHair
+	// JobStrand places hair cards' points on a blend of guide strands
+	// (hairstyle.Grown.Place).
+	JobStrand
 )
 
 // PointWords is the size, in words, of a JobPlace point, HairWords of a
-// JobHair point's.
+// JobHair point's, StrandWords of a JobStrand point's.
 const (
-	PointWords = 20
-	HairWords  = 33
+	PointWords  = 20
+	HairWords   = 33
+	StrandWords = 10
 )
 
 // Job is one of a deformer's jobs: its kind, its count of items, its
@@ -80,7 +84,7 @@ type deformerKit struct {
 	shared, jobBGL     *wgpu.BindGroupLayout
 	layout             *wgpu.PipelineLayout
 	blend, place, emit *wgpu.ComputePipeline
-	hair               *wgpu.ComputePipeline
+	hair, strand       *wgpu.ComputePipeline
 	words              *arena
 	bg                 *wgpu.BindGroup
 	gens               [2]int
@@ -117,7 +121,7 @@ func newDeformerKit(r *Renderer) (*deformerKit, error) {
 	for _, p := range []struct {
 		entry string
 		to    **wgpu.ComputePipeline
-	}{{"blend", &k.blend}, {"place", &k.place}, {"emit", &k.emit}, {"hair", &k.hair}} {
+	}{{"blend", &k.blend}, {"place", &k.place}, {"emit", &k.emit}, {"hair", &k.hair}, {"strand", &k.strand}} {
 		if *p.to, err = r.device.CreateComputePipeline(&wgpu.ComputePipelineDescriptor{
 			Label: "deform " + p.entry, Layout: k.layout, Module: k.shader, EntryPoint: p.entry,
 		}); err != nil {
@@ -229,6 +233,8 @@ func isOffset(kind JobKind, a int) bool {
 		return a <= 6 || a == 9
 	case JobHair:
 		return a <= 4 || a == 7
+	case JobStrand:
+		return a <= 3
 	}
 	return false
 }
@@ -310,6 +316,8 @@ func (r *Renderer) runDeformers(enc *wgpu.CommandEncoder) error {
 				j.out.blasDirty = true
 			case JobHair:
 				pass.SetPipeline(k.hair)
+			case JobStrand:
+				pass.SetPipeline(k.strand)
 			}
 			pass.SetBindGroup(1, j.bg, nil)
 			pass.Dispatch(uint32((j.count+skinGroupSize-1)/skinGroupSize), 1, 1)

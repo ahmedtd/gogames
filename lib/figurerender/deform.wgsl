@@ -7,6 +7,8 @@
 //   place: points on a mesh, as clothing.DressPart.Place puts them;
 //   hair:  points skinned by bones, and blended towards their places on
 //          a grid of particles (figure.HairRig);
+//   strand: hair cards' points, on a blend of guide strands
+//          (hairstyle.Grown.Place);
 //   emit:  a mesh's vertices into the shared vertex buffer, with normals
 //          from its polygons (Newell's), one-sided or two (an inner face
 //          a little inside, facing in).
@@ -211,6 +213,52 @@ fn hair(@builtin(global_invocation_id) id: vec3<u32>) {
         p = mix(p, g, share);
     }
     put3(job.a7, i, p);
+}
+
+// strand: a0 points (STRAND_WORDS each: the first point of each of three
+// guides (u32), their weights [3], the segment along them (u32) and the
+// fraction of it, and the offset across and out [2]), a1 the guides'
+// points, a2 their out directions, a3 out points. hairstyle.Grown.Place
+// is the same on the CPU.
+const STRAND_WORDS: u32 = 10u;
+
+fn unit_or(v: vec3<f32>, or: vec3<f32>) -> vec3<f32> {
+    let l = length(v);
+    if (l > 1e-12) {
+        return v / l;
+    }
+    return or;
+}
+
+@compute @workgroup_size(64)
+fn strand(@builtin(global_invocation_id) id: vec3<u32>) {
+    let i = id.x;
+    if (i >= job.count) {
+        return;
+    }
+    let q = job.a0 + i * STRAND_WORDS;
+    let seg = words[q + 6u];
+    let t = f(q + 7u);
+    var c = vec3<f32>(0.0);
+    var tan = vec3<f32>(0.0);
+    var n = vec3<f32>(0.0);
+    for (var k = 0u; k < 3u; k = k + 1u) {
+        let w = f(q + 3u + k);
+        if (w == 0.0) {
+            continue;
+        }
+        let j = words[q + k] + seg;
+        let p0 = v3(job.a1, j);
+        let p1 = v3(job.a1, j + 1u);
+        let n0 = v3(job.a2, j);
+        let n1 = v3(job.a2, j + 1u);
+        c = c + (p0 + (p1 - p0) * t) * w;
+        tan = tan + (p1 - p0) * w;
+        n = n + (n0 + (n1 - n0) * t) * w;
+    }
+    let across = unit_or(cross(tan, n), vec3<f32>(1.0, 0.0, 0.0));
+    let o = unit_or(cross(across, tan), vec3<f32>(0.0, 0.0, -1.0));
+    put3(job.a3, i, c + across * f(q + 8u) + o * f(q + 9u));
 }
 
 // emit: count vertices; a0 points, a1 polygon starts by point (CSR over

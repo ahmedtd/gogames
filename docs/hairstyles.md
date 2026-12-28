@@ -1,0 +1,250 @@
+# Generated hairstyles: guide strands and cards
+
+Our own hair, grown from the scalp, replacing MakeHuman's hairstyles
+(docs/hair.md). A style is painted onto the head in mhviewer's UV view as
+regions of hair, each with its own length and colour; regions can be
+gathered by a tie into a ponytail. A few hundred guide strands, rooted
+on the scalp, are simulated; thousands of cards, laid along strands
+interpolated from the guides, are drawn. Every card hangs from a root, so
+a body turned upside down has its hair fall away from the whole scalp,
+crown included, which MakeHuman's cards can't do.
+
+Eyebrows and eyelashes stay MakeHuman's (docs/hair.md): they are short
+and skinned with the head, and nothing here would improve them.
+
+## Decisions
+
+Agreed:
+
+| Question | Decision |
+| --- | --- |
+| Approach | Guide strands, simulated; render strands interpolated from them, drawn as cards (ribbons) with the existing hair material. |
+| Rendering | Triangles only: the two-pass cut-out and fringe, the strand highlight, the colour, and the ray tracer's handling of them, unchanged. Vulkan ray queries stay supported: no curve primitives, no compute rasterizer. |
+| Authoring | mhviewer's Hair mode: regions of hair painted on the head in the UV view, each with a length and a colour. |
+| Ties | A region, or several, can be gathered by a tie at a set length down their strands: a ponytail. |
+| Not now | Braids, buns, curls, cut or layered lengths, a combing brush. |
+| MakeHuman's hairstyles | Removed once ours work: the proxy styles, the guide grid and chains (`HairRig`, `JobHair`). |
+
+Proposed, to confirm:
+
+| Question | Proposal |
+| --- | --- |
+| Which way hair grows | Away from a crown whorl, a point at the back of the crown, along the scalp: so it lies down the head without combing. A tied region's hair is combed towards its tie instead. A per-style crown point, and later a combing brush, can change it. |
+| The tie | A ring the gathered strands pass through at the tie's length from their roots. It has a rest place, from combing the strands towards a point on the head the author picks; it is held there as the drapes are, and is let go with them. A short length makes a tight ponytail on the head; a longer one a loose tie further down. |
+| Where styles live | JSON files; `data/hairstyles/` holds the checked-in ones. |
+| Per-region colour | A melanin pair (eumelanin, pheomelanin) as now, with the swatches as presets; one mesh per colour. |
+
+## The scalp
+
+The head is its own UV island (docs/parametric-clothing.md, "The body's
+UV layout"). In it the face is at the right, and the scalp fans out to the
+left with the crown at the fan's tip. The back of the head is split down
+the middle from crown to nape: the left half is the island's top, the
+right half its bottom. A region painted across the back meets that seam,
+so the paint tool's mirror mode (left-right, `MirrorUV`) and painting on
+the 3D body both carry over. Regions are rasterized into a mask in UV, as
+body paint is (`clothing.PaintLayer`); roots are sampled where the mask
+covers a skin triangle, so the seam doesn't matter to them.
+
+## Architecture
+
+A new package, `lib/hairstyle`, holds the style (data), the growing (pure
+functions of style and body), and the strand solver; `lib/figure` draws
+and steps it; `figurerender` gets one deformer job.
+
+### The style file
+
+```json
+{
+  "version": 1,
+  "name": "ponytail",
+  "crown": [0.71, 0.52],
+  "regions": [
+    {"name": "top", "length": 0.35, "melanin": [0.6, 0.2],
+     "strokes": [{"radius": 0.01, "points": [[0.70, 0.50], [0.72, 0.56]]}],
+     "erase": []}
+  ],
+  "ties": [{"regions": [0], "length": 0.12, "toward": [0.69, 0.48], "radius": 0.012}]
+}
+```
+
+- Strokes are UV polylines with a radius (as `clothing.PaintStroke`,
+  without the colour); `erase` strokes take paint away. Mirroring is the
+  editor's: a mirrored stroke is saved as a stroke.
+- `length` is the strand length in meters; `melanin` the colour.
+- A tie gathers its regions' strands at `length` from their roots,
+  combed towards the UV point `toward`; `radius` is the gathered
+  bundle's. (Stage 4: version 1 has no ties.)
+
+### Growing a style on a body (rest pose, once per body shape)
+
+1. **Roots.** Rasterize each region's strokes into a UV mask. On the skin
+   triangles the mask covers, sample roots by area: render roots densely
+   (about 4 mm apart), guide roots sparsely (about 1.5 cm apart,
+   Poisson-disc), both by region. A full head is roughly 400–600 cm² of
+   scalp: some 250 guides.
+2. **The comb.** At each root, a direction along the scalp: away from the
+   crown, or towards a tie.
+3. **Guides.** Each guide is a chain of points about 2.5 cm apart, out to
+   its region's length. It is laid out along the comb, on the scalp offset
+   by a few millimeters, and then settled in the rest pose under gravity
+   by the solver (below), against the head. Where it leaves the skull it
+   hangs. A tied guide runs to its tie, then down from it. The settled
+   guides are the rest shape: in the head bone's frame, with the bones
+   skinning each point (as the drapes' targets).
+4. **Render strands.** Each render root takes the three guide roots
+   nearest it in its region (by distance on the scalp), with barycentric
+   weights, and its offset from their blend. Strands of a tie stay with
+   that tie's guides. Clumping pulls the offset in towards the guide
+   down the strand; a little noise varies length and offset.
+5. **Cards.** Each render strand is a ribbon about 6 mm wide, one quad
+   per guide segment, facing out from the head (across is the strand
+   tangent crossed with the direction from the head's centre). The
+   texture's v runs along the strand, as the hair material wants. The
+   texture is ours: generated strands across the card, with tapered tips
+   and grey variation, so there is no MakeHuman texture. A full head of
+   long hair is some 2,000 cards: about 50,000 vertices.
+
+### The solver
+
+Guides are simple and many, so they get their own solver, not `lib/cloth`
+grids:
+
+- **Inextensible.** Follow-the-leader (Müller et al. 2012): root to tip,
+  each point is moved back to its segment's length from its parent, with
+  the velocity correction that undoes FTL's drag.
+- **Rooted.** The first two points are skinned with the head, so the
+  strand leaves the scalp in its comb direction.
+- **Shape.** Each segment is pulled towards its rest direction in its
+  parent's frame, strongest near the root (TressFX's local shape). This
+  keeps the style's lie without a hold, and lets it fall when hung.
+- **The hold.** As the drapes: towards the skinned rest shape, by a
+  max distance growing down the strand, scaled by the figure's
+  `clothing.DrapeHold` looseness: calm, the style looks as grown; ragdolled,
+  hung or turned over, it is let go.
+- **Colliders.** The body's capsules and soft spheres
+  (`figure.BodyColliders`), the floor, and a skull: a few spheres fitted
+  inside the scalp, so hair lies on the head and not on its capsule.
+- **Ties.** A tie is a particle. Each gathered guide's point at the tie's
+  length is pulled to within the bundle's radius of it, and the tie to
+  their mean. Its hold target is its rest place on the head.
+- Fixed steps, with the drapes, in `Figure.Step`. About 250 guides of 10
+  to 20 points: a few thousand particles, a fraction of a millisecond.
+
+### On the GPU
+
+A deformer job (`JobStrand`, replacing `JobHair`) places each card vertex:
+the bones skin its rest place, and its guides' points at its segment
+blend it, with its offset in their frame, plus half the card's width
+across. An emit job writes the normals, as for the drapes. The CPU sends
+the guides' points and the bones. `Place` on the CPU does the same, for
+the viewer's fallback and the tests to compare.
+
+### As built: stage 1
+
+`lib/hairstyle` (style.go, grow.go, paint.go, texture.go), drawn by
+`figure.Strands` (lib/figure/strands.go) and `JobStrand`:
+
+- **The files.** `data/hairstyles/long.json` (40 cm, brown, combed back
+  from a crown on the forehead) and `short.json` (5 cm, dark brown,
+  from a whorl behind the crown). Their scalp was painted by a rule,
+  not by hand: a hairline elevation round the head's middle, from 28°
+  at the forehead through −8° beside the ears to −50° at the nape, as UV
+  strokes along rows. Stage 2's painting replaces that.
+- **Roots** are sampled 5 mm apart over the painted skin triangles;
+  guides are a Poisson-disc subset 1.5 cm apart (the long style on
+  the default woman: 127 guides, about 2,400 cards).
+- **The comb** is away from the crown along the scalp, turning to down
+  below the head's middle: the nape's hair grows down whatever the
+  crown (without it a nape strand laid out sideways round the neck).
+- **Guides** have at least 4 segments, at most 2.5 cm, and leave the
+  scalp at 10°. They are laid along the scalp, 3 mm off it, only while
+  over painted skin, then on and turning down; then settled: 120 damped
+  steps under gravity, follow-the-leader, against the skin (its nearest
+  vertex's tangent plane). Points lying on the scalp stay put (friction);
+  hanging points of different guides push apart to the guides' spacing,
+  or the hair down the back slides into a rope at the spine.
+- **Render strands** blend their three nearest guides (inverse square
+  distance) with an offset in the blend's frame, clumped in by half at
+  the tips, up to 8 mm of random volume, 12% random shortening, and
+  each row pushed back out of the skin at rest (where guides part,
+  their blend cuts into the head).
+- **Cards** are 1 cm wide; the texture is ours (`hairstyle.Texture`:
+  64 soft strands across, waving, tapering in their last fifth, 44%
+  solid), drawn with `figure.HairMaterial` as MakeHuman's cards were.
+  The skin under the painted regions is tinted their hair's colour
+  (`figure.TintScalp`: 70% as bright, 90% over), so the scalp seen
+  between the cards is the hair's.
+- **Moving.** Each step the guides are skinned with their root's bone
+  influences (one blend a guide), their out directions set, and sent to
+  the GPU; `JobStrand` places the cards and an emit job a colour writes
+  its mesh. `Strands.Place` is the same on the CPU (the viewer, and
+  `TestStyle`, which compares them).
+- **Cost**, one figure with long hair, 640×480 headless: 0.27 ms more
+  CPU a step; ray traced, a frame 1.18 → 1.54 ms (the cards' vertices, 54,000
+  then and 59,000 since the hairline was lowered beside the ears,
+  deformed, and their ray tracing structure rebuilt); raster,
+  within the noise. Growing takes 180 ms for long, 70 ms for short.
+- **The viewer:** the Hair (Simulated) mode and `-hairstyle`
+  (docs/viewer-ui.md): a style chosen from `data/hairstyles`, its
+  regions' length and colour edited and saved. The morph worker grows
+  it with the body, on the skin shown; an edit makes a new style (the
+  workers read the old), and the newest growing finished is drawn.
+- **Known looks.** Hair lying on the skull and hair hanging off it meet
+  in a ledge at the nape. The long style is flat on top (combed back,
+  3 to 11 mm off the scalp). The temples' hair hangs in front of the
+  ears, and the skin shows in a stripe between it and the hair behind.
+
+## The viewer: authoring in the Hair (Simulated) mode
+
+Built so far: choosing a style, each region's length and colour, Save
+and Revert (stage 1's "As built"). To come:
+
+- **The UV view** beside the body, as the Garment mode's, zoomed to the
+  head's island, with the regions' masks shaded in their colours, and the
+  crown and ties marked.
+- **Tools:** paint and erase (radius), on the UV view or the body, with
+  mirror; place the crown; add a tie (pick its regions, click its
+  `toward` point, its length and radius as sliders).
+- **The panel:** the regions, each with its name, length (slider),
+  colour (swatches and melanin) and visibility; add and remove; load and
+  save the style file; the MakeHuman styles until they are removed.
+- **Live:** each edit regrows the style on the morph worker, as garments
+  recompile, so the body view follows; then the simulation picks it up.
+- Undo, as the garment editor has.
+
+## Stages
+
+1. **Grown and drawn, static.** The style file and a hand-written style
+   or two; roots, comb, guides settled at rest, render strands, cards
+   and their texture; `JobStrand` and its CPU twin; skinned with the head,
+   not yet simulated. Drawn and ray traced in mhviewer (`-hairstyle
+   file`) and in a test.
+2. **Authoring.** The Hair mode's UV view, tools, panel and files; live
+   regrowing.
+3. **Simulated.** The solver, its colliders and the hold, in `Figure` and
+   in the viewer. Tested hung by the ankles and in a hop.
+4. **Ties.** The ponytail.
+5. **Cut over.** The figures testbed's styles authored as ours; MakeHuman's
+   hairstyles, `HairRig` and `JobHair` removed; docs/hair.md updated.
+
+## Risks
+
+- **Looks.** Procedural cards look plain without care: clumping, a
+  little variation in length and width, and layering are where the work
+  is. Close up, the scalp may show between cards; a darker scalp tint
+  under the hair (body paint) hides it.
+- **Hair lying on the head.** The skull's spheres must sit close to the
+  scalp, or hair floats above it or sinks in. They are fitted per body.
+- **Cost.** 50,000 vertices per figure deformed and their ray tracing
+  structure rebuilt each frame: to measure in stage 1.
+- **The part.** Hair grown from one crown has no part line; a style that
+  wants one needs the combing brush, not planned yet.
+
+## State
+
+- [x] Grown and drawn, static
+- [ ] Authoring
+- [ ] Simulated
+- [ ] Ties
+- [ ] Cut over

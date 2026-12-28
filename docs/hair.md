@@ -308,8 +308,8 @@ the head, like the eyes.
 2. **Long hair simulated:** the guide grid for long01. Tested hung by the
    ankles (mhviewer's `-ragdoll -hold ankles`) and in the figures game.
 3. **Chains** for braid01 and ponytail01.
-4. Later, if wanted: the bobs swinging a little; our own procedural hair
-   cards, made like the parametric clothing, for more styles.
+4. Our own hairstyles, grown from the scalp and authored in mhviewer,
+   replacing MakeHuman's: [hairstyles.md](hairstyles.md).
 
 ## Exploring: the viewer's Hair mode
 

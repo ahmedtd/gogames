@@ -12,6 +12,7 @@ import (
 	"github.com/ahmedtd/gogames/lib/cloth"
 	"github.com/ahmedtd/gogames/lib/clothing"
 	fr "github.com/ahmedtd/gogames/lib/figurerender"
+	"github.com/ahmedtd/gogames/lib/hairstyle"
 	"github.com/ahmedtd/gogames/lib/jiggle"
 	mh "github.com/ahmedtd/gogames/lib/makehuman"
 	"github.com/ahmedtd/gogames/lib/physics"
@@ -44,6 +45,9 @@ type Spec struct {
 	// colour (HairColor); zero is BrownHair.
 	Hair, Eyebrows, Eyelashes string
 	HairColor                 [3]float64
+	// Style is a grown hairstyle (docs/hairstyles.md), in place of Hair;
+	// nil is none.
+	Style *hairstyle.Style
 }
 
 // Figure is one person, drawn by a renderer: its body shape, skin, eyes
@@ -75,6 +79,8 @@ type Figure struct {
 	// a long style's, which is simulated (hairSim).
 	hair    []*fr.Mesh
 	hairSim *hairSim
+	// style is the grown hairstyle (Spec.Style), or nil.
+	style *styled
 	// bones are the skeleton's transforms on the GPU, which skin the
 	// baked meshes; boneXF the last step's, for Upload.
 	bones    *fr.Bones
@@ -265,6 +271,9 @@ func New(r *fr.Renderer, a *Assets, name string, s Spec) (_ *Figure, err error) 
 	} else {
 		base = SolidSkin(solidSize, SkinMaterial.Tint)
 	}
+	if s.Style != nil {
+		base = TintScalp(base, s.Style)
+	}
 	painted := Paint(base, patterns)
 	mat := SkinMaterial
 	mat.Tint, mat.Texture = [4]float32{1, 1, 1, 1}, painted.Albedo
@@ -317,6 +326,18 @@ func New(r *fr.Renderer, a *Assets, name string, s Spec) (_ *Figure, err error) 
 // addHair adds s's hairstyle, eyebrows and eyelashes, skinned with the
 // body.
 func (f *Figure) addHair(s Spec) error {
+	if s.Style != nil {
+		if s.Hair != "" {
+			return fmt.Errorf("both a hairstyle (%s) and a grown style (%s)", s.Hair, s.Style.Name)
+		}
+		skin, err := f.a.Skin(s.Skin)
+		if err != nil {
+			return err
+		}
+		if err := f.addStyle(s.Style, skin.Proxy); err != nil {
+			return err
+		}
+	}
 	color := s.HairColor
 	if color == ([3]float64{}) {
 		color = BrownHair
@@ -507,6 +528,10 @@ func (f *Figure) Step(dt float64, g []mh.Affine, place mh.Affine) {
 		})
 	}
 	f.stepDrapes(dt, xf)
+	if h := f.style; h != nil {
+		h.s.Move(xf)
+		h.gpu.pack(h.s)
+	}
 	f.jump = false
 	f.stepped = true
 }
@@ -624,6 +649,14 @@ func (f *Figure) Upload() error {
 			return err
 		}
 	}
+	if h := f.style; h != nil {
+		if err := h.gpu.write(f.r); err != nil {
+			return err
+		}
+		for _, m := range h.meshes {
+			m.Visible = true
+		}
+	}
 	for _, g := range f.garments {
 		for _, p := range g.parts {
 			p.mesh.Visible = true
@@ -663,6 +696,14 @@ func (f *Figure) Remove() {
 	if hs := f.hairSim; hs != nil && hs.gpu != nil {
 		f.r.RemoveDeformer(hs.gpu.d)
 	}
+	if h := f.style; h != nil {
+		for _, m := range h.meshes {
+			rm(m)
+		}
+		if h.gpu != nil {
+			f.r.RemoveDeformer(h.gpu.d)
+		}
+	}
 	for _, d := range f.drapes {
 		for _, m := range d.meshes {
 			rm(m)
@@ -677,5 +718,5 @@ func (f *Figure) Remove() {
 	if f.bones != nil {
 		f.r.RemoveBones(f.bones)
 	}
-	f.skin, f.eyes, f.hair, f.hairSim, f.garments, f.drapes, f.bones = nil, nil, nil, nil, nil, nil, nil
+	f.skin, f.eyes, f.hair, f.hairSim, f.style, f.garments, f.drapes, f.bones = nil, nil, nil, nil, nil, nil, nil, nil
 }

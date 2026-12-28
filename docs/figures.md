@@ -20,7 +20,9 @@ posed each frame and drawn by a `figurerender.Renderer`.
   viewer), the garment files, innermost first, and the skin mesh (""
   for the assets' default; `male_generic` for a man). Every skin shares
   hm08's UV layout, so garments fit any of them. It also names a
-  hairstyle, eyebrows and eyelashes, and their colour (docs/hair.md).
+  hairstyle, eyebrows and eyelashes, and their colour (docs/hair.md),
+  or carries a grown style (`Style`, docs/hairstyles.md) in place of
+  the hairstyle.
   `New` morphs the body,
   bakes its skin (and body paint), conforms and dresses the garments,
   hangs the drapes at rest, and adds the meshes. It is slow (a second or
