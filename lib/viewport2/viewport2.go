@@ -1,10 +1,10 @@
 package viewport2
 
 import (
-	"github.com/ahmedtd/gogames/lib/vmath/aabox2"
-	"github.com/ahmedtd/gogames/lib/vmath/mat22"
-	"github.com/ahmedtd/gogames/lib/vmath/mat33"
-	"github.com/ahmedtd/gogames/lib/vmath/vec2"
+	"github.com/ahmedtd/vmath/aabox2"
+	"github.com/ahmedtd/vmath/mat22"
+	"github.com/ahmedtd/vmath/mat33"
+	"github.com/ahmedtd/vmath/vec2"
 )
 
 type Viewport struct {

@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ahmedtd/gogames/lib/vmath/fvec2"
-	"github.com/ahmedtd/gogames/lib/vmath/fvec3"
+	"github.com/ahmedtd/vmath/fvec2"
+	"github.com/ahmedtd/vmath/fvec3"
 )
 
 // buildGLB assembles a GLB from a JSON document and a BIN chunk.  If the

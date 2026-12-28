@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	mh "github.com/ahmedtd/gogames/lib/makehuman"
-	"github.com/ahmedtd/gogames/lib/vmath/quat"
+	"github.com/ahmedtd/vmath/quat"
 )
 
 // powered is the base body's powered ragdoll standing at rest, with its

@@ -3,7 +3,7 @@ package cloth
 import (
 	"math"
 
-	"github.com/ahmedtd/gogames/lib/vmath/vec3"
+	"github.com/ahmedtd/vmath/vec3"
 )
 
 // GridSpec is how a grid of cloth behaves.

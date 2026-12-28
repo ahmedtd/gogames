@@ -13,9 +13,9 @@ import (
 
 	mh "github.com/ahmedtd/gogames/lib/makehuman"
 	"github.com/ahmedtd/gogames/lib/physics"
-	"github.com/ahmedtd/gogames/lib/vmath/mat33"
-	"github.com/ahmedtd/gogames/lib/vmath/quat"
-	"github.com/ahmedtd/gogames/lib/vmath/vec3"
+	"github.com/ahmedtd/vmath/mat33"
+	"github.com/ahmedtd/vmath/quat"
+	"github.com/ahmedtd/vmath/vec3"
 )
 
 // partSpec is one ragdoll part: the bone it starts at (it takes that

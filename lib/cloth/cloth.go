@@ -24,7 +24,7 @@ import (
 	"math"
 
 	"github.com/ahmedtd/gogames/lib/physics"
-	"github.com/ahmedtd/gogames/lib/vmath/vec3"
+	"github.com/ahmedtd/vmath/vec3"
 )
 
 // releaseRings is how many constraints out from a contact holds let go.

@@ -21,7 +21,7 @@ import (
 
 	mh "github.com/ahmedtd/gogames/lib/makehuman"
 	"github.com/ahmedtd/gogames/lib/ragdoll"
-	"github.com/ahmedtd/gogames/lib/vmath/mat33"
+	"github.com/ahmedtd/vmath/mat33"
 )
 
 // Density is the body's, in kg/m³: a little more than water's.

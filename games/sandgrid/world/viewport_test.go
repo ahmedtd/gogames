@@ -5,7 +5,7 @@ import (
 	"math"
 	"testing"
 
-	"github.com/ahmedtd/gogames/lib/vmath/vec2"
+	"github.com/ahmedtd/vmath/vec2"
 )
 
 func TestWorldPositionToScreenPosition(t *testing.T) {

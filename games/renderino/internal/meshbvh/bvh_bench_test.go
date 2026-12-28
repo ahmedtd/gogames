@@ -5,7 +5,7 @@ import (
 	"math/rand/v2"
 	"testing"
 
-	"github.com/ahmedtd/gogames/lib/vmath/fvec4"
+	"github.com/ahmedtd/vmath/fvec4"
 )
 
 // randomTriangle makes a randomly placed, randomly sized triangle inside a

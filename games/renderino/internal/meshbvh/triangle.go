@@ -1,7 +1,7 @@
 package meshbvh
 
 import (
-	"github.com/ahmedtd/gogames/lib/vmath/fvec4"
+	"github.com/ahmedtd/vmath/fvec4"
 )
 
 // Triangle is a triangle prepared for Möller-Trumbore intersection: its first

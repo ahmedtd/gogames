@@ -3,7 +3,7 @@
 package meshbvh
 
 import (
-	"github.com/ahmedtd/gogames/lib/vmath/fvec4"
+	"github.com/ahmedtd/vmath/fvec4"
 )
 
 // rayIntersect tests a ray against every lane of the leaf, giving for each

@@ -1,7 +1,7 @@
 package scenebvh
 
 import (
-	"github.com/ahmedtd/gogames/lib/vmath/fvec4"
+	"github.com/ahmedtd/vmath/fvec4"
 )
 
 // bvhBranchingFactor is the number of children a composite BVH node can

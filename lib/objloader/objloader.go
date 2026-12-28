@@ -6,8 +6,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/ahmedtd/gogames/lib/vmath/fvec2"
-	"github.com/ahmedtd/gogames/lib/vmath/fvec3"
+	"github.com/ahmedtd/vmath/fvec2"
+	"github.com/ahmedtd/vmath/fvec3"
 )
 
 type Tri struct {

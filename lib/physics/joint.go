@@ -1,8 +1,8 @@
 package physics
 
 import (
-	"github.com/ahmedtd/gogames/lib/vmath/quat"
-	"github.com/ahmedtd/gogames/lib/vmath/vec3"
+	"github.com/ahmedtd/vmath/quat"
+	"github.com/ahmedtd/vmath/vec3"
 )
 
 // RotationLimit restricts a joint's rotation: Clamp returns the allowed

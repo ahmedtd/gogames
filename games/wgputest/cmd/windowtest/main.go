@@ -13,10 +13,10 @@ import (
 	"os"
 	"unsafe"
 
-	"github.com/ahmedtd/gogames/lib/vmath/faffinetransform3"
-	"github.com/ahmedtd/gogames/lib/vmath/fmat33"
-	"github.com/ahmedtd/gogames/lib/vmath/fvec3"
 	"github.com/ahmedtd/gogames/lib/wgpuuniform"
+	"github.com/ahmedtd/vmath/faffinetransform3"
+	"github.com/ahmedtd/vmath/fmat33"
+	"github.com/ahmedtd/vmath/fvec3"
 	"github.com/barnex/fmath"
 	"github.com/gogpu/gogpu"
 	"github.com/gogpu/gogpu/gpu/types"

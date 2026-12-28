@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 
-	"github.com/ahmedtd/gogames/lib/vmath/af32"
+	"github.com/ahmedtd/vmath/af32"
 )
 
 //go:generate go tool golang.org/x/tools/cmd/stringer -type=TerrainType

@@ -3,7 +3,7 @@
 package scenebvh
 
 import (
-	"github.com/ahmedtd/gogames/lib/vmath/fvec4"
+	"github.com/ahmedtd/vmath/fvec4"
 )
 
 // RayTest fires a ray (origin point, direction slope) through the BVH tree,

@@ -6,8 +6,8 @@ import (
 
 	"github.com/ahmedtd/gogames/lib/anim"
 	mh "github.com/ahmedtd/gogames/lib/makehuman"
-	"github.com/ahmedtd/gogames/lib/vmath/mat33"
-	"github.com/ahmedtd/gogames/lib/vmath/quat"
+	"github.com/ahmedtd/vmath/mat33"
+	"github.com/ahmedtd/vmath/quat"
 )
 
 // Bake is the solution s of animation a, as a bake for the body of the

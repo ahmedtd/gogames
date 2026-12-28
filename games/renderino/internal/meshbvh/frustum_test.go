@@ -5,7 +5,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/ahmedtd/gogames/lib/vmath/fvec4"
+	"github.com/ahmedtd/vmath/fvec4"
 )
 
 // randomPlanes makes between 1 and 6 planes through random points in the

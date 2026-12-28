@@ -7,8 +7,8 @@ import (
 	"github.com/ahmedtd/gogames/lib/anim"
 	"github.com/ahmedtd/gogames/lib/biomech"
 	mh "github.com/ahmedtd/gogames/lib/makehuman"
-	"github.com/ahmedtd/gogames/lib/vmath/mat33"
-	"github.com/ahmedtd/gogames/lib/vmath/quat"
+	"github.com/ahmedtd/vmath/mat33"
+	"github.com/ahmedtd/vmath/quat"
 )
 
 // Motion is an animation as one body moves through it (a bake, bound to

@@ -3,9 +3,9 @@ package main
 import (
 	"github.com/ahmedtd/gogames/games/renderino/internal/meshbvh"
 	"github.com/ahmedtd/gogames/lib/graphics/renderable3"
-	"github.com/ahmedtd/gogames/lib/vmath/fmat44"
-	"github.com/ahmedtd/gogames/lib/vmath/fvec2"
-	"github.com/ahmedtd/gogames/lib/vmath/fvec4"
+	"github.com/ahmedtd/vmath/fmat44"
+	"github.com/ahmedtd/vmath/fvec2"
+	"github.com/ahmedtd/vmath/fvec4"
 
 	"github.com/barnex/fmath"
 )

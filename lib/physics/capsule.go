@@ -10,9 +10,9 @@ package physics
 import (
 	"math"
 
-	"github.com/ahmedtd/gogames/lib/vmath/mat33"
-	"github.com/ahmedtd/gogames/lib/vmath/quat"
-	"github.com/ahmedtd/gogames/lib/vmath/vec3"
+	"github.com/ahmedtd/vmath/mat33"
+	"github.com/ahmedtd/vmath/quat"
+	"github.com/ahmedtd/vmath/vec3"
 )
 
 // Capsule is the set of points within Radius of the segment P0-P1. A

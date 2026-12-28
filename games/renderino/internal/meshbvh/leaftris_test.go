@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"github.com/ahmedtd/gogames/embeddedassets/kenneycastlekit"
-	"github.com/ahmedtd/gogames/lib/vmath/fvec4"
+	"github.com/ahmedtd/vmath/fvec4"
 )
 
 // TestLeafTrisMatchesTriangle checks that leafTris.rayIntersect gives, lane

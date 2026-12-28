@@ -10,7 +10,7 @@ import (
 	"sync"
 
 	"github.com/ahmedtd/gogames/lib/resource/imagestamp"
-	"github.com/ahmedtd/gogames/lib/vmath/vec2"
+	"github.com/ahmedtd/vmath/vec2"
 
 	"github.com/hajimehoshi/ebiten/v2"
 	"go.starlark.net/starlark"

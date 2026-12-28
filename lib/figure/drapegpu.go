@@ -6,7 +6,7 @@ import (
 	"github.com/ahmedtd/gogames/lib/clothing"
 	fr "github.com/ahmedtd/gogames/lib/figurerender"
 	mh "github.com/ahmedtd/gogames/lib/makehuman"
-	"github.com/ahmedtd/gogames/lib/vmath/vec3"
+	"github.com/ahmedtd/vmath/vec3"
 )
 
 // A drape's fine mesh and the parts placed on it are made on the GPU

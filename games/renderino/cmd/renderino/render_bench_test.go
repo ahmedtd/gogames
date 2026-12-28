@@ -10,8 +10,8 @@ import (
 	"runtime"
 	"testing"
 
-	"github.com/ahmedtd/gogames/lib/vmath/fmat33"
-	"github.com/ahmedtd/gogames/lib/vmath/fvec3"
+	"github.com/ahmedtd/vmath/fmat33"
+	"github.com/ahmedtd/vmath/fvec3"
 )
 
 // benchPose is a fixed camera placement for BenchmarkRenderFrame.

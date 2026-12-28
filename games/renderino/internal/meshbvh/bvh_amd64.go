@@ -6,7 +6,7 @@ import (
 	"math/bits"
 	"simd/archsimd"
 
-	"github.com/ahmedtd/gogames/lib/vmath/fvec4"
+	"github.com/ahmedtd/vmath/fvec4"
 )
 
 // rayTest fires a ray (origin point, direction slope) through the tree,

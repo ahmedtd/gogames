@@ -4,8 +4,8 @@ import (
 	"encoding/binary"
 	"math"
 
-	"github.com/ahmedtd/gogames/lib/vmath/fmat33"
-	"github.com/ahmedtd/gogames/lib/vmath/fvec3"
+	"github.com/ahmedtd/vmath/fmat33"
+	"github.com/ahmedtd/vmath/fvec3"
 )
 
 func AppendFloat32(f float32, b []byte) []byte {

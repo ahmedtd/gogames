@@ -10,7 +10,7 @@ import (
 	"path"
 
 	"github.com/ahmedtd/gogames/lib/resource/spritesheet/spritesheetpb"
-	"github.com/ahmedtd/gogames/lib/vmath/mat33"
+	"github.com/ahmedtd/vmath/mat33"
 	"github.com/hajimehoshi/ebiten/v2"
 	"google.golang.org/protobuf/encoding/prototext"
 )

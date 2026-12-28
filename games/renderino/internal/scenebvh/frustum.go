@@ -1,7 +1,7 @@
 package scenebvh
 
 import (
-	"github.com/ahmedtd/gogames/lib/vmath/fvec4"
+	"github.com/ahmedtd/vmath/fvec4"
 )
 
 // FrustumTest invokes checkRef with the index of every scene element whose

@@ -1,7 +1,7 @@
 package meshbvh
 
 import (
-	"github.com/ahmedtd/gogames/lib/vmath/fvec4"
+	"github.com/ahmedtd/vmath/fvec4"
 )
 
 // FrustumTest invokes checkRef with the ref of every triangle in a leaf whose

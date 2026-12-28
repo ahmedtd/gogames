@@ -20,8 +20,8 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/ahmedtd/gogames/lib/vmath/fvec2"
-	"github.com/ahmedtd/gogames/lib/vmath/fvec3"
+	"github.com/ahmedtd/vmath/fvec2"
+	"github.com/ahmedtd/vmath/fvec3"
 )
 
 // Mesh is a flattened triangle mesh.  Unlike OBJ, glTF uses a single index

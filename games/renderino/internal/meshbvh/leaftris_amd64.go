@@ -5,7 +5,7 @@ package meshbvh
 import (
 	"simd/archsimd"
 
-	"github.com/ahmedtd/gogames/lib/vmath/fvec4"
+	"github.com/ahmedtd/vmath/fvec4"
 )
 
 // rayIntersect tests a ray against every lane of the leaf at once, using the
