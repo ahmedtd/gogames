@@ -75,7 +75,17 @@ status line under them, and the mode's content below, scrolling.
   sliders, poses and the ragdoll. Long styles, braids and ponytails
   (long01, braid01, ponytail01) are simulated with the drapes, held and
   let go as they are: `-ragdoll 2 -hold ankles` hangs the body, and the
-  hair falls past the head.
+  hair falls past the head. MakeHuman's hairstyles are to go: the
+  Hair (Simulated) mode's replace them.
+- **Hair (Simulated).** Our own hairstyles (docs/hairstyles.md), grown
+  from the scalp with the body on the morph worker: the style, picked
+  from `data/hairstyles` or none, with its guides and card vertices
+  counted; for each region, its length and colour (the swatches, or
+  eumelanin and pheomelanin), regrowing as they change; Save (marked
+  `Save*` when edited) and Revert; the highlight and Frame the head, as
+  the Hair mode's. Choosing a style here takes off the Hair mode's
+  MakeHuman style, and choosing one there takes this off; the eyebrows
+  and eyelashes stay the Hair mode's. Painting regions is to come.
 
 Loading has no native dialog (no CGO): Load... opens a file browser in
 the panel, starting in the first loaded garment's folder (or
@@ -96,7 +106,9 @@ untitled one. `-uvfocus` and `-panel` imply `-construct`. `-anim` starts
 in the Animate mode with an animation, at `-frame`, with `-overlays`
 (effort, forces, balance). `-hair style,eyebrows,eyelashes` (any may be
 empty) and `-haircolor` (a swatch's name, or eumelanin,pheomelanin)
-pick the hair.
+pick the hair. `-hairstyle` grows a style of ours (docs/hairstyles.md):
+a name in `data/hairstyles`, such as `long`, or a file; in place of
+`-hair`'s style. `-mode simhair` starts in the Hair (Simulated) mode.
 
 ## State
 
@@ -108,6 +120,8 @@ pick the hair.
 - [x] Garment mode: wardrobe paths, the tree, loading, per-garment
   editors, the tool palette.
 - [x] Hair mode, `-hair` and `-haircolor`.
+- [x] Hair (Simulated) mode and `-hairstyle`: choosing, the regions'
+  length and colour, saving.
 - [x] Flags and tests: the tree, loading, Worn, Unload and New are
   driven by clicks in `tools/mhviewer` tests.
 

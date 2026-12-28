@@ -2,6 +2,7 @@ package main
 
 import (
 	"github.com/ahmedtd/gogames/lib/figure"
+	"github.com/ahmedtd/gogames/lib/hairstyle"
 	"github.com/ahmedtd/gogames/lib/ragdoll"
 	"io/fs"
 	"log"
@@ -30,6 +31,12 @@ type morphResult struct {
 	// (figure.HairRig); it is the same rig while the choice and the
 	// body's shape are.
 	hairRig *figure.HairRig
+	// strands is the grown style of choice strandsGen on this body (nil
+	// for none, or strandsErr), the same while the choice and the body's
+	// shape are.
+	strands    *figure.Strands
+	strandsGen int
+	strandsErr error
 	// garments holds, per skin, the packed garment parts (see
 	// wardrobe.pack), of wardrobe version garmentsVersion.
 	garments        [][][]byte
@@ -84,7 +91,8 @@ type morpher struct {
 
 	mu     sync.Mutex
 	latest *morphResult
-	hair   hairSet // the Hair mode's choice, fitted with each body
+	hair   hairSet  // the Hair mode's choice, fitted with each body
+	grown  grownSet // the Hair (Simulated) mode's, grown on each body
 
 	// preload progress, for the info line.
 	loaded, total atomic.Int64
@@ -129,6 +137,21 @@ type hairSet struct {
 	style *figure.Hair
 }
 
+// grownSet is the grown style the morpher grows (docs/hairstyles.md):
+// st (nil for none, never changed once set) on skin skin (an index of the
+// morph's skins: 0 the base mesh), and the choice's generation.
+type grownSet struct {
+	st        *hairstyle.Style
+	gen, skin int
+}
+
+// setGrown changes the grown style, from the next morph.
+func (m *morpher) setGrown(g grownSet) {
+	m.mu.Lock()
+	m.grown = g
+	m.mu.Unlock()
+}
+
 // setHair changes the hair fitted, from the next morph.
 func (m *morpher) setHair(s hairSet) {
 	m.mu.Lock()
@@ -170,6 +193,11 @@ func (m *morpher) run() {
 		// rigKey says.
 		rig    *figure.HairRig
 		rigKey [2]int
+		// strands are the grown style for the choice and body shape
+		// strandsKey says.
+		strands    *figure.Strands
+		strandsErr error
+		strandsKey [2]int
 	)
 	for req := range m.req {
 		r := &morphResult{seq: req.seq}
@@ -240,7 +268,7 @@ func (m *morpher) run() {
 			r.eyes = eyes.Pack(fit(m.eyes), lo)
 		}
 		m.mu.Lock()
-		hair := m.hair
+		hair, grown := m.hair, m.grown
 		m.mu.Unlock()
 		r.hairGen = hair.gen
 		for i, p := range hair.proxies {
@@ -255,6 +283,17 @@ func (m *morpher) run() {
 			}
 		}
 		r.hairRig = rig
+		if k := [2]int{grown.gen, restGen}; k != strandsKey {
+			strands, strandsErr, strandsKey = nil, nil, k
+			if grown.st != nil && grown.skin < len(restSkins) {
+				var proxy *mh.Proxy
+				if grown.skin > 0 {
+					proxy = m.skins[grown.skin-1]
+				}
+				strands, strandsErr = figure.GrowStrands(m.model, proxy, restSkins[grown.skin], joints, grown.st)
+			}
+		}
+		r.strands, r.strandsGen, r.strandsErr = strands, grown.gen, strandsErr
 		if m.wear != nil {
 			ver, packed := m.wear.pack(0, rest[:m.model.BodyVerts], restGen, xf, lo)
 			r.garments, r.garmentsVersion = append(r.garments, packed), ver

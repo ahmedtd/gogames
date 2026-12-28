@@ -7,6 +7,7 @@ package main
 
 import (
 	"github.com/ahmedtd/gogames/lib/figure"
+	"github.com/ahmedtd/gogames/lib/hairstyle"
 	"image"
 	"sync"
 
@@ -17,7 +18,9 @@ import (
 type paintJob struct {
 	base     *image.RGBA // the baked skin, sRGB
 	patterns []*clothing.Pattern
-	serial   int
+	// style, a grown hairstyle, tints the scalp under its regions.
+	style  *hairstyle.Style
+	serial int
 }
 
 // painter paints skins on a worker goroutine; only the latest request
@@ -75,7 +78,11 @@ func (p *painter) pending() bool {
 
 func (p *painter) run() {
 	for j := range p.req {
-		r := figure.Paint(j.base, j.patterns)
+		base := j.base
+		if j.style != nil {
+			base = figure.TintScalp(base, j.style)
+		}
+		r := figure.Paint(base, j.patterns)
 		p.mu.Lock()
 		p.latest, p.done = r, j.serial
 		p.mu.Unlock()
@@ -88,13 +95,14 @@ type paintKey struct {
 	version int // the wardrobe's
 	worn    bool
 	edGen   int // the editor's paintGen, or -1
+	style   *hairstyle.Style
 }
 
 func (v *viewer) requestPaint() {
 	if v.painter == nil || v.paintBase == nil {
 		return
 	}
-	k := paintKey{base: v.paintBase, version: v.wear.version, worn: v.wear.worn, edGen: -1}
+	k := paintKey{base: v.paintBase, version: v.wear.version, worn: v.wear.worn, edGen: -1, style: v.hair.grown.st}
 	if v.con.ed != nil {
 		k.edGen = v.con.ed.paintGen
 	}
@@ -102,7 +110,7 @@ func (v *viewer) requestPaint() {
 		return
 	}
 	v.paintKey = k
-	j := paintJob{base: v.paintBase}
+	j := paintJob{base: v.paintBase, style: v.hair.grown.st}
 	if v.wear.worn {
 		// The edited garment as it is now, not as last conformed.
 		for i, p := range v.wear.patterns {

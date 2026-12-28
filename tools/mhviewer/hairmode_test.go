@@ -1,8 +1,11 @@
 package main
 
 import (
+	"path/filepath"
+	"slices"
 	"testing"
 
+	"github.com/ahmedtd/gogames/lib/hairstyle"
 	mh "github.com/ahmedtd/gogames/lib/makehuman"
 )
 
@@ -39,5 +42,47 @@ func TestHairChoice(t *testing.T) {
 	}
 	if m, ok := modeByName("hair"); !ok || m != modeHair {
 		t.Errorf("mode hair: %v %v", m, ok)
+	}
+}
+
+// TestGrownChoice: the Hair (Simulated) mode lists the checked-in grown
+// styles, loads one by name in place of a MakeHuman style, makes a new
+// style for each edit (the workers read the old), and saves it.
+func TestGrownChoice(t *testing.T) {
+	v := &viewer{}
+	g := &v.hair.grown
+	if err := g.listGrown("../../" + defaultHairstyleDir); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(g.names, "long") || !slices.Contains(g.names, "short") {
+		t.Fatalf("styles %q", g.names)
+	}
+	v.hair.sel[0] = "long01"
+	if err := v.loadGrown("../../" + defaultHairstyleDir + "/long.json"); err != nil {
+		t.Fatal(err)
+	}
+	if g.st == nil || g.st.Name != "long" || v.hair.sel[0] != "" || g.gen != 1 {
+		t.Fatalf("loaded %v, MakeHuman style %q, generation %d", g.st, v.hair.sel[0], g.gen)
+	}
+	old := g.st
+	st := *old
+	st.Regions = slices.Clone(st.Regions)
+	st.Regions[0].Length = 0.2
+	v.editGrown(&st)
+	if old.Regions[0].Length != 0.4 || !g.edited || g.gen != 2 {
+		t.Fatalf("edit: old length %v, edited %v, generation %d", old.Regions[0].Length, g.edited, g.gen)
+	}
+	g.path = filepath.Join(t.TempDir(), "long.json")
+	if err := v.saveGrown(); err != nil {
+		t.Fatal(err)
+	}
+	back, err := hairstyle.Load(g.path)
+	if err != nil || back.Regions[0].Length != 0.2 || g.edited {
+		t.Fatalf("saved: %v, length %v, edited %v", err, back.Regions[0].Length, g.edited)
+	}
+	for _, name := range []string{"simhair", "Hair (Simulated)"} {
+		if m, ok := modeByName(name); !ok || m != modeGrown {
+			t.Errorf("mode %q: %v %v", name, m, ok)
+		}
 	}
 }

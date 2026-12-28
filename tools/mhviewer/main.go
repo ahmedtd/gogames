@@ -67,6 +67,7 @@ func main() {
 	flag.StringVar(&o.set, "set", "", "initial modifier values, as id=value,id=value (ids as in the slider JSON, e.g. macrodetails/Age)")
 	flag.StringVar(&o.mode, "mode", "", "initial panel mode: bodyparams, pose, view, garment, animate or hair")
 	flag.StringVar(&o.hair, "hair", "", "hair to wear, as style,eyebrows,eyelashes (names in data/hair, data/eyebrows and data/eyelashes; any may be empty)")
+	flag.StringVar(&o.hairstyle, "hairstyle", "", "a grown hairstyle (docs/hairstyles.md): a name in data/hairstyles, such as long, or a file; in place of -hair's style")
 	flag.StringVar(&o.hairColor, "haircolor", "", "the hair's colour: black, dark brown, brown, red, blonde or grey, or eumelanin,pheomelanin")
 	flag.Float64Var(&o.yaw, "yaw", 0, "initial camera yaw in degrees (90 shows the body's left side)")
 	flag.Float64Var(&o.pitch, "pitch", 0, "initial camera pitch in degrees, looking down (0: nearly level)")
@@ -251,7 +252,7 @@ type options struct {
 	male, bones, noJiggle, construct, panel         bool
 	hold                                            string
 	anim, overlays                                  string
-	hair, hairColor                                 string
+	hair, hairColor, hairstyle                      string
 	frame                                           float64
 }
 
@@ -388,11 +389,23 @@ func run(dataDir string, width, height int, o options) error {
 	v.panel.modeUI[modeGarment] = v.garmentMode
 	v.panel.modeUI[modeAnimate] = v.animateMode
 	v.panel.modeUI[modeHair] = v.hairMode
+	v.panel.modeUI[modeGrown] = v.grownMode
 	if v.hair, err = newHairState(dataDir); err != nil {
 		return err
 	}
 	if err := v.hair.parseHair(o.hair, o.hairColor); err != nil {
 		return err
+	}
+	if err := v.hair.grown.listGrown(defaultHairstyleDir); err != nil {
+		return err
+	}
+	if o.hairstyle != "" {
+		if v.hair.sel[0] != "" {
+			return fmt.Errorf("-hairstyle %s with -hair's style %s: one or the other", o.hairstyle, v.hair.sel[0])
+		}
+		if err := v.loadGrown(o.hairstyle); err != nil {
+			return err
+		}
 	}
 	v.panel.onMode = v.changeMode
 	if err := parseSettings(v.panel, v.vals, o.set); err != nil {
@@ -670,6 +683,7 @@ func (v *viewer) update(fbW, fbH int, dt float64, in *input.State) (bool, error)
 		v.handleInput(in, float32(v.devScale), fbW, fbH, dt)
 	}
 	v.syncSliders()
+	v.syncGrown()
 	if err := v.syncHair(); err != nil {
 		return false, err
 	}
@@ -688,6 +702,9 @@ func (v *viewer) update(fbW, fbH int, dt float64, in *input.State) (bool, error)
 				}
 			}
 			if err := v.uploadHair(r); err != nil {
+				return false, err
+			}
+			if err := v.takeGrown(r); err != nil {
 				return false, err
 			}
 			v.posed, v.shownXF = r.posed, r.xf
@@ -768,6 +785,9 @@ func (v *viewer) update(fbW, fbH int, dt float64, in *input.State) (bool, error)
 	}
 	v.stepDrapes(dt)
 	if err := v.updateDrapes(); err != nil {
+		return false, err
+	}
+	if err := v.updateGrown(); err != nil {
 		return false, err
 	}
 	v.updatePivot()
@@ -1137,6 +1157,9 @@ type skin struct {
 }
 
 func (v *viewer) setSkin(i int) {
+	if v.skin != i {
+		v.regrow() // grown on the skin
+	}
 	v.skin = i
 	for j := range v.skins {
 		if m := v.skins[j].mesh; m != nil {

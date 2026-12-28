@@ -46,6 +46,8 @@ type hairState struct {
 	loaded map[string]*figure.Hair // by kind/name
 	cur    [3]*figure.Hair
 	mesh   [3]*fr.Mesh
+	// grown is the Hair (Simulated) mode's style (grownhair.go).
+	grown grownState
 	// gen counts choices; the morpher's results carry the one they fit.
 	// dirty asks syncHair to make the meshes; recolor to set their
 	// materials.
@@ -186,6 +188,9 @@ func (v *viewer) syncHair() error {
 				}
 			}
 		}
+		if err := v.recolorGrown(); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -235,6 +240,9 @@ func (v *viewer) hairMode(ui *imui.Context) {
 			}
 			if err := h.choose(i, name); err != nil {
 				log.Print(err)
+			}
+			if i == 0 && name != "" {
+				v.setGrown(nil, "") // one style or the other
 			}
 		}
 		if ha := h.cur[i]; ha != nil {
