@@ -21,6 +21,7 @@ import (
 
 	"github.com/ahmedtd/gogames/lib/cloth"
 	"github.com/ahmedtd/gogames/lib/clothing"
+	"github.com/ahmedtd/gogames/lib/hairstyle"
 	mh "github.com/ahmedtd/gogames/lib/makehuman"
 	"github.com/ahmedtd/gogames/lib/physics"
 	"github.com/ahmedtd/gogames/lib/ragdoll"
@@ -91,6 +92,16 @@ type drapeState struct {
 	// hair is the Hair mode's hairstyle, if it is long, simulated with
 	// the drapes.
 	hair *hairDrape
+	// grown is the Hair (Simulated) mode's style, simulated with the
+	// drapes; head the spheres inside the head and neck it collides
+	// with, for body shape headGen; fitted the strands its colliders
+	// were fitted to (Strands.FitColliders); grownXF the bones its
+	// targets and colliders followed last.
+	grown   *figure.Strands
+	head    []figure.SoftSphere
+	headGen int
+	fitted  *figure.Strands
+	grownXF []mh.Affine
 }
 
 // hairDrape is a long hairstyle on its grid (figure.HairRig).
@@ -101,7 +112,19 @@ type hairDrape struct {
 }
 
 // active reports whether there is anything to simulate: drapes, or hair.
-func (s *drapeState) active() bool { return len(s.sims) > 0 || s.hair != nil }
+func (s *drapeState) active() bool { return len(s.sims) > 0 || s.hair != nil || s.grown != nil }
+
+// takeGrownSim simulates the grown style's strands (nil: none); new ones
+// start on their targets.
+func (v *viewer) takeGrownSim(st *figure.Strands) {
+	s := &v.drapes
+	if st != s.grown {
+		s.grown = st
+		if st != nil {
+			st.Sim = nil // started at the next placeDrapes
+		}
+	}
+}
 
 // takeHairRig simulates the hairstyle on rig (nil: none), if it isn't
 // already: a new rig starts on its targets.
@@ -121,7 +144,7 @@ func (v *viewer) takeHairRig(rig *figure.HairRig) {
 // collide with to the body's shape, if anything is simulated.
 func (v *viewer) drapeBody() error {
 	s := &v.drapes
-	if !s.active() || s.gen == v.restGen {
+	if !s.active() || s.gen == v.restGen && s.rd != nil || v.rest == nil {
 		return nil
 	}
 	rd, err := ragdoll.New(v.model.Skeleton, v.rest, v.joints, v.limits, ragdoll.Options{})
@@ -130,6 +153,26 @@ func (v *viewer) drapeBody() error {
 	}
 	s.rd, s.soft, s.gen = rd, figure.SoftSpheres(v.model, v.rest), v.restGen
 	return nil
+}
+
+// grownColliders are what the grown style collides with, on the body
+// posed by xf: fitted to the strands, which are fitted first if they are
+// new or the body changed.
+func (v *viewer) grownColliders(xf []mh.Affine) hairstyle.Colliders {
+	s := &v.drapes
+	if s.headGen != s.gen || s.head == nil {
+		s.head, s.headGen, s.fitted = figure.HeadSpheres(v.model, v.rest), s.gen, nil
+	}
+	planes := []physics.Plane{{Normal: vec3.T{0, 1, 0}, Offset: v.ground}}
+	if s.fitted != s.grown {
+		rest := make([]mh.Affine, len(xf))
+		for i := range rest {
+			rest[i] = mh.Affine{R: mh.Identity3()}
+		}
+		s.grown.FitColliders(figure.HairColliders(s.rd, s.soft, s.head, rest, nil))
+		s.fitted = s.grown
+	}
+	return s.grown.Collide(figure.HairColliders(s.rd, s.soft, s.head, xf, planes))
 }
 
 // drapeKeyNow is what the worn drapes should be built for.
@@ -327,6 +370,13 @@ func (v *viewer) placeDrapes(dt float64) {
 			}
 		}
 	}
+	if g := s.grown; g != nil {
+		// On the latest pose, as the drapes; updateGrown shifts it onto
+		// the body drawn.
+		s.grownXF = xf
+		g.Move(xf)
+		g.Simulate(s.hold.Looseness(), s.jump)
+	}
 	s.jump = false
 }
 
@@ -382,6 +432,9 @@ func (v *viewer) stepDrapesOnce() {
 	}
 	if h := s.hair; h != nil {
 		h.c.Step(ragdollStep, col)
+	}
+	if g := s.grown; g != nil && g.Sim != nil && s.rd != nil {
+		g.Sim.Step(ragdollStep, v.grownColliders(s.grownXF))
 	}
 }
 

@@ -2,6 +2,7 @@ package figure
 
 import (
 	"fmt"
+	"github.com/ahmedtd/gogames/lib/clothing"
 	"image"
 	"math"
 	"sync"
@@ -43,9 +44,64 @@ type Strands struct {
 	Inf      [][]mh.Influence
 	HeadBone int
 	// Pts and Normals are the guides' points and out directions of the
-	// last Move.
+	// last Move (or Simulated).
 	Pts, Normals []mh.V3
+	// Sim simulates the guides, if Simulate made it.
+	Sim  *hairstyle.Sim
+	head mh.V3 // the head's middle as last moved
+	// fitR are the colliders' radii fitted to the hair at rest
+	// (FitColliders).
+	fitR []float64
 }
+
+// fitLeast is the least of its radius a collider keeps, fitted to the
+// hair.
+const fitLeast = 0.3
+
+// FitColliders fits the colliders, as they are with the body at rest, to
+// the guides as grown: a capsule the hair lies inside (the ragdoll's
+// chest stands out past the back) is made thin enough, for this hair,
+// that it lies on it, to at least fitLeast of its radius; else the
+// hair would hang off the body by as much. Collide applies it.
+func (s *Strands) FitColliders(rest hairstyle.Colliders) {
+	s.fitR = make([]float64, len(rest.Capsules))
+	for i, c := range rest.Capsules {
+		r := c.R
+		ab := c.B.Sub(c.A)
+		l2 := ab.Dot(ab)
+		for _, p := range s.G.Rest {
+			t := 0.0
+			if l2 > 0 {
+				t = min(max(p.Sub(c.A).Dot(ab)/l2, 0), 1)
+			}
+			r = min(r, p.Sub(c.A.Add(ab.Scale(t))).Len()-fitClear)
+		}
+		s.fitR[i] = max(r, fitLeast*c.R)
+	}
+}
+
+// fitClear is how far inside a fitted collider the hair at rest is: its
+// points' radius and a little.
+const fitClear = 0.003
+
+// Collide is col with its capsules fitted to the hair (FitColliders),
+// for the simulation's Step.
+func (s *Strands) Collide(col hairstyle.Colliders) hairstyle.Colliders {
+	if len(s.fitR) == len(col.Capsules) {
+		for i := range col.Capsules {
+			col.Capsules[i].R = min(col.Capsules[i].R, s.fitR[i])
+		}
+	}
+	return col
+}
+
+// The hold on simulated strands: at rest, a point may be strandHold of
+// its distance down its guide from its target, and is driven back at
+// strandDrive; looser, as clothing.LooseHold scales a skirt's.
+const (
+	strandHold  = 0.1
+	strandDrive = 8
+)
 
 // NewStrands takes grown g on a skin whose vertices have influences inf.
 func NewStrands(g *hairstyle.Grown, sk *mh.Skeleton, inf [][]mh.Influence, root int) *Strands {
@@ -66,20 +122,73 @@ func (s *Strands) Move(xf []mh.Affine) {
 	}
 	for gi, gd := range g.Guides {
 		// A guide's points share its influences: one blend of the bones.
-		var t mh.Affine
-		for _, in := range s.Inf[gi] {
-			b, w := &xf[in.Bone], in.Weight
-			for j := range t.R {
-				t.R[j] += b.R[j] * w
-			}
-			t.T = t.T.Add(b.T.Scale(w))
-		}
+		t := s.guideXF(gi, xf)
 		for j := range gd.N {
 			i := gd.First + j
 			s.Pts[i] = t.Apply(g.Rest[i])
 		}
 	}
-	s.Normals = hairstyle.Normals(g.Guides, s.Pts, xf[s.HeadBone].Apply(g.Head), s.Normals)
+	s.head = xf[s.HeadBone].Apply(g.Head)
+	s.Normals = hairstyle.Normals(g.Guides, s.Pts, s.head, s.Normals)
+}
+
+// Simulate takes the last Move's points as the simulation's targets,
+// held as loosely as loose says (clothing.DrapeHold.Looseness); the
+// first call, or jump, starts it there at rest. Step it, then
+// Simulated.
+func (s *Strands) Simulate(loose float64, jump bool) {
+	if s.Sim == nil {
+		s.Sim = hairstyle.NewSim(s.G, s.Pts)
+		jump = false
+	}
+	sim := s.Sim
+	if jump {
+		sim.Reset(s.Pts)
+	}
+	copy(sim.Target, s.Pts)
+	for _, gd := range s.G.Guides {
+		l := gd.Seg * float64(gd.N-1)
+		for j := 2; j < gd.N; j++ {
+			i := gd.First + j
+			sim.MaxDist[i], sim.Drive[i] = clothing.LooseHold(strandHold*sim.Along[i], strandDrive, sim.Along[i]/l, loose)
+		}
+	}
+}
+
+// guideXF is guide gi's blend of the bone transforms xf.
+func (s *Strands) guideXF(gi int, xf []mh.Affine) mh.Affine {
+	var t mh.Affine
+	for _, in := range s.Inf[gi] {
+		b, w := &xf[in.Bone], in.Weight
+		for j := range t.R {
+			t.R[j] += b.R[j] * w
+		}
+		t.T = t.T.Add(b.T.Scale(w))
+	}
+	return t
+}
+
+// Simulated takes the simulation's points as the guides', for Place.
+func (s *Strands) Simulated() {
+	copy(s.Pts, s.Sim.X)
+	s.Normals = hairstyle.Normals(s.G.Guides, s.Pts, s.head, s.Normals)
+}
+
+// Shift moves the guides, simulated on a body posed by from, onto one
+// posed by to: each point by how far its rest point moves from the one
+// to the other, skinned with its guide. For drawing on a body posed a
+// frame or two behind the simulation's.
+func (s *Strands) Shift(from, to []mh.Affine) {
+	g := s.G
+	for gi, gd := range g.Guides {
+		a, b := s.guideXF(gi, from), s.guideXF(gi, to)
+		for j := range gd.N {
+			i := gd.First + j
+			s.Pts[i] = s.Pts[i].Add(b.Apply(g.Rest[i]).Sub(a.Apply(g.Rest[i])))
+		}
+	}
+	s.head = to[s.HeadBone].Apply(g.Head)
+	s.Normals = hairstyle.Normals(g.Guides, s.Pts, s.head, s.Normals)
 }
 
 // Place is the cards' vertices on the last Move's guides.
@@ -180,6 +289,7 @@ func (f *Figure) addStyle(st *hairstyle.Style, proxy *mh.Proxy) error {
 		return fmt.Errorf("hairstyle %s: %w", st.Name, err)
 	}
 	s := NewStrands(g, m.Skeleton, f.skinS.inf, f.root())
+	s.FitColliders(HairColliders(f.rd, f.soft, f.head, f.restPose(), nil))
 	h := &styled{s: s}
 	for i := range g.Groups {
 		topo := s.Topology(i)

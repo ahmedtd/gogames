@@ -130,6 +130,7 @@ func (v *viewer) takeGrown(r *morphResult) error {
 	}
 	v.removeGrownMeshes()
 	g.strands = r.strands
+	v.takeGrownSim(g.strands)
 	if g.strands == nil {
 		return nil
 	}
@@ -172,8 +173,9 @@ func (v *viewer) removeGrownMeshes() {
 	g.meshes, g.strands = nil, nil
 }
 
-// updateGrown places the grown style's cards on the body drawn: its
-// guides skinned with the bones it was skinned with.
+// updateGrown places the grown style's cards on the body drawn: on its
+// guides as simulated with the drapes (drapes.go), or before that
+// starts skinned with the bones the body drawn was.
 func (v *viewer) updateGrown() error {
 	g := &v.hair.grown
 	if g.strands == nil {
@@ -183,7 +185,17 @@ func (v *viewer) updateGrown() error {
 	if xf == nil {
 		xf = v.drapePose()
 	}
-	g.strands.Move(xf)
+	if g.strands.Sim != nil {
+		// Simulated on the latest pose; drawn on the body drawn, which
+		// the morph worker made from an earlier one (else the scalp
+		// would lead the head in a hop and cut into it).
+		g.strands.Simulated()
+		if from := v.drapes.grownXF; from != nil {
+			g.strands.Shift(from, xf)
+		}
+	} else {
+		g.strands.Move(xf)
+	}
 	g.verts = g.strands.Place(g.verts)
 	for i, m := range g.meshes {
 		if err := v.gpu.UploadVertices(m, g.strands.Topology(i).Pack(g.verts, v.ground)); err != nil {

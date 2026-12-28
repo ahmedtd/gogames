@@ -75,8 +75,8 @@ func TestStyle(t *testing.T) {
 			png.Encode(out, img)
 			out.Close()
 		}
+		// The cards on the guides as the last step simulated them.
 		s := f.style.s
-		s.Move(f.xf)
 		x := s.Place(nil)
 		for i, m := range f.style.meshes {
 			compareVertices(t, fmt.Sprintf("%s colour %d", name, i), r, m, s.Topology(i).Pack(x, 0))

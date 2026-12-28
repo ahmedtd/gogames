@@ -218,6 +218,55 @@ the viewer's fallback and the tests to compare.
   3 to 11 mm off the scalp). The temples' hair hangs in front of the
   ears, and the skin shows in a stripe between it and the hair behind.
 
+### As built: stage 3, simulated
+
+`hairstyle.Sim` (lib/hairstyle/sim.go), run by `figure.Strands` and the
+`Figure` with the drapes, and by mhviewer with its drapes:
+
+- **The solver**, a step of 1/60 s in 2 substeps: the first two points
+  of each guide follow their targets (the guide skinned with its root's
+  bones); the rest fall under gravity, damped 1.5 a second, then in
+  order root to tip: pulled towards their rest lie in their parent
+  segment's frame (local shape: the rest segment turned by the least
+  rotation that takes the parent's rest direction to its current one,
+  half the way a substep at the root, falling off over 4 cm, none past
+  1% of that), held to their targets, kept to their segment's length
+  from their parent (follow-the-leader, with its velocity correction of
+  0.9), and pushed out of the colliders (2 mm points, 30% of their
+  velocity lost at a touch). With 4 substeps hair resting on the head
+  stuck there, upside down: the friction is a substep's.
+- **The hold**, `Strands.Simulate`: calm, a point may be 10% of its
+  distance down its guide from its target and is driven back at 8 a
+  second; looser, as `clothing.LooseHold` scales a skirt's, by the
+  figure's `DrapeHold` (a hop loosens it, a ragdoll or a body turned
+  over lets go).
+- **Colliders**, `figure.HairColliders`: the ragdoll's capsules but the
+  head's, which stands 8 cm off the crown; the soft tissue's spheres;
+  the floor; and `figure.HeadSpheres`, up to 24 spheres inside the head
+  and neck. Those are fitted per body shape (about 0.1 s): candidates
+  1.2 cm apart inside the skin, each as big as fits, chosen greedily to
+  cover the most skin (the scalp counting four times): on the default
+  woman all the scalp is within 1 cm of one, none of it inside.
+  `Strands.FitColliders` then thins, for this hair, any capsule the
+  grown hair lies inside (the chest's stands up to 4.6 cm out past the
+  back), down to 30% of its radius: else the hair hangs off the body by
+  as much.
+- **Cost:** about 2 ms a step for the long style's 127 guides (2,200
+  points) on one core, most of it the collisions; each run of 4 points
+  tests only the capsules listed near it at the step's start.
+- **Tested** (`TestStyleHang`): upright and calm, the long style ends
+  within 1.1 cm of its grown lie; in a hop, up 15 cm at 2 Hz with the
+  head nodding 20°, it stays out of the head; hung upside down, every
+  tip falls at least 7 cm past the crown, the lowest point 38 cm. On
+  the sphere head (`TestSim`), the segments keep their lengths.
+- **The viewer** steps it with the drapes, on the latest pose, and
+  draws it on the body drawn (a frame or two behind, from the morph
+  worker): `Strands.Shift` moves each guide's points by how far its
+  rest points move from the one pose to the other.
+- **Not yet:** guides don't push each other apart while simulated (they
+  did while settling), so hanging hair can thin into a rope; nor do the
+  render strands collide, only their guides.
+
 ## The viewer: authoring in the Hair (Simulated) mode
 
 As built (stage 2; docs/viewer-ui.md has the panel):
@@ -246,7 +295,8 @@ As built (stage 2; docs/viewer-ui.md has the panel):
 - **Undo** keeps whole styles (they are never changed in place), up to
   200; a slider's drag folds into one step. Loading or New forgets it.
 - To come with their stages: ties (stage 4), and the simulation picking
-  up each regrowth (stage 3).
+  up each regrowth (stage 3: it does, starting at rest on the new
+  guides).
 
 ## Stages
 
@@ -280,6 +330,6 @@ As built (stage 2; docs/viewer-ui.md has the panel):
 
 - [x] Grown and drawn, static
 - [x] Authoring
-- [ ] Simulated
+- [x] Simulated
 - [ ] Ties
 - [ ] Cut over

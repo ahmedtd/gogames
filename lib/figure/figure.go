@@ -93,6 +93,9 @@ type Figure struct {
 	// round its soft tissue; drapes collide with both.
 	rd   *ragdoll.Ragdoll
 	soft []SoftSphere
+	// head are the spheres inside the head and neck a grown style
+	// collides with (HeadSpheres).
+	head []SoftSphere
 	hold clothing.DrapeHold
 	acc  float64
 	jump bool
@@ -310,11 +313,14 @@ func New(r *fr.Renderer, a *Assets, name string, s Spec) (_ *Figure, err error) 
 	}
 
 	// The drapes and long hair collide with the body.
-	if len(f.drapes) > 0 || s.Hair != "" {
+	if len(f.drapes) > 0 || s.Hair != "" || s.Style != nil {
 		if f.rd, err = ragdoll.New(sk, f.rest[:m.BodyVerts], f.joints, f.limits, ragdoll.Options{}); err != nil {
 			return nil, err
 		}
 		f.soft = SoftSpheres(m, f.rest)
+	}
+	if s.Style != nil {
+		f.head = HeadSpheres(m, f.rest)
 	}
 	if err := f.addHair(s); err != nil {
 		return nil, err
@@ -527,9 +533,11 @@ func (f *Figure) Step(dt float64, g []mh.Affine, place mh.Affine) {
 			float32(t.R[6]), float32(t.R[7]), float32(t.R[8]), float32(t.T[2]),
 		})
 	}
+	if h := f.style; h != nil {
+		h.s.Move(xf) // the simulation's targets
+	}
 	f.stepDrapes(dt, xf)
 	if h := f.style; h != nil {
-		h.s.Move(xf)
 		h.gpu.pack(h.s)
 	}
 	f.jump = false
@@ -537,10 +545,11 @@ func (f *Figure) Step(dt float64, g []mh.Affine, place mh.Affine) {
 }
 
 // stepDrapes sets the drapes' and the hair's targets from the posed
-// garments and body, steps the simulated ones, and packs their meshes.
+// garments and body (a grown style's from its last Move), steps the
+// simulated ones, and packs their meshes.
 func (f *Figure) stepDrapes(dt float64, xf []mh.Affine) {
-	hs := f.hairSim
-	if len(f.drapes) == 0 && hs == nil {
+	hs, st := f.hairSim, f.style
+	if len(f.drapes) == 0 && hs == nil && st == nil {
 		return
 	}
 	sk := f.a.Model.Skeleton
@@ -580,6 +589,9 @@ func (f *Figure) stepDrapes(dt float64, xf []mh.Affine) {
 			}
 		}
 	}
+	if st != nil {
+		st.s.Simulate(f.hold.Looseness(), f.jump)
+	}
 	f.acc = min(f.acc+dt, maxDrapeSteps*DrapeStep)
 	if f.jump {
 		f.acc = max(f.acc, DrapeStep)
@@ -597,7 +609,13 @@ func (f *Figure) stepDrapes(dt float64, xf []mh.Affine) {
 		if hs != nil {
 			hs.c.Step(DrapeStep, col)
 		}
+		if st != nil {
+			st.s.Sim.Step(DrapeStep, st.s.Collide(HairColliders(f.rd, f.soft, f.head, xf, col.Planes)))
+		}
 		f.acc -= DrapeStep
+	}
+	if st != nil {
+		st.s.Simulated()
 	}
 	if hs != nil {
 		hs.gpu.pack(hs.rig, xf, f.boneXF, hs.c.X)

@@ -22,7 +22,7 @@ posed each frame and drawn by a `figurerender.Renderer`.
   hm08's UV layout, so garments fit any of them. It also names a
   hairstyle, eyebrows and eyelashes, and their colour (docs/hair.md),
   or carries a grown style (`Style`, docs/hairstyles.md) in place of
-  the hairstyle.
+  the hairstyle, simulated with the drapes and held as loosely.
   `New` morphs the body,
   bakes its skin (and body paint), conforms and dresses the garments,
   hangs the drapes at rest, and adds the meshes. It is slow (a second or

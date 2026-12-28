@@ -78,7 +78,9 @@ status line under them, and the mode's content below, scrolling.
   hair falls past the head. MakeHuman's hairstyles are to go: the
   Hair (Simulated) mode's replace them.
 - **Hair (Simulated).** Our own hairstyles (docs/hairstyles.md), grown
-  from the scalp with the body on the morph worker. With a style worn,
+  from the scalp with the body on the morph worker, and simulated with
+  the drapes (held calm, let go in a hop, a ragdoll or hung: `-hairstyle
+  long -ragdoll 3 -hold ankles`). With a style worn,
   a UV view takes the right half of the body's place, zoomed to the
   head's island: each region's mask shaded in a colour of its own (the
   painted one stronger), and the crown marked. The panel has the style

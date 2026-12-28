@@ -1,0 +1,359 @@
+package hairstyle
+
+import (
+	"math"
+
+	mh "github.com/ahmedtd/gogames/lib/makehuman"
+)
+
+// Sim simulates a grown style's guides (docs/hairstyles.md, the solver):
+// each rooted by its first two points, which follow their targets; the
+// rest falling under gravity, kept to their segments' lengths by
+// follow-the-leader (Müller et al. 2012, with its velocity correction),
+// pulled towards their rest lie in their parent segment's frame (local
+// shape, strongest at the root), held near their targets as far as the
+// caller says, and pushed out of the colliders. Fields may be changed
+// between steps.
+type Sim struct {
+	G *Grown
+	// X are the guides' points (as Grown.Rest), V their velocities.
+	X, V []mh.V3
+	// Target is where each point is skinned to this frame (Strands'
+	// Move); steps move the targets smoothly from the last step's to
+	// these. MaxDist is how far each point may be from its target
+	// (math.Inf(1): free), Drive the rate per second it is pulled there.
+	Target  []mh.V3
+	MaxDist []float64
+	Drive   []float64
+
+	// Along is each point's distance down its guide from the root, at
+	// rest (m).
+	Along []float64
+
+	Gravity mh.V3
+	// Damping is the fraction of velocity lost a second; Friction the
+	// fraction of the velocity along a collider lost at each touch.
+	Damping, Friction float64
+	// Substeps is how many substeps a Step takes.
+	Substeps int
+	// Shape is the fraction of the way to its rest lie a point is pulled
+	// a substep, at the root, falling off as exp(-along/ShapeLength).
+	Shape, ShapeLength float64
+	// Radius is a point's collision radius.
+	Radius float64
+
+	lastTarget []mh.V3
+	lastCol    Colliders
+	p, corr    []mh.V3
+	contact    []bool
+	prep       []prepCapsule
+	// near lists, for each run of simRun points of a guide, the
+	// capsules that may reach it this step: near[nearAt[k]:nearAt[k+1]]
+	// for run k (the point's index / simRun, guide by guide).
+	near   []int32
+	nearAt []int32
+	runOf  []int32
+	// shapeK and driveK are each point's shape and drive fractions a
+	// substep, for this step.
+	shapeK, driveK []float64
+}
+
+// simRun is how many points of a guide share a list of the capsules
+// near them, and simMargin how much further than they reach (m) a
+// capsule is listed, past the motion the step may bring.
+const (
+	simRun    = 4
+	simMargin = 0.02
+)
+
+// prepCapsule is a capsule ready to collide with: its axis, and a sphere
+// round it (and a point's radius) to pass by quickly.
+type prepCapsule struct {
+	a, ab  mh.V3
+	l2, r  float64
+	mid    mh.V3
+	reach2 float64
+}
+
+// Colliders are what the hair collides with in a step: capsules (a
+// sphere's ends are the same point) and planes, kept in the same order
+// from step to step so they move smoothly.
+type Colliders struct {
+	Capsules []Capsule
+	Planes   []Plane
+}
+
+// Capsule is the points within R of segment AB.
+type Capsule struct {
+	A, B mh.V3
+	R    float64
+}
+
+// Plane is the half-space below N·p = D (N a unit normal).
+type Plane struct {
+	N mh.V3
+	D float64
+}
+
+// The solver's settings, as NewSim gives them.
+const (
+	simSubsteps = 2
+	simDamping  = 1.5
+	simFriction = 0.3
+	simShape    = 0.5
+	simShapeLen = 0.04
+	simRadius   = 0.002
+	// simFTLDamp is follow-the-leader's velocity correction (sdamping).
+	simFTLDamp = 0.9
+	// simShapeMin is the least shape pull worth making: past it, a point
+	// hangs as it will.
+	simShapeMin = 0.01
+)
+
+// NewSim is g's guides at their targets pts, at rest, unheld.
+func NewSim(g *Grown, pts []mh.V3) *Sim {
+	n := len(g.Rest)
+	s := &Sim{
+		G: g, X: make([]mh.V3, n), V: make([]mh.V3, n),
+		Target: make([]mh.V3, n), MaxDist: make([]float64, n), Drive: make([]float64, n),
+		Along:   make([]float64, n),
+		Gravity: mh.V3{0, -gravity, 0}, Damping: simDamping, Friction: simFriction,
+		Substeps: simSubsteps, Shape: simShape, ShapeLength: simShapeLen, Radius: simRadius,
+		p: make([]mh.V3, n), corr: make([]mh.V3, n), contact: make([]bool, n),
+	}
+	for _, gd := range g.Guides {
+		for j := 1; j < gd.N; j++ {
+			s.Along[gd.First+j] = s.Along[gd.First+j-1] + gd.Seg
+		}
+	}
+	for i := range s.MaxDist {
+		s.MaxDist[i] = math.Inf(1)
+	}
+	s.Reset(pts)
+	return s
+}
+
+// Reset puts the points at pts, still, and takes them as the targets.
+func (s *Sim) Reset(pts []mh.V3) {
+	copy(s.X, pts)
+	copy(s.Target, pts)
+	clear(s.V)
+	s.lastTarget = append(s.lastTarget[:0], pts...)
+	s.lastCol = Colliders{}
+}
+
+// Step advances the hair by dt seconds against col.
+func (s *Sim) Step(dt float64, col Colliders) {
+	if dt <= 0 || len(s.X) == 0 {
+		return
+	}
+	n := max(s.Substeps, 1)
+	h := dt / float64(n)
+	smooth := len(s.lastCol.Capsules) == len(col.Capsules)
+	s.listNear(dt, col, smooth)
+	if len(s.shapeK) != len(s.X) {
+		s.shapeK, s.driveK = make([]float64, len(s.X)), make([]float64, len(s.X))
+	}
+	for i := range s.X {
+		s.shapeK[i] = 0
+		if k := s.Shape * math.Exp(-s.Along[i]/s.ShapeLength); k > simShapeMin {
+			s.shapeK[i] = k
+		}
+		s.driveK[i] = 1 - math.Exp(-s.Drive[i]*h)
+	}
+	sub := Colliders{Capsules: make([]Capsule, len(col.Capsules)), Planes: col.Planes}
+	tgt := make([]mh.V3, len(s.X))
+	for k := range n {
+		f := float64(k+1) / float64(n)
+		for i := range tgt {
+			tgt[i] = lerp(s.lastTarget[i], s.Target[i], f)
+		}
+		for i, c := range col.Capsules {
+			if smooth {
+				l := s.lastCol.Capsules[i]
+				c = Capsule{A: lerp(l.A, c.A, f), B: lerp(l.B, c.B, f), R: c.R}
+			}
+			sub.Capsules[i] = c
+		}
+		s.substep(h, tgt, sub)
+	}
+	copy(s.lastTarget, s.Target)
+	s.lastCol = Colliders{Capsules: append(s.lastCol.Capsules[:0], col.Capsules...)}
+}
+
+func (s *Sim) substep(h float64, tgt []mh.V3, col Colliders) {
+	keep := math.Max(0, 1-s.Damping*h)
+	s.prep = s.prep[:0]
+	for _, c := range col.Capsules {
+		ab := c.B.Sub(c.A)
+		r := c.R + s.Radius
+		reach := ab.Len()/2 + r
+		s.prep = append(s.prep, prepCapsule{a: c.A, ab: ab, l2: ab.Dot(ab), r: r, mid: c.A.Add(ab.Scale(0.5)), reach2: reach * reach})
+	}
+	g := s.G
+	for _, gd := range g.Guides {
+		f := gd.First
+		// The roots follow their targets.
+		for j := range min(2, gd.N) {
+			i := f + j
+			s.V[i] = tgt[i].Sub(s.X[i]).Scale(1 / h)
+			s.p[i] = tgt[i]
+			s.corr[i] = mh.V3{}
+		}
+		for j := 2; j < gd.N; j++ {
+			i := f + j
+			s.V[i] = s.V[i].Scale(keep).Add(s.Gravity.Scale(h))
+			s.p[i] = s.X[i].Add(s.V[i].Scale(h))
+		}
+		for j := 2; j < gd.N; j++ {
+			i := f + j
+			p := s.p[i]
+			// Local shape: the rest segment, turned as its parent turned
+			// from rest.
+			if k := s.shapeK[i]; k > 0 {
+				a := g.Rest[i-1].Sub(g.Rest[i-2])
+				b := s.p[i-1].Sub(s.p[i-2])
+				if d, ok := turn(a, b, g.Rest[i].Sub(g.Rest[i-1])); ok {
+					p = p.Add(s.p[i-1].Add(d).Sub(p).Scale(k))
+				}
+			}
+			// The hold.
+			if k := s.driveK[i]; k > 0 {
+				p = p.Add(tgt[i].Sub(p).Scale(k))
+			}
+			if m := s.MaxDist[i]; !math.IsInf(m, 1) {
+				if d := p.Sub(tgt[i]); d.Dot(d) > m*m {
+					p = tgt[i].Add(d.Scale(m / d.Len()))
+				}
+			}
+			// Follow the leader, then out of the colliders.
+			q := s.p[i-1].Add(unitOr(p.Sub(s.p[i-1]), mh.V3{0, -1, 0}).Scale(gd.Seg))
+			s.corr[i] = q.Sub(p)
+			s.p[i], s.contact[i] = s.collide(q, col, s.runOf[i])
+		}
+		for j := 2; j < gd.N; j++ {
+			i := f + j
+			v := s.p[i].Sub(s.X[i]).Scale(1 / h)
+			if j+1 < gd.N {
+				v = v.Sub(s.corr[i+1].Scale(simFTLDamp / h))
+			}
+			if s.contact[i] {
+				v = v.Scale(1 - s.Friction)
+			}
+			s.V[i] = v
+		}
+		for j := range gd.N {
+			s.X[f+j] = s.p[f+j]
+		}
+	}
+}
+
+// collide pushes p out of the colliders, by Radius, and reports whether
+// it touched one.
+func (s *Sim) collide(p mh.V3, col Colliders, run int32) (mh.V3, bool) {
+	hit := false
+	for _, ci := range s.near[s.nearAt[run]:s.nearAt[run+1]] {
+		c := &s.prep[ci]
+		if m := p.Sub(c.mid); m.Dot(m) >= c.reach2 {
+			continue
+		}
+		t := 0.0
+		if c.l2 > 0 {
+			t = min(max(p.Sub(c.a).Dot(c.ab)/c.l2, 0), 1)
+		}
+		q := c.a.Add(c.ab.Scale(t))
+		d := p.Sub(q)
+		if d2 := d.Dot(d); d2 < c.r*c.r {
+			p = q.Add(unitOr(d, mh.V3{0, 1, 0}).Scale(c.r))
+			hit = true
+		}
+	}
+	for _, pl := range col.Planes {
+		if d := p.Dot(pl.N) - pl.D - s.Radius; d < 0 {
+			p = p.Sub(pl.N.Scale(d))
+			hit = true
+		}
+	}
+	return p, hit
+}
+
+// listNear lists, for each run of points, the capsules that may reach
+// it in a step of dt: within their reach of the run's points as they
+// are, past how far the run and the capsule may move.
+func (s *Sim) listNear(dt float64, col Colliders, smooth bool) {
+	g := s.G
+	if s.runOf == nil {
+		s.runOf = make([]int32, len(s.X))
+		k := int32(0)
+		for _, gd := range g.Guides {
+			for j := range gd.N {
+				if j > 0 && j%simRun == 0 {
+					k++
+				}
+				s.runOf[gd.First+j] = k
+			}
+			k++
+		}
+		s.nearAt = make([]int32, k+1)
+	}
+	type bound struct {
+		mid   mh.V3
+		reach float64
+	}
+	caps := make([]bound, len(col.Capsules))
+	for i, c := range col.Capsules {
+		ab := c.B.Sub(c.A)
+		b := bound{mid: c.A.Add(ab.Scale(0.5)), reach: ab.Len()/2 + c.R + s.Radius}
+		if smooth {
+			l := s.lastCol.Capsules[i]
+			b.reach += max(c.A.Sub(l.A).Len(), c.B.Sub(l.B).Len())
+		}
+		caps[i] = b
+	}
+	s.near = s.near[:0]
+	run := int32(-1)
+	var lo, hi mh.V3
+	var speed float64
+	flush := func() {
+		if run < 0 {
+			return
+		}
+		mid := lo.Add(hi).Scale(0.5)
+		r := hi.Sub(lo).Len()/2 + speed*dt + simMargin
+		for ci, b := range caps {
+			if d := mid.Sub(b.mid); d.Dot(d) < (r+b.reach)*(r+b.reach) {
+				s.near = append(s.near, int32(ci))
+			}
+		}
+		s.nearAt[run+1] = int32(len(s.near))
+	}
+	for i, p := range s.X {
+		if k := s.runOf[i]; k != run {
+			flush()
+			run, lo, hi, speed = k, p, p, 0
+		}
+		for a := range 3 {
+			lo[a], hi[a] = min(lo[a], p[a]), max(hi[a], p[a])
+		}
+		speed = max(speed, s.V[i].Len()+s.Target[i].Sub(s.lastTarget[i]).Len()/dt)
+	}
+	flush()
+}
+
+// turn is c turned by the least rotation taking a's direction to b's.
+func turn(a, b, c mh.V3) (mh.V3, bool) {
+	la, lb := a.Len(), b.Len()
+	if la < 1e-12 || lb < 1e-12 {
+		return c, false
+	}
+	a, b = a.Scale(1/la), b.Scale(1/lb)
+	cos := a.Dot(b)
+	if cos < -0.999 {
+		return c, false
+	}
+	v := a.Cross(b)
+	vc := v.Cross(c)
+	return c.Add(vc).Add(v.Cross(vc).Scale(1 / (1 + cos))), true
+}
+
+func lerp(a, b mh.V3, f float64) mh.V3 { return a.Add(b.Sub(a).Scale(f)) }
