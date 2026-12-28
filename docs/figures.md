@@ -11,12 +11,15 @@ A `Figure` is one person: a body shape, a skin, eyes and an outfit,
 posed each frame and drawn by a `figurerender.Renderer`.
 
 - `LoadAssets(dataDir, AssetOptions)` loads what every figure shares, once:
-  the MakeHuman model and modifiers, the replacement skin (by default
+  the MakeHuman model and modifiers, the default skin mesh (by default
   `clothing.DefaultSkin`) and its clothing surface, the eyes and their
-  texture, and the skin layer maps.
+  texture, and the skin layer maps. `Assets.Skin(name)` loads another
+  skin mesh once, on first use: `base`, or one in `data/proxymeshes`.
 - `New(renderer, assets, Spec)` makes a figure. A `Spec` is the body's
   values (modifiers, and the skin tone under `skin/` IDs, as in the
-  viewer) and the garment files, innermost first. `New` morphs the body,
+  viewer), the garment files, innermost first, and the skin mesh (""
+  for the assets' default; `male_generic` for a man). Every skin shares
+  hm08's UV layout, so garments fit any of them. `New` morphs the body,
   bakes its skin (and body paint), conforms and dresses the garments,
   hangs the drapes at rest, and adds the meshes. It is slow (a second or
   so): a game does it while loading.
@@ -123,14 +126,16 @@ Steps:
 
 A few figures with different bodies and outfits on a floor, seen through
 an orbit camera (drag to orbit, wheel to zoom, WASD to move): the
-testbed for `lib/humanrig` (docs/humanrig.md). Each figure's rig walks
-her to her move target and keeps her looking at her focus, both balls
-with handles to drag about, so her skirt swings as she goes. A figure
-plays a stock motion's bake where it fits her body (the default
-woman's), else the keys' interpolation while the animation is solved
-for her body in the background (a second or so each, one at a time),
-faded into when done; `-nosolve` skips the solves. K knocks them out:
-each falls as her powered ragdoll, legs limp, the arms still holding
+testbed for `lib/humanrig` (docs/humanrig.md). The bodies differ: a
+slight woman, a heavier one with larger breasts, and a man on the male
+skin (bare-chested in a skirt, as the garments are all women's). Each
+figure's rig walks them to their move target and keeps them looking at
+their focus, both balls with handles to drag about, so the skirts swing
+as they go. A figure plays a stock motion's bake where it fits the body
+(the default woman's), else the keys' interpolation while the animation
+is solved for the body in the background (a second or so each, one at
+a time), faded into when done; `-nosolve` skips the solves. K knocks
+them out: each falls as their powered ragdoll, legs limp, the arms still holding
 the pose (docs/animation.md); K again stands them up. F lets the
 planted feet slide as the motions alone put them, to compare, and F
 again holds them. Space has them run (`-run` starts them running), and

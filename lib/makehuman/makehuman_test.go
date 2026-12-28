@@ -3,6 +3,7 @@ package makehuman
 import (
 	"math"
 	"os"
+	"slices"
 	"testing"
 )
 
@@ -199,8 +200,8 @@ func TestEyes(t *testing.T) {
 }
 
 // TestProxyMeshes checks the vendored replacement skins: fitted to the
-// body they were authored on (MakeHuman's default female, going by their
-// scale references), they must match the authored mesh up to a shift, and
+// body they were authored on (MakeHuman's default female or male, by
+// their tags), they must match the authored mesh up to a shift, and
 // they must follow a morph.
 func TestProxyMeshes(t *testing.T) {
 	m := loadTestModel(t)
@@ -216,7 +217,11 @@ func TestProxyMeshes(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		authored, err := m.Morph(DefaultFemale().Targets())
+		body := DefaultFemale()
+		if slices.Contains(p.Tags, "male") {
+			body = DefaultMale()
+		}
+		authored, err := m.Morph(body.Targets())
 		if err != nil {
 			t.Fatal(err)
 		}

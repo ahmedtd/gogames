@@ -58,15 +58,17 @@ func yaw(a, x, z float64) mh.Affine {
 
 // TestFigure places two dressed figures, steps them on their own
 // goroutines, and checks the skin and the skirt are where they were
-// placed, on the floor, and drawn.
+// placed, on the floor, and drawn. The third is a man on MakeHuman's male
+// skin, so the garments must fit a skin they were not authored on.
 func TestFigure(t *testing.T) {
 	a := testAssets(t)
 	r := testRenderer(t, a)
 	specs := []Spec{
 		{Body: mh.Values{"macrodetails/Gender": 0}, Garments: garments("dirndltop", "pleatedskirt")},
 		{Body: mh.Values{"macrodetails/Gender": 0, "macrodetails/Age": 0.8, "skin/melanin": 1}, Garments: garments("lacedbodice", "skirt")},
+		{Body: mh.Values{"macrodetails/Gender": 1}, Skin: "male_generic", Garments: garments("skirt")},
 	}
-	places := []mh.Affine{yaw(0, -0.6, 0), yaw(math.Pi/2, 0.6, 0)}
+	places := []mh.Affine{yaw(0, -0.6, 0), yaw(math.Pi/2, 0.6, 0), yaw(math.Pi, 0, 1.5)}
 	var figs []*Figure
 	for i, s := range specs {
 		f, err := New(r, a, "figure", s)
@@ -75,6 +77,10 @@ func TestFigure(t *testing.T) {
 		}
 		if len(f.drapes) == 0 {
 			t.Fatalf("figure %d: no drapes", i)
+		}
+		skin, _ := a.Skin(s.Skin)
+		if n := len(f.restSkin); n != len(skin.Proxy.Verts) {
+			t.Fatalf("figure %d: %d skin vertices, want %s's %d", i, n, skin.Name, len(skin.Proxy.Verts))
 		}
 		figs = append(figs, f)
 	}

@@ -49,7 +49,7 @@ CC0 assets, and this keeps it that way.
 | First milestone | Phases 1–2: conform a hand-written garment (a tube top) and show it in the viewer before building any editor UI. |
 | File format | JSON header followed by binary mesh data, laid out like safetensors. Files can live anywhere; `data/garments/` holds the checked-in examples. |
 | Layering | Garments are independent and don't fit to each other. Within one garment, different materials join along stitched edges and are solved together. |
-| Fitting surface | The anatomically-correct female skin (`proxymeshes/female_generic_with_simplified_genitals_fixed`) by default. The plain hm08 body stays available. The code treats "the skin" generically, because we expect anatomically-correct base models later. |
+| Fitting surface | The anatomically-correct female skin (`proxymeshes/female_generic_with_simplified_genitals_fixed`) by default. The plain hm08 body stays available. The code treats "the skin" generically, because we expect anatomically-correct base models later. MakeHuman's `male_generic` skin is vendored too, and garments fit it through the shared UV layout. |
 
 ## The body's UV layout
 

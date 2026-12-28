@@ -23,8 +23,9 @@ repository's `.gitattributes`).
 
 ## Community proxy meshes
 
-`data/proxymeshes/` holds user-contributed skin replacements from the
-MakeHuman community site, which shut down in October 2026. They were
+Besides MakeHuman's male skin (below), `data/proxymeshes/` holds
+user-contributed skin replacements from the MakeHuman community site,
+which shut down in October 2026. They were
 retrieved from the Internet Archive; each is CC0 both on its asset page
 and in its file headers.
 
@@ -38,6 +39,18 @@ and in its file headers.
   - Files: http://web.archive.org/web/20260830160136id_/http://www.makehumancommunity.org/sites/default/files/proxies/6454/1683292766/female_generic_with_simplified_genitals_fixed.proxy
     and http://web.archive.org/web/20260830160152id_/http://www.makehumancommunity.org/sites/default/files/proxies/6454/1683293144/female_generic_with_simplified_genitals_fixed.obj
   - SHA-256: `300a50b7…` (.proxy), `faa9be93…` (.obj).
+
+## MakeHuman's male skin
+
+`data/proxymeshes/male_generic/` is MakeHuman's own "male generic"
+topology (13,650 quads, fitted to the hm08 body and authored on the
+default male, Gender 1), from the `proxymeshes/` directory of
+`makehuman_system_assets_cc0.zip`, the 1.x system assets pack
+(SHA-256 `b542127a…`). It has no genitals.
+
+- License: CC0 (both file headers: released as CC0 in September 2020 by
+  Data Collection AB, Joel Palmius and Jonas Hauquier).
+- SHA-256: `5ab7df9b…` (.proxy), `e9d6fc93…` (.obj).
 
 ## Derived skin layer maps
 

@@ -21,6 +21,9 @@ import (
 type Proxy struct {
 	Name     string
 	Material Material
+	// Tags are the file's tags, lowercased: "female" or "male" says
+	// which default body the mesh was authored on.
+	Tags []string
 
 	// The mesh, as authored on the unmorphed base mesh. Verts are in
 	// meters; Fit replaces them for a morphed body.
@@ -116,6 +119,8 @@ func LoadProxy(path string) (*Proxy, error) {
 		switch fs[0] {
 		case "name":
 			p.Name = strings.Join(fs[1:], " ")
+		case "tag":
+			p.Tags = append(p.Tags, strings.ToLower(strings.Join(fs[1:], " ")))
 		case "obj_file":
 			objFile = strings.Join(fs[1:], " ")
 		case "material":

@@ -37,6 +37,8 @@ type Spec struct {
 	Body mh.Values
 	// Garments are .garment files, innermost first.
 	Garments []string
+	// Skin names the skin mesh (Assets.Skin); "" is the assets' default.
+	Skin string
 }
 
 // Figure is one person, drawn by a renderer: its body shape, skin, eyes
@@ -170,30 +172,34 @@ func New(r *fr.Renderer, a *Assets, name string, s Spec) (_ *Figure, err error) 
 	if f.bones, err = r.AddBones(len(sk.Bones)); err != nil {
 		return nil, err
 	}
+	skin, err := a.Skin(s.Skin)
+	if err != nil {
+		return nil, err
+	}
 	f.restSkin = f.rest[:m.BodyVerts]
-	if a.Skin != nil {
-		f.restSkin = a.Skin.Fit(f.rest)
-		f.skinS = newSkinned(a.skinTopo, f.restSkin, nil, f.proxyInfluences(a.Skin))
+	if skin.Proxy != nil {
+		f.restSkin = skin.Proxy.Fit(f.rest)
+		f.skinS = newSkinned(skin.topo, f.restSkin, nil, f.proxyInfluences(skin.Proxy))
 	} else {
 		inf := make([][]mh.Influence, m.BodyVerts)
 		for k := range inf {
 			inf[k] = blend(sk.Weights[k:k+1], []float64{1}, f.root())
 		}
-		f.skinS = newSkinned(a.skinTopo, f.restSkin, nil, inf)
+		f.skinS = newSkinned(skin.topo, f.restSkin, nil, inf)
 	}
 	if a.Eyes != nil {
 		f.eyeS = newSkinned(a.eyeTopo, a.Eyes.Fit(f.rest), nil, f.proxyInfluences(a.Eyes))
 	}
 
 	var patterns []*clothing.Pattern
-	covered := make([]bool, len(a.Surface.Tris))
+	covered := make([]bool, len(skin.Surface.Tris))
 	for i, path := range s.Garments {
 		p, err := a.Pattern(path)
 		if err != nil {
 			return nil, err
 		}
 		patterns = append(patterns, p)
-		cg, err := clothing.Conform(p, a.Surface)
+		cg, err := clothing.Conform(p, skin.Surface)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", path, err)
 		}
@@ -247,9 +253,9 @@ func New(r *fr.Renderer, a *Assets, name string, s Spec) (_ *Figure, err error) 
 	if painted.Any {
 		mat.Surface = painted.SurfaceMips[0]
 	}
-	idx := a.skinTopo.Indices
+	idx := skin.topo.Indices
 	if len(covered)*3 != len(idx) {
-		return nil, fmt.Errorf("skin %s: %d triangles drawn, %d in its surface", a.SkinName, len(idx)/3, len(covered))
+		return nil, fmt.Errorf("skin %s: %d triangles drawn, %d in its surface", skin.Name, len(idx)/3, len(covered))
 	}
 	var kept []uint32
 	for ti, c := range covered {
@@ -257,7 +263,7 @@ func New(r *fr.Renderer, a *Assets, name string, s Spec) (_ *Figure, err error) 
 			kept = append(kept, idx[3*ti:3*ti+3]...)
 		}
 	}
-	if f.skin, err = r.AddMesh(name+": skin", len(a.skinTopo.Src), kept, mat); err != nil {
+	if f.skin, err = r.AddMesh(name+": skin", len(skin.topo.Src), kept, mat); err != nil {
 		return nil, err
 	}
 	f.skin.Visible = false

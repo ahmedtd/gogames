@@ -33,6 +33,13 @@ func DefaultFemale() Macro {
 	}
 }
 
+// DefaultMale is MakeHuman's default male: DefaultFemale with Gender 1.
+func DefaultMale() Macro {
+	m := DefaultFemale()
+	m.Gender = 1
+	return m
+}
+
 type corner struct {
 	name string
 	w    float64
