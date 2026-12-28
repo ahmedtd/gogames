@@ -156,6 +156,12 @@ As built:
   in short runs, so a highlight across them lands in patches that follow
   its cards. A style tagged `afro` is `Hair.Curly`, and shades with
   wrapped diffuse alone.
+- **Eyebrows and eyelashes cast no shadow** (`Material.NoShadow`), ray
+  traced. Their shadows on the face were as dark as the key light makes
+  them, and looked strange: a real scene's ambient light washes them
+  out. Such a mesh's instance mask is its kind shifted up three bits,
+  which the camera's rays look for and the key light's don't.
+  `TestNoShadow` checks a quad in the key light's way, casting and not.
 - **No rim light.** The general shading adds a rim at grazing angles.
   On hair, cards seen edge-on caught it as thin light lines along their
   seams, so hair's shading leaves it out.
@@ -223,6 +229,16 @@ the head, like the eyes.
 3. **Chains** for braid01 and ponytail01.
 4. Later, if wanted: the bobs swinging a little; our own procedural hair
    cards, made like the parametric clothing, for more styles.
+
+## Exploring: the viewer's Hair mode
+
+mhviewer's Hair mode (docs/viewer-ui.md) picks a hairstyle, eyebrows and
+eyelashes, sets their colour by swatch or melanin, and turns the strand
+highlight off to compare. `-hair long01,eyebrow001,eyelashes01` and
+`-haircolor blonde` choose them at the start, for captures. The hair is
+fitted with the body on the viewer's morph worker, so it follows the
+sliders, the poses and the ragdoll (`-ragdoll 2 -hold ankles` hangs the
+body, the test for stage 2).
 
 ## State
 

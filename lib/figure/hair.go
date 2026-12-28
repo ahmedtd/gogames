@@ -24,7 +24,8 @@ type Hair struct {
 	// Curly hair's strands don't run along its texture's v (MakeHuman's
 	// "afro" tag): it has no highlight.
 	Curly bool
-	topo  *Topology
+	// Topology draws the proxy with its UVs.
+	Topology *Topology
 }
 
 // Hair is the vendored proxy of a kind (mh.Hair, mh.Eyebrows or
@@ -36,7 +37,19 @@ func (a *Assets) Hair(kind, name string) (*Hair, error) {
 	if h, ok := a.hair[key]; ok {
 		return h, nil
 	}
-	p, err := mh.LoadProxy(mh.ProxyPath(a.dataDir, kind, name))
+	h, err := LoadHair(a.dataDir, kind, name)
+	if err != nil {
+		return nil, err
+	}
+	a.hair[key] = h
+	return h, nil
+}
+
+// LoadHair loads the proxy of a kind (mh.Hair, mh.Eyebrows or
+// mh.Eyelashes) named name from a MakeHuman data directory, for a caller
+// without Assets (Assets.Hair loads each once).
+func LoadHair(dataDir, kind, name string) (*Hair, error) {
+	p, err := mh.LoadProxy(mh.ProxyPath(dataDir, kind, name))
 	if err != nil {
 		return nil, fmt.Errorf("%s %s: %w", kind, name, err)
 	}
@@ -47,9 +60,7 @@ func (a *Assets) Hair(kind, name string) (*Hair, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s %s: %w", kind, name, err)
 	}
-	h := &Hair{Kind: kind, Name: name, Proxy: p, Texture: greyHair(tex), Curly: slices.Contains(p.Tags, "afro"), topo: ProxyTopology(p)}
-	a.hair[key] = h
-	return h, nil
+	return &Hair{Kind: kind, Name: name, Proxy: p, Texture: greyHair(tex), Curly: slices.Contains(p.Tags, "afro"), Topology: ProxyTopology(p)}, nil
 }
 
 // greyHair is tex made grey (Hair.Texture). Bright texels clip at white,
@@ -166,6 +177,25 @@ const (
 	eyebrowShade = 0.6
 	eyelashShade = 0.25
 )
+
+// Material is the hair's material in a linear colour: HairMaterial with
+// its texture, shaded for its kind (eyebrows and eyelashes darker, and
+// casting no shadow).
+func (h *Hair) Material(color [3]float64) fr.Material {
+	shade := 1.0
+	switch h.Kind {
+	case mh.Eyebrows:
+		shade = eyebrowShade
+	case mh.Eyelashes:
+		shade = eyelashShade
+	}
+	mat := HairMaterial(color, shade, h.Curly)
+	mat.Texture = h.Texture
+	// Their shadows on the face, ray traced, are as dark as a point
+	// light makes them; a real scene's ambient light washes them out.
+	mat.NoShadow = h.Kind != mh.Hair
+	return mat
+}
 
 // HairMaterial shades hair cards of a linear colour, shaded by shade
 // (1 for a hairstyle, less for eyebrows and eyelashes): solid where the

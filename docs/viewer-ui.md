@@ -6,7 +6,7 @@ state; open items are at the end.
 
 ## Layout
 
-The tool panel at the right has five mode buttons at its top, a short
+The tool panel at the right has six mode buttons at its top, a short
 status line under them, and the mode's content below, scrolling.
 
 - **BodyParams.** The preset (female, male) and Reset sliders, then a
@@ -64,6 +64,14 @@ status line under them, and the mode's content below, scrolling.
   Propose from the keys, and lists the solve's flights (their time in
   the air and rise; red where they take a push from nowhere).
 
+- **Hair.** The hairstyle, eyebrows and eyelashes, each picked from
+  the vendored ones or none, with their size and MakeHuman's tags; the
+  colour, from swatches (black, dark brown, brown, red, blonde, grey) or
+  eumelanin and pheomelanin sliders, with the albedo they make; the
+  strands' highlight, on or off to compare; and Frame the head
+  (docs/hair.md). The hair is fitted with the body, so it follows the
+  sliders, poses and the ragdoll.
+
 Loading has no native dialog (no CGO): Load... opens a file browser in
 the panel, starting in the first loaded garment's folder (or
 `data/garments`), with a path field. Garments load off the main
@@ -81,7 +89,9 @@ Garment mode editing `-edit`: a worn garment (`-garment`) with that path,
 else the file loaded, else a new garment there; without `-edit`, a new
 untitled one. `-uvfocus` and `-panel` imply `-construct`. `-anim` starts
 in the Animate mode with an animation, at `-frame`, with `-overlays`
-(effort, forces, balance).
+(effort, forces, balance). `-hair style,eyebrows,eyelashes` (any may be
+empty) and `-haircolor` (a swatch's name, or eumelanin,pheomelanin)
+pick the hair.
 
 ## State
 
@@ -92,6 +102,7 @@ in the Animate mode with an animation, at `-frame`, with `-overlays`
   bone's angle sliders sit above it, so they stay in sight.
 - [x] Garment mode: wardrobe paths, the tree, loading, per-garment
   editors, the tool palette.
+- [x] Hair mode, `-hair` and `-haircolor`.
 - [x] Flags and tests: the tree, loading, Worn, Unload and New are
   driven by clicks in `tools/mhviewer` tests.
 

@@ -17,9 +17,11 @@
 // hops in place to set them going (see jiggle.go). -garment wears
 // garments (lib/clothing .garment files, such as data/garments); W takes
 // them off and puts them on (see garments.go). The panel's modes
-// (docs/viewer-ui.md) are BodyParams, Pose, View and Garment; C toggles
-// the Garment mode, which loads garments and edits them on the body's UV
-// map (see garmentmode.go, editor.go and construct.go).
+// (docs/viewer-ui.md) are BodyParams, Pose, View, Garment, Animate and
+// Hair; C toggles the Garment mode, which loads garments and edits them
+// on the body's UV map (see garmentmode.go, editor.go and construct.go).
+// The Hair mode picks a hairstyle, eyebrows and eyelashes, and their
+// colour (hairmode.go); -hair and -haircolor choose them at the start.
 //
 // The default skin is the anatomically complete female replacement skin,
 // when it is present.
@@ -63,7 +65,9 @@ func main() {
 	height := flag.Int("height", 900, "window height")
 	var o options
 	flag.StringVar(&o.set, "set", "", "initial modifier values, as id=value,id=value (ids as in the slider JSON, e.g. macrodetails/Age)")
-	flag.StringVar(&o.mode, "mode", "", "initial panel mode: bodyparams, pose, view, garment or animate")
+	flag.StringVar(&o.mode, "mode", "", "initial panel mode: bodyparams, pose, view, garment, animate or hair")
+	flag.StringVar(&o.hair, "hair", "", "hair to wear, as style,eyebrows,eyelashes (names in data/hair, data/eyebrows and data/eyelashes; any may be empty)")
+	flag.StringVar(&o.hairColor, "haircolor", "", "the hair's colour: black, dark brown, brown, red, blonde or grey, or eumelanin,pheomelanin")
 	flag.Float64Var(&o.yaw, "yaw", 0, "initial camera yaw in degrees (90 shows the body's left side)")
 	flag.Float64Var(&o.pitch, "pitch", 0, "initial camera pitch in degrees, looking down (0: nearly level)")
 	flag.BoolVar(&o.male, "male", false, "start from the male preset")
@@ -139,6 +143,10 @@ type viewer struct {
 	eyeMesh   *fr.Mesh // or nil
 	cam       orbitCamera
 	spin      bool
+
+	// hair is the Hair mode's hairstyle, eyebrows and eyelashes
+	// (hairmode.go).
+	hair hairState
 
 	bodyHeight float64
 	centerZ    []float64
@@ -239,6 +247,7 @@ type options struct {
 	male, bones, noJiggle, construct, panel         bool
 	hold                                            string
 	anim, overlays                                  string
+	hair, hairColor                                 string
 	frame                                           float64
 }
 
@@ -374,6 +383,13 @@ func run(dataDir string, width, height int, o options) error {
 	v.panel.modeUI[modeView] = v.viewMode
 	v.panel.modeUI[modeGarment] = v.garmentMode
 	v.panel.modeUI[modeAnimate] = v.animateMode
+	v.panel.modeUI[modeHair] = v.hairMode
+	if v.hair, err = newHairState(dataDir); err != nil {
+		return err
+	}
+	if err := v.hair.parseHair(o.hair, o.hairColor); err != nil {
+		return err
+	}
 	v.panel.onMode = v.changeMode
 	if err := parseSettings(v.panel, v.vals, o.set); err != nil {
 		return err
@@ -649,6 +665,9 @@ func (v *viewer) update(fbW, fbH int, dt float64, in *input.State) (bool, error)
 		v.handleInput(in, float32(v.devScale), fbW, fbH, dt)
 	}
 	v.syncSliders()
+	if err := v.syncHair(); err != nil {
+		return false, err
+	}
 
 	if r := v.morph.take(); r != nil {
 		v.morphErr = r.err
@@ -662,6 +681,9 @@ func (v *viewer) update(fbW, fbH int, dt float64, in *input.State) (bool, error)
 				if err := v.gpu.UploadVertices(v.eyeMesh, r.eyes); err != nil {
 					return false, err
 				}
+			}
+			if err := v.uploadHair(r); err != nil {
+				return false, err
 			}
 			v.posed = r.posed
 			for s, packed := range r.garments {

@@ -347,6 +347,21 @@ func indexBytes(indices []uint32) []byte {
 	return b
 }
 
+// SetMaterial changes a mesh's shading (as a hair colour changes). It
+// keeps the mesh's textures, whatever mat's are, and its kind of surface
+// may not change: opaque, cut out, sheer or fringed (rayMask), drawn
+// blended or not.
+func (r *Renderer) SetMaterial(m *Mesh, mat Material) error {
+	if rayMask(&mat) != m.mask || (mat.Sheer > 0) != m.sheer || (mat.Fringe > 0 && mat.AlphaCutoff > 0) != m.fringe {
+		return fmt.Errorf("a mesh's kind of surface can't change")
+	}
+	rec := mat.pack()
+	for _, x := range []uint32{uint32(m.firstVertex), uint32(m.firstIndex), uint32(m.albedo), uint32(m.surface)} {
+		rec = binary.LittleEndian.AppendUint32(rec, x)
+	}
+	return r.records.write(m.slot, rec)
+}
+
 // UpdateTexture replaces a mesh's albedo with an sRGB mip chain (from
 // MipChain). The mesh must have been made with a texture.
 func (r *Renderer) UpdateTexture(m *Mesh, mips []*image.RGBA) error {

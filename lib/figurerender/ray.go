@@ -55,25 +55,40 @@ type rayTracer struct {
 const rayUniformSize = 8 * 16
 
 // The instance masks: what kind of surface a mesh is (ray.wgsl's MASK_*).
+// A mesh that casts no shadow (Material.NoShadow) has its kind's bits
+// shifted up by noShadowShift, where the camera's rays find it and the
+// key light's don't.
 const (
 	maskOpaque = 1 << iota // solid
 	maskCutout             // with holes: an alpha cutoff, or lace
 	maskSheer              // see-through
+
+	noShadowShift = 3
 )
 
 // rayMask is the kind of surface mat makes: a fringed cutout is both a
 // cutout, where solid, and sheer, at its fringe.
 func rayMask(mat *Material) uint8 {
+	var m uint8
 	switch {
 	case mat.Fringe > 0 && mat.AlphaCutoff > 0:
-		return maskCutout | maskSheer
+		m = maskCutout | maskSheer
 	case mat.Sheer > 0:
-		return maskSheer
+		m = maskSheer
 	case mat.AlphaCutoff > 0 || mat.Grain == GrainLace:
-		return maskCutout
+		m = maskCutout
+	default:
+		m = maskOpaque
 	}
-	return maskOpaque
+	if mat.NoShadow {
+		m <<= noShadowShift
+	}
+	return m
 }
+
+// opaqueMask reports whether a mesh of mask m is opaque geometry, with
+// no candidate hits to test.
+func opaqueMask(m uint8) bool { return m == maskOpaque || m == maskOpaque<<noShadowShift }
 
 // CanRayTrace reports whether r's device can trace rays: whether it was
 // made with gputypes.FeatureRayQuery (see RayQueryAvailable).
@@ -160,7 +175,7 @@ func (m *Mesh) blasSize(n uint64) *gputypes.BlasTriangleGeometrySizeDescriptor {
 	format := gputypes.IndexFormatUint32
 	count := uint32(n)
 	var flags gputypes.AccelerationStructureGeometryFlags
-	if m.mask == maskOpaque {
+	if opaqueMask(m.mask) {
 		flags = gputypes.ASGeometryFlagOpaque
 	}
 	return &gputypes.BlasTriangleGeometrySizeDescriptor{

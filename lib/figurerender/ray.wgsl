@@ -34,6 +34,11 @@ struct RayUniforms {
 const MASK_OPAQUE: u32 = 1u;
 const MASK_CUTOUT: u32 = 2u;
 const MASK_SHEER: u32 = 4u;
+// The same kinds for meshes that cast no shadow (ray.go's noShadowShift):
+// the camera's rays find them, the key light's don't.
+const MASK_OPAQUE_UNSHADOWING: u32 = 8u;
+const MASK_CUTOUT_UNSHADOWING: u32 = 16u;
+const MASK_SHEER_UNSHADOWING: u32 = 32u;
 
 // The most sheer layers a ray sees through.
 const MAX_LAYERS: i32 = 4;
@@ -310,7 +315,7 @@ fn fs_main(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
 
     // The nearest solid surface: opaque, or a cutout where it is solid.
     var rq: ray_query;
-    rayQueryInitialize(&rq, scene, RayDesc(0u, MASK_OPAQUE | MASK_CUTOUT, near, u.params.z, u.eye.xyz, dir));
+    rayQueryInitialize(&rq, scene, RayDesc(0u, MASK_OPAQUE | MASK_CUTOUT | MASK_OPAQUE_UNSHADOWING | MASK_CUTOUT_UNSHADOWING, near, u.params.z, u.eye.xyz, dir));
     loop {
         if (!rayQueryProceed(&rq)) {
             break;
@@ -331,7 +336,7 @@ fn fs_main(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
     var layers: array<Layer, MAX_LAYERS>;
     var n = 0;
     var sq: ray_query;
-    rayQueryInitialize(&sq, scene, RayDesc(0u, MASK_SHEER, near, far, u.eye.xyz, dir));
+    rayQueryInitialize(&sq, scene, RayDesc(0u, MASK_SHEER | MASK_SHEER_UNSHADOWING, near, far, u.eye.xyz, dir));
     loop {
         if (!rayQueryProceed(&sq)) {
             break;

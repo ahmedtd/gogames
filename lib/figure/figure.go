@@ -310,10 +310,7 @@ func (f *Figure) addHair(s Spec) error {
 	if color == ([3]float64{}) {
 		color = BrownHair
 	}
-	for _, h := range []struct {
-		kind, name string
-		shade      float64
-	}{{mh.Hair, s.Hair, 1}, {mh.Eyebrows, s.Eyebrows, eyebrowShade}, {mh.Eyelashes, s.Eyelashes, eyelashShade}} {
+	for _, h := range []struct{ kind, name string }{{mh.Hair, s.Hair}, {mh.Eyebrows, s.Eyebrows}, {mh.Eyelashes, s.Eyelashes}} {
 		if h.name == "" {
 			continue
 		}
@@ -321,15 +318,13 @@ func (f *Figure) addHair(s Spec) error {
 		if err != nil {
 			return err
 		}
-		mat := HairMaterial(color, h.shade, ha.Curly)
-		mat.Texture = ha.Texture
-		mesh, err := f.r.AddMesh(f.name+": "+h.kind, len(ha.topo.Src), ha.topo.Indices, mat)
+		mesh, err := f.r.AddMesh(f.name+": "+h.kind, len(ha.Topology.Src), ha.Topology.Indices, ha.Material(color))
 		if err != nil {
 			return err
 		}
 		mesh.Visible = false
 		f.hair = append(f.hair, mesh)
-		if err := f.attach(mesh, newSkinned(ha.topo, ha.Proxy.Fit(f.rest), nil, f.proxyInfluences(ha.Proxy))); err != nil {
+		if err := f.attach(mesh, newSkinned(ha.Topology, ha.Proxy.Fit(f.rest), nil, f.proxyInfluences(ha.Proxy))); err != nil {
 			return err
 		}
 	}

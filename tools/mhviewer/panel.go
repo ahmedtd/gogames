@@ -53,10 +53,11 @@ const (
 	modeView
 	modeGarment
 	modeAnimate
+	modeHair
 	numModes
 )
 
-var modeNames = [numModes]string{"BodyParams", "Pose", "View", "Garment", "Animate"}
+var modeNames = [numModes]string{"BodyParams", "Pose", "View", "Garment", "Animate", "Hair"}
 
 // modeByName finds a mode by its name, any case; "body" is BodyParams.
 func modeByName(s string) (viewMode, bool) {

@@ -20,6 +20,10 @@ type morphResult struct {
 	// skin, then each replacement skin. eyes is nil without eyes.
 	skins [][]byte
 	eyes  []byte
+	// hair holds the packed hairstyle, eyebrows and eyelashes (nil for
+	// none) of hair set hairGen.
+	hair    [3][]byte
+	hairGen int
 	// garments holds, per skin, the packed garment parts (see
 	// wardrobe.pack), of wardrobe version garmentsVersion.
 	garments        [][][]byte
@@ -68,6 +72,7 @@ type morpher struct {
 
 	mu     sync.Mutex
 	latest *morphResult
+	hair   hairSet // the Hair mode's choice, fitted with each body
 
 	// preload progress, for the info line.
 	loaded, total atomic.Int64
@@ -98,6 +103,21 @@ func (m *morpher) request(v mh.Values, pose mh.Pose, g []mh.Affine) {
 			}
 		}
 	}
+}
+
+// hairSet is the hair the morpher fits: a hairstyle, eyebrows and
+// eyelashes (nil for none), and the choice's generation.
+type hairSet struct {
+	gen     int
+	proxies [3]*mh.Proxy
+	topos   [3]*figure.Topology
+}
+
+// setHair changes the hair fitted, from the next morph.
+func (m *morpher) setHair(s hairSet) {
+	m.mu.Lock()
+	m.hair = s
+	m.mu.Unlock()
 }
 
 // take returns a result finished since the last call, or nil.
@@ -197,6 +217,15 @@ func (m *morpher) run() {
 		}
 		if eyes != nil {
 			r.eyes = eyes.Pack(fit(m.eyes), lo)
+		}
+		m.mu.Lock()
+		hair := m.hair
+		m.mu.Unlock()
+		r.hairGen = hair.gen
+		for i, p := range hair.proxies {
+			if p != nil {
+				r.hair[i] = hair.topos[i].Pack(fit(p), lo)
+			}
 		}
 		if m.wear != nil {
 			ver, packed := m.wear.pack(0, rest[:m.model.BodyVerts], restGen, xf, lo)

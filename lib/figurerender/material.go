@@ -64,6 +64,10 @@ type Material struct {
 	// HairShift is GrainHair's lobe shift along the normal, as a
 	// fraction of the strand direction.
 	HairShift float32
+	// NoShadow meshes cast no shadow (ray traced; the rasterizer casts
+	// none): fine detail such as eyebrows and eyelashes, whose shadows a
+	// real scene's ambient light would wash out.
+	NoShadow bool
 	// Texture is the albedo, sRGB; nil is white.
 	Texture *image.RGBA
 	// Surface is linear: red is body paint's coverage, green its gloss

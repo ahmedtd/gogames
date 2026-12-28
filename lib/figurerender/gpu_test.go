@@ -531,3 +531,111 @@ func TestFringe(t *testing.T) {
 	check(false)
 	check(true)
 }
+
+// TestSetMaterial: a mesh's tint changes in place, keeping its texture,
+// and its kind of surface can't change.
+func TestSetMaterial(t *testing.T) {
+	device := testDevice(t)
+	r, err := New(device, device.Queue(), gputypes.TextureFormatRGBA8Unorm, Options{TextureSize: 16})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mat := Material{Tint: [4]float32{1, 0, 0, 1}, Texture: solid(16, color.RGBA{255, 255, 255, 255})}
+	mesh, err := r.AddMesh("quad", 4, quadIndices, mat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.UploadVertices(mesh, quad(0)); err != nil {
+		t.Fatal(err)
+	}
+	view := View{Eye: [3]float64{0, 0, 3}, Right: [3]float64{1, 0, 0}, Up: [3]float64{0, 1, 0}, Back: [3]float64{0, 0, 1}, FovY: 0.9,
+		Key: [3]float64{0, 0, 1}, Fill: [3]float64{0, 0, 1}}
+	centre := func() color.RGBA {
+		img, err := r.Capture(16, 16, func(enc *wgpu.CommandEncoder, target *wgpu.TextureView) error {
+			return r.Draw(enc, target, 16, 16, Viewport{X: 0, Y: 0, W: 16, H: 16}, &view)
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return img.RGBAAt(8, 8)
+	}
+	if c := centre(); c.R < 100 || c.B > 40 {
+		t.Fatalf("red quad drawn %v", c)
+	}
+	mat.Tint = [4]float32{0, 0, 1, 1}
+	if err := r.SetMaterial(mesh, mat); err != nil {
+		t.Fatal(err)
+	}
+	if c := centre(); c.B < 100 || c.R > 40 {
+		t.Errorf("blue quad drawn %v", c)
+	}
+	mat.Sheer = 0.5
+	if err := r.SetMaterial(mesh, mat); err == nil {
+		t.Error("an opaque mesh became sheer")
+	}
+}
+
+// TestNoShadow: ray traced, a quad between the key light and a wall
+// shadows it, unless it casts no shadow (Material.NoShadow); either way
+// the camera sees it.
+func TestNoShadow(t *testing.T) {
+	device := testDevice(t)
+	// The wall at the centre of the frame, seen from the side, so the
+	// small quad in front of it (in the key light's way) is off to the
+	// side.
+	view := View{Eye: [3]float64{2.4, 0, 3}, Right: [3]float64{0.781, 0, -0.625}, Up: [3]float64{0, 1, 0}, Back: [3]float64{0.625, 0, 0.781}, FovY: 0.9,
+		Key: [3]float64{0, 0, 1}, Fill: [3]float64{0, 1, 0}}
+	const w, h = 48, 48
+	frame := func(blocker bool, noShadow bool) (centre color.RGBA, seen bool) {
+		r, err := New(device, device.Queue(), gputypes.TextureFormatRGBA8Unorm, Options{TextureSize: 16})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !r.CanRayTrace() {
+			t.Skip("no ray queries")
+		}
+		if err := r.SetRayTraced(true); err != nil {
+			t.Fatal(err)
+		}
+		add := func(m Material, verts []byte) {
+			mesh, err := r.AddMesh("quad", 4, quadIndices, m)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := r.UploadVertices(mesh, verts); err != nil {
+				t.Fatal(err)
+			}
+		}
+		add(Material{Tint: [4]float32{0.8, 0.8, 0.8, 1}}, quad(0))
+		if blocker {
+			add(Material{Tint: [4]float32{0.1, 0.9, 0.1, 1}, NoShadow: noShadow}, shifted(quad(1), 0, 0, 0.3))
+		}
+		img, err := r.Capture(w, h, func(enc *wgpu.CommandEncoder, target *wgpu.TextureView) error {
+			return r.Draw(enc, target, w, h, Viewport{X: 0, Y: 0, W: w, H: h}, &view)
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for y := range h {
+			for x := range w {
+				if c := img.RGBAAt(x, y); c.G > c.R+60 {
+					seen = true
+				}
+			}
+		}
+		return img.RGBAAt(w/2, h/2), seen
+	}
+	lit, _ := frame(false, false)
+	shadowed, seen1 := frame(true, false)
+	unshadowed, seen2 := frame(true, true)
+	t.Logf("wall lit %v, behind a quad %v, behind one casting no shadow %v", lit, shadowed, unshadowed)
+	if !seen1 || !seen2 {
+		t.Errorf("the quad isn't drawn: %v %v", seen1, seen2)
+	}
+	if int(shadowed.R)+40 > int(lit.R) {
+		t.Errorf("the quad doesn't shadow the wall: %v against %v", shadowed, lit)
+	}
+	if unshadowed != lit {
+		t.Errorf("a quad casting no shadow shadows the wall: %v against %v", unshadowed, lit)
+	}
+}
