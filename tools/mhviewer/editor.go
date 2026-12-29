@@ -2046,8 +2046,7 @@ func outlinesOverlap(a, b [][2]float64) bool {
 // properCross2 reports whether segments ab and cd cross at a point inside
 // both.
 func properCross2(a, b, c, d [2]float64) bool {
-	o := func(p, q, r [2]float64) float64 { return (q[0]-p[0])*(r[1]-p[1]) - (q[1]-p[1])*(r[0]-p[0]) }
-	d1, d2, d3, d4 := o(a, b, c), o(a, b, d), o(c, d, a), o(c, d, b)
+	d1, d2, d3, d4 := cross2v(a, b, c), cross2v(a, b, d), cross2v(c, d, a), cross2v(c, d, b)
 	return d1*d2 < 0 && d3*d4 < 0
 }
 

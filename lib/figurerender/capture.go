@@ -9,10 +9,10 @@ import (
 	"github.com/gogpu/wgpu"
 )
 
-// HeadlessDevice makes a Vulkan device without a window, for Capture,
+// HeadlessDevice makes a device without a window, for Capture,
 // asking for ray queries where the adapter has them. release frees it.
 func HeadlessDevice() (device *wgpu.Device, release func(), err error) {
-	instance, err := wgpu.CreateInstance(&wgpu.InstanceDescriptor{Backends: wgpu.BackendsVulkan})
+	instance, err := wgpu.CreateInstance(&wgpu.InstanceDescriptor{Backends: backends()})
 	if err != nil {
 		return nil, nil, fmt.Errorf("headless: %w", err)
 	}

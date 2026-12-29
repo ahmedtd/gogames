@@ -47,6 +47,9 @@ func animFrame(v *viewer, in imui.Input) {
 // label.
 func clickAnim(t *testing.T, v *viewer, label string) {
 	t.Helper()
+	// Items are where the last frame drew them, and the last change can have
+	// moved them: a long path wraps, for one.
+	animFrame(v, imui.Input{})
 	it, ok := v.ui.FindItem(label)
 	if !ok {
 		t.Fatalf("no %q", label)

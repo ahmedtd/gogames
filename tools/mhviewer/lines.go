@@ -374,8 +374,10 @@ func (e *editor) toggleLineStitch(t stitchTarget, uv [2]float64) {
 	e.commit()
 }
 
+// cross2v is the cross product of ab and ac, with each product rounded by
+// itself (see clothing's cross2).
 func cross2v(a, b, c [2]float64) float64 {
-	return (b[0]-a[0])*(c[1]-a[1]) - (b[1]-a[1])*(c[0]-a[0])
+	return float64((b[0]-a[0])*(c[1]-a[1])) - float64((b[1]-a[1])*(c[0]-a[0]))
 }
 
 // --- Decorations ---

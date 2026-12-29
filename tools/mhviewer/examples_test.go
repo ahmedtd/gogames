@@ -6,10 +6,13 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"testing"
 
 	"github.com/ahmedtd/gogames/lib/clothing"
+	"github.com/google/go-cmp/cmp"
+	"github.com/google/go-cmp/cmp/cmpopts"
 )
 
 var update = flag.Bool("update", false, "rewrite the example garments in data/garments")
@@ -18,6 +21,45 @@ const garmentsDir = "../../data/garments"
 
 // The front centre line of the torso in UV, at the chest.
 var frontCentre = [2]float64{0.381, 0.62}
+
+// checkExample checks that the garment file at path is p, or writes it with
+// -update. The files are written on amd64. Other architectures can fuse a
+// multiplication and an addition, which rounds once and not twice, so there
+// the coordinates need only be equal but for rounding.
+func checkExample(t *testing.T, path string, p *clothing.Pattern) {
+	t.Helper()
+	var want bytes.Buffer
+	if err := clothing.WriteGarment(&want, p); err != nil {
+		t.Fatal(err)
+	}
+	if *update {
+		if err := os.WriteFile(path, want.Bytes(), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("%v (run with -update)", err)
+	}
+	if bytes.Equal(got, want.Bytes()) {
+		return
+	}
+	if runtime.GOARCH != "amd64" {
+		g, err := clothing.ReadGarment(bytes.NewReader(got))
+		if err != nil {
+			t.Fatal(err)
+		}
+		w, err := clothing.ReadGarment(&want)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cmp.Equal(g, w, cmpopts.EquateApprox(0, 1e-12)) {
+			return
+		}
+	}
+	t.Errorf("%s differs from what the editor authors; run with -update", path)
+}
 
 // islandEdges walks along v from the front centre to the main island's
 // ends, then up to overshoot further while no other island begins, so a
@@ -163,23 +205,7 @@ func TestExampleGarmentsAuthored(t *testing.T) {
 	if want := map[string]int{clothing.Nylon: 1, clothing.Leather: 1, clothing.Thread: 2, clothing.Lace: 1, clothing.Metal: 2}; !maps.Equal(parts, want) || d.Skipped > 0 {
 		t.Errorf("dressed parts %v (%d skipped), want %v", parts, d.Skipped, want)
 	}
-	var want bytes.Buffer
-	if err := clothing.WriteGarment(&want, p); err != nil {
-		t.Fatal(err)
-	}
-	if *update {
-		if err := os.WriteFile(path, want.Bytes(), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		return
-	}
-	got, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("%v (run with -update)", err)
-	}
-	if !bytes.Equal(got, want.Bytes()) {
-		t.Errorf("%s differs from what the editor authors; run with -update", path)
-	}
+	checkExample(t, path, p)
 }
 
 // bodyPaint authors the example body paint through the editor: a satin
@@ -243,23 +269,7 @@ func TestExampleBodyPaint(t *testing.T) {
 	if _, cover, _ := l.At([2]float64{frontCentre[0], 0.48}); cover != 1 {
 		t.Errorf("band coverage %v", cover)
 	}
-	var want bytes.Buffer
-	if err := clothing.WriteGarment(&want, p); err != nil {
-		t.Fatal(err)
-	}
-	if *update {
-		if err := os.WriteFile(path, want.Bytes(), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		return
-	}
-	got, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("%v (run with -update)", err)
-	}
-	if !bytes.Equal(got, want.Bytes()) {
-		t.Errorf("%s differs from what the editor authors; run with -update", path)
-	}
+	checkExample(t, path, p)
 }
 
 // The laced bodice's waist and top, in UV v, and half its front
@@ -356,23 +366,7 @@ func TestExampleLacedBodice(t *testing.T) {
 	if want := map[string]int{clothing.Canvas: 1, clothing.Thread: 1, clothing.Metal: 1, clothing.Hole: 1, clothing.Cord: 1}; !maps.Equal(parts, want) || d.Skipped > 0 {
 		t.Errorf("dressed parts %v (%d skipped), want %v", parts, d.Skipped, want)
 	}
-	var want bytes.Buffer
-	if err := clothing.WriteGarment(&want, p); err != nil {
-		t.Fatal(err)
-	}
-	if *update {
-		if err := os.WriteFile(path, want.Bytes(), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		return
-	}
-	got, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("%v (run with -update)", err)
-	}
-	if !bytes.Equal(got, want.Bytes()) {
-		t.Errorf("%s differs from what the editor authors; run with -update", path)
-	}
+	checkExample(t, path, p)
 }
 
 // dirndlTop authors the example dirndl top through the editor: the laced
@@ -437,23 +431,7 @@ func TestExampleDirndlTop(t *testing.T) {
 	if want := map[string]int{clothing.Canvas: 1, clothing.Cotton: 1, clothing.Thread: 2, clothing.Lace: 1, clothing.Metal: 1, clothing.Hole: 1, clothing.Cord: 1}; !maps.Equal(parts, want) || d.Skipped > 0 {
 		t.Errorf("dressed parts %v (%d skipped), want %v", parts, d.Skipped, want)
 	}
-	var want bytes.Buffer
-	if err := clothing.WriteGarment(&want, p); err != nil {
-		t.Fatal(err)
-	}
-	if *update {
-		if err := os.WriteFile(path, want.Bytes(), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		return
-	}
-	got, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("%v (run with -update)", err)
-	}
-	if !bytes.Equal(got, want.Bytes()) {
-		t.Errorf("%s differs from what the editor authors; run with -update", path)
-	}
+	checkExample(t, path, p)
 }
 
 // skirt authors the example skirt through the editor: a canvas
@@ -548,23 +526,7 @@ func TestExampleSkirt(t *testing.T) {
 	if want := map[string]int{clothing.Canvas: 1, clothing.Thread: 1, clothing.Frill: 1}; !maps.Equal(parts, want) {
 		t.Errorf("dressed parts %v, want %v", parts, want)
 	}
-	var want bytes.Buffer
-	if err := clothing.WriteGarment(&want, p); err != nil {
-		t.Fatal(err)
-	}
-	if *update {
-		if err := os.WriteFile(path, want.Bytes(), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		return
-	}
-	got, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("%v (run with -update)", err)
-	}
-	if !bytes.Equal(got, want.Bytes()) {
-		t.Errorf("%s differs from what the editor authors; run with -update", path)
-	}
+	checkExample(t, path, p)
 }
 
 // pleatedSkirt authors the example pleated skirt: a canvas waistband,
@@ -623,21 +585,5 @@ func TestExamplePleatedSkirt(t *testing.T) {
 	if n := r.PleatCount(); n < 15 || r.Fine.Lift == nil {
 		t.Errorf("%d pleats", n)
 	}
-	var want bytes.Buffer
-	if err := clothing.WriteGarment(&want, p); err != nil {
-		t.Fatal(err)
-	}
-	if *update {
-		if err := os.WriteFile(path, want.Bytes(), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		return
-	}
-	got, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("%v (run with -update)", err)
-	}
-	if !bytes.Equal(got, want.Bytes()) {
-		t.Errorf("%s differs from what the editor authors; run with -update", path)
-	}
+	checkExample(t, path, p)
 }

@@ -4,17 +4,27 @@ import (
 	"encoding/binary"
 	"fmt"
 	"math"
+	"runtime"
 
 	"github.com/gogpu/gputypes"
 	"github.com/gogpu/wgpu"
 )
 
-// RayQueryAvailable reports whether the default Vulkan adapter can trace
+// backends is the graphics API that figures are drawn with: the one gogpu
+// uses for the apps, which is Metal on macOS and Vulkan elsewhere.
+func backends() gputypes.Backends {
+	if runtime.GOOS == "darwin" {
+		return wgpu.BackendsMetal
+	}
+	return wgpu.BackendsVulkan
+}
+
+// RayQueryAvailable reports whether the default adapter can trace
 // rays (gputypes.FeatureRayQuery), so that a device made for a renderer
 // can require it: a device can only be made with the features it asks
 // for, and asking for one the adapter lacks fails.
 func RayQueryAvailable() (bool, error) {
-	instance, err := wgpu.CreateInstance(&wgpu.InstanceDescriptor{Backends: wgpu.BackendsVulkan})
+	instance, err := wgpu.CreateInstance(&wgpu.InstanceDescriptor{Backends: backends()})
 	if err != nil {
 		return false, err
 	}

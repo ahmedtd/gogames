@@ -15,7 +15,7 @@ import (
 	"github.com/gogpu/wgpu"
 )
 
-// testDevice is a headless Vulkan device, with ray queries if the
+// testDevice is a headless device, with ray queries if the
 // adapter has them, or skips the test without one.
 func testDevice(t *testing.T) *wgpu.Device {
 	t.Helper()

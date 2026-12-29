@@ -146,8 +146,11 @@ type flatPattern struct {
 
 func edgeKey(a, b int32) [2]int32 { return [2]int32{min(a, b), max(a, b)} }
 
+// cross2 is the cross product of ab and ac. The conversions round each
+// product by itself: arm64 would otherwise fuse one with the subtraction,
+// and the result for collinear points would not cancel as it does on amd64.
 func cross2(a, b, c [2]float64) float64 {
-	return (b[0]-a[0])*(c[1]-a[1]) - (b[1]-a[1])*(c[0]-a[0])
+	return float64((b[0]-a[0])*(c[1]-a[1])) - float64((b[1]-a[1])*(c[0]-a[0]))
 }
 
 func lerp2(a, b [2]float64, t float64) [2]float64 {
