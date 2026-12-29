@@ -1,9 +1,7 @@
 cloud.google.com/go v0.26.0/go.mod h1:aQUYkXzVsufM+DwF1aE+0xfcU+56JwCaLick0ClmMTw=
 github.com/BurntSushi/toml v0.3.1/go.mod h1:xHWCNGjB5oqiDr8zfno3MHue2Ht5sIBksp03qcyfWMU=
-github.com/ahmedtd/vmath v0.1.0 h1:QGmAvMynfAFa2nEj+1CwvPQbFeI7CaXwAdHEKpO3hCI=
-github.com/ahmedtd/vmath v0.1.0/go.mod h1:l0YEAaSvWqCIsLrn2Yij5DtSyxu5WOaFsjJoFE38EV8=
-github.com/barnex/fmath v0.0.0-20150108074215-ec9671f295c2 h1:FOAZHSIFEhocAOfB7LQcZmCEAra7hneHMBPL8Nq/eDk=
-github.com/barnex/fmath v0.0.0-20150108074215-ec9671f295c2/go.mod h1:G7XW+2O6Hk/x6OP8AuwZjI8ZTyXvKDTTKaRK92gapfk=
+github.com/ahmedtd/vmath v0.1.1-0.20261229070624-d2355bd777bf h1:myWVVe9yhqZpe6cyGSaL81cANy4nGwfXx9LQQexaWsw=
+github.com/ahmedtd/vmath v0.1.1-0.20261229070624-d2355bd777bf/go.mod h1:y61SfjAHooKW5r8BzntxX4o3YnlcAs+KIW2Ltz67pPY=
 github.com/census-instrumentation/opencensus-proto v0.2.1/go.mod h1:f6KPmirojxKA12rnyqOA5BBL4O983OfeGPqjHWSTneU=
 github.com/chzyer/logex v1.1.10/go.mod h1:+Ywpsq7O8HXn0nuIou7OrIPyXbp3wmkHB+jjWRnGsAI=
 github.com/chzyer/readline v0.0.0-20180603132655-2972be24d48e/go.mod h1:nSuG5e5PlCu98SY8svDHJxuZscDgtXS6KTTbou5AhLI=

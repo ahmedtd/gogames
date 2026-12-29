@@ -3,7 +3,7 @@ package main
 import (
 	"testing"
 
-	"github.com/barnex/fmath"
+	"github.com/ahmedtd/vmath/fmath"
 )
 
 // renderPowers renders one frame from pose at rx by ry, returning each

@@ -9,7 +9,7 @@ import (
 	"github.com/ahmedtd/vmath/fvec3"
 	"github.com/ahmedtd/vmath/fvec4"
 
-	"github.com/barnex/fmath"
+	"github.com/ahmedtd/vmath/fmath"
 )
 
 // newRasterTestCamera makes a camera at center looking along eye, with its

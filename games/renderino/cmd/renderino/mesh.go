@@ -7,7 +7,7 @@ import (
 	"github.com/ahmedtd/vmath/fvec2"
 	"github.com/ahmedtd/vmath/fvec4"
 
-	"github.com/barnex/fmath"
+	"github.com/ahmedtd/vmath/fmath"
 )
 
 // MeshModel is a triangle mesh prepared for raytracing.  Triangles are stored

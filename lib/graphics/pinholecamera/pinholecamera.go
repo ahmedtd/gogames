@@ -2,8 +2,8 @@ package pinholecamera
 
 import (
 	"github.com/ahmedtd/vmath/fmat33"
+	"github.com/ahmedtd/vmath/fmath"
 	"github.com/ahmedtd/vmath/fvec3"
-	"github.com/barnex/fmath"
 )
 
 type PinholeCamera struct {

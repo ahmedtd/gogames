@@ -11,7 +11,7 @@ import (
 	"github.com/ahmedtd/vmath/fvec3"
 	"github.com/ahmedtd/vmath/fvec4"
 
-	"github.com/barnex/fmath"
+	"github.com/ahmedtd/vmath/fmath"
 )
 
 func approxEqual(a, b float32) bool {

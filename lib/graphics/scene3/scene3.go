@@ -5,10 +5,10 @@ import (
 
 	"github.com/ahmedtd/gogames/lib/graphics/renderable3"
 	"github.com/ahmedtd/vmath/fmat44"
+	"github.com/ahmedtd/vmath/fmath"
 	"github.com/ahmedtd/vmath/fvec2"
 	"github.com/ahmedtd/vmath/fvec3"
 	"github.com/ahmedtd/vmath/fvec4"
-	"github.com/barnex/fmath"
 )
 
 type RenderTarget struct {

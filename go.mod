@@ -3,8 +3,7 @@ module github.com/ahmedtd/gogames
 go 1.27.0
 
 require (
-	github.com/ahmedtd/vmath v0.1.0
-	github.com/barnex/fmath v0.0.0-20150108074215-ec9671f295c2
+	github.com/ahmedtd/vmath v0.1.1-0.20261229070624-d2355bd777bf
 	github.com/gogpu/gogpu v0.56.4
 	github.com/gogpu/gputypes v0.9.3
 	github.com/gogpu/naga v0.22.11
