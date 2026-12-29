@@ -83,11 +83,12 @@ status line under them, and the mode's content below, scrolling.
   long -ragdoll 3 -hold ankles`). With a style worn,
   a UV view takes the right half of the body's place, zoomed to the
   head's island: each region's mask shaded in a colour of its own (the
-  painted one stronger), and the crown marked. The panel has the style
+  painted one stronger), the crown marked, and each tie's point (a
+  double ring). The panel has the style
   (picked from `data/hairstyles`, New, or none), its guides and card
   vertices counted, Save (`Save*` when edited), Revert and Save as (a
   name in `data/hairstyles`, which becomes the style's name); the tools,
-  Paint, Erase and Crown, the brush's radius, Mirror, Undo and Redo
+  Paint, Erase, Crown and Tie, the brush's radius, Mirror, Undo and Redo
   (ctrl+Z, ctrl+Y) and Fit the head; the regions, each a colour and a
   button to paint it and Shown (hidden ones are neither grown nor
   shaded, to see under them; not saved), Add region and Remove region;
@@ -95,9 +96,14 @@ status line under them, and the mode's content below, scrolling.
   eumelanin and pheomelanin), scalp tint (how far the skin under it
   takes the hair's colour: 0 for body hair) and cuts (planes the hair is
   cut at as it hangs at rest, each a height under the head's middle, a
-  tilt and a turn, drawn about the head in the 3D view). A drag on the UV view paints (shift-drag
+  tilt and a turn, drawn about the head in the 3D view); then the ties
+  (ponytails), a button to choose each, Add tie (gathering the painted
+  region low on the back of the head, and taking the Tie tool) and
+  Remove tie, and the chosen one's regions (a checkbox each: a region is
+  in one tie at most), length (0 is tied at the head) and radius, its
+  ring drawn in the 3D view. A drag on the UV view paints (shift-drag
   on the body), a right-drag erases, a middle-drag pans and the wheel
-  zooms; with Crown a click places the crown. A stroke is the style's
+  zooms; with Crown a click places the crown, with Tie the chosen tie. A stroke is the style's
   when the button comes up, and the style regrows then; a slider's drag
   is one undo step. The highlight and Frame the head are the Hair
   mode's. Choosing a style here takes off the Hair mode's MakeHuman
@@ -139,7 +145,7 @@ a name in `data/hairstyles`, such as `long`, or a file; in place of
 - [x] Hair mode, `-hair` and `-haircolor`.
 - [x] Hair (Simulated) mode and `-hairstyle`: choosing, the regions'
   length and colour, saving; painting in a UV view, the crown, regions
-  added and removed, undo.
+  added and removed, undo; scalp tint, cuts and ties.
 - [x] Flags and tests: the tree, loading, Worn, Unload and New are
   driven by clicks in `tools/mhviewer` tests.
 

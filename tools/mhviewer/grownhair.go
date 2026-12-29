@@ -343,6 +343,8 @@ func (v *viewer) grownMode(ui *imui.Context) {
 		ui.SetItemTooltip("Erase from the region chosen below")
 	case hairCrown:
 		ui.SetItemTooltip("Click on the head to place the crown, which the hair grows away from")
+	case hairTie:
+		ui.SetItemTooltip("Click on the head to place the tie chosen below, where its hair gathers (or a new tie, with none)")
 	}
 	if e.radius == 0 {
 		e.radius = hairRadius
@@ -406,6 +408,7 @@ func (v *viewer) grownMode(ui *imui.Context) {
 	if ri := e.region; ri < len(g.st.Regions) {
 		v.regionUI(ui, ri)
 	}
+	v.tiesUI(ui)
 
 	ui.Spacing()
 	if ui.Checkbox("Strand highlight##grown", &h.highlight) {
@@ -502,6 +505,68 @@ func (v *viewer) regionUI(ui *imui.Context, ri int) {
 		edit("", func(r *hairstyle.Region) { r.Cuts = append(slices.Clone(r.Cuts), hairstyle.Cut{Height: -0.12}) })
 	}
 	ui.SetItemTooltip("Cut the region's hair at a plane, level at the chin to start")
+}
+
+// tiesUI lists the ties, and edits the one chosen: its regions, length
+// and radius.
+func (v *viewer) tiesUI(ui *imui.Context) {
+	g := &v.hair.grown
+	e := &g.ed
+	ui.SeparatorText("Ties")
+	ui.TextWrappedColored(ui.Style.Colors.TextDim, "A tie gathers its regions' hair where it is placed (the Tie tool), into a ring: a ponytail. Each strand passes through the ring as far down itself as it lies along the scalp to the tie, and Length more.")
+	ui.BeginFlow()
+	for ti, t := range g.st.Ties {
+		if ui.ToggleButton(fmt.Sprintf("Tie %d (%d)##tie%d", ti+1, len(t.Regions), ti), ti == e.tie) {
+			e.tie = ti
+			e.redraw = true
+		}
+		ui.SetItemTooltip("Edit this tie, and place it with the Tie tool; the number is its regions")
+	}
+	ui.EndFlow()
+	ui.BeginFlow()
+	if ui.Button("Add tie") {
+		v.addTie(tieAt)
+		e.tool = hairTie
+	}
+	ui.SetItemTooltip("Tie the painted region's hair low on the back of the head; then click to place it")
+	if e.tie >= 0 && ui.Button("Remove tie") {
+		ti := e.tie
+		st := *g.st
+		st.Ties = slices.Delete(slices.Clone(st.Ties), ti, ti+1)
+		v.editGrown(&st, "")
+	}
+	ui.EndFlow()
+	ti := e.tie
+	if ti < 0 || ti >= len(g.st.Ties) {
+		return
+	}
+	t := g.st.Ties[ti]
+	for ri, r := range g.st.Regions {
+		other := g.st.TieOf(ri)
+		on := other == ti
+		label := r.Name
+		if other >= 0 && !on {
+			label = fmt.Sprintf("%s (tie %d)", r.Name, other+1)
+		}
+		if ui.Checkbox(fmt.Sprintf("%s##tie%d.%d", label, ti, ri), &on) {
+			v.setTied(ti, ri, on)
+		}
+		ui.SetItemTooltip("Gather this region's hair in the tie (a region is in one tie at most: this takes it from another)")
+	}
+	cm := 100 * t.Length
+	if ui.Slider(fmt.Sprintf("Length##tie%d", ti), &cm, 0, 100*hairstyle.MaxTieLength, imui.SliderOpts{
+		Default: 0, Reset: 0, Format: func(x float64) string { return fmt.Sprintf("%.0f cm", x) }, Bright: cm != 0,
+	}) {
+		v.editTie(ti, fmt.Sprintf("tie length %d", ti), func(t *hairstyle.Tie) { t.Length = cm / 100 })
+	}
+	ui.SetItemTooltip("How far below where the hair gathers it is tied: 0 at the head, longer for a tie further down the tail")
+	mm := 1000 * t.Radius
+	if ui.Slider(fmt.Sprintf("Radius##tie%d", ti), &mm, 1000*hairstyle.MinTieRadius, 1000*hairstyle.MaxTieRadius, imui.SliderOpts{
+		Default: 1000 * tieRadius, Reset: 1000 * tieRadius, Format: func(x float64) string { return fmt.Sprintf("%.0f mm", x) }, Bright: true,
+	}) {
+		v.editTie(ti, fmt.Sprintf("tie radius %d", ti), func(t *hairstyle.Tie) { t.Radius = mm / 1000 })
+	}
+	ui.SetItemTooltip("The ring's radius: the tail's thickness where it is tied")
 }
 
 // rgbOf is c's colour channels, in [0, 1].

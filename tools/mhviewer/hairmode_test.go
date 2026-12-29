@@ -202,9 +202,44 @@ func TestHairPaint(t *testing.T) {
 	if w := g.worn(); len(w.Regions) != 1 || w.Regions[0].Name != "region 2" || len(g.st.Regions) != 2 {
 		t.Errorf("worn with region 1 hidden: %+v", w.Regions)
 	}
+
+	// Ties: placed by the tool (a new one gathers the painted region),
+	// given another region, a slider's drag one edit; worn and removed
+	// regions renumbered in them.
+	e.tool = hairTie
+	at := [2]float64{0.72, 0.2}
+	v.hairPointer(at, true, true, false, true, false)
+	if len(g.st.Ties) != 1 || e.tie != 0 || g.st.Ties[0].At != at || !slices.Equal(g.st.Ties[0].Regions, []int{1}) {
+		t.Fatalf("tie placed: %+v, chosen %d", g.st.Ties, e.tie)
+	}
+	at2 := [2]float64{0.70, 0.22}
+	v.hairPointer(at2, true, true, false, true, false)
+	if len(g.st.Ties) != 1 || g.st.Ties[0].At != at2 {
+		t.Errorf("tie moved: %+v", g.st.Ties)
+	}
+	v.setTied(0, 0, true)
+	if !slices.Equal(g.st.Ties[0].Regions, []int{0, 1}) {
+		t.Errorf("tied region 1 too: %v", g.st.Ties[0].Regions)
+	}
+	n = len(e.undo)
+	for _, l := range []float64{0.02, 0.03} {
+		v.editTie(0, "tie length 0", func(t *hairstyle.Tie) { t.Length = l })
+	}
+	if len(e.undo) != n+1 || g.st.Ties[0].Length != 0.03 {
+		t.Errorf("tie slider: %d undo steps, want %d; length %v", len(e.undo), n+1, g.st.Ties[0].Length)
+	}
+	if err := g.st.Validate(); err != nil {
+		t.Errorf("tied: %v", err)
+	}
+	if w := g.worn(); len(w.Ties) != 1 || !slices.Equal(w.Ties[0].Regions, []int{0}) || w.Validate() != nil {
+		t.Errorf("worn with region 1 hidden: ties %+v", w.Ties)
+	}
 	v.removeRegion(0)
 	if len(g.st.Regions) != 1 || e.region != 0 || len(e.hidden) != 1 || e.hidden[0] {
 		t.Errorf("removed: %+v, painting %d, hidden %v", g.st.Regions, e.region, e.hidden)
+	}
+	if len(g.st.Ties) != 1 || !slices.Equal(g.st.Ties[0].Regions, []int{0}) || g.st.Validate() != nil {
+		t.Errorf("removed region 1: ties %+v", g.st.Ties)
 	}
 
 	// Save as.

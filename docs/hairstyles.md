@@ -29,8 +29,8 @@ Proposed, to confirm:
 
 | Question | Proposal |
 | --- | --- |
-| Which way hair grows | Away from a crown whorl, a point at the back of the crown, along the scalp: so it lies down the head without combing. A tied region's hair is combed towards its tie instead. A per-style crown point, and later a combing brush, can change it. |
-| The tie | A ring the gathered strands pass through at the tie's length from their roots. It has a rest place, from combing the strands towards a point on the head the author picks; it is held there as the drapes are, and is let go with them. A short length makes a tight ponytail on the head; a longer one a loose tie further down. |
+| Which way hair grows | Away from a crown whorl, a point at the back of the crown, along the scalp: so it lies down the head without combing. A tied region's hair is combed to its tie instead. A per-style crown point, and later a combing brush, can change it. |
+| The tie | A ring the gathered strands pass through. It has a rest place, from combing the strands to a point on the head the author picks; it is held there as the drapes are, and is let go with them. Each strand passes through it as far down itself as it lies along the scalp to that point, and the tie's length more (stage 4 changed this: at the same length from every root, the hair near the point hung in slack loops and the hair from the far side of the head fell short). A tie of no length is a tight ponytail on the head; a longer one gathers the hair there and ties it further down. |
 | Where styles live | JSON files; `data/hairstyles/` holds the checked-in ones. |
 | Per-region colour | A melanin pair (eumelanin, pheomelanin) as now, with the swatches as presets; one mesh per colour. |
 
@@ -56,7 +56,7 @@ and steps it; `figurerender` gets one deformer job.
 
 ```json
 {
-  "version": 3,
+  "version": 4,
   "name": "ponytail",
   "crown": [0.71, 0.52],
   "regions": [
@@ -65,7 +65,7 @@ and steps it; `figurerender` gets one deformer job.
                  {"radius": 0.005, "points": [[0.71, 0.53]], "erase": true}],
      "cuts": [{"height": -0.12, "tilt": 15, "turn": 0}]}
   ],
-  "ties": [{"regions": [0], "length": 0.12, "toward": [0.69, 0.48], "radius": 0.012}]
+  "ties": [{"regions": [0], "at": [0.70, 0.215], "length": 0, "radius": 0.012}]
 }
 ```
 
@@ -84,9 +84,11 @@ and steps it; `figurerender` gets one deformer job.
   (degrees about the vertical) towards the figure's left at 90, the
   back at 180. A level cut at the chin is a bob; tilted forward, an
   A-line; a region of bangs cut at the brows.
-- A tie gathers its regions' strands at `length` from their roots,
-  combed towards the UV point `toward`; `radius` is the gathered
-  bundle's. (Stage 4: version 1 has no ties.)
+- A tie gathers its regions' strands, combed along the scalp to the UV
+  point `at`, into a ring `radius` (m) round, `length` (m) on: each
+  strand passes through it as far down itself as it lies along the scalp
+  to `at`, and `length` more (version 4). A region is in one tie at most;
+  a tie may have none.
 
 ### Growing a style on a body (rest pose, once per body shape)
 
@@ -96,7 +98,7 @@ and steps it; `figurerender` gets one deformer job.
    Poisson-disc), both by region. A full head is roughly 400–600 cm² of
    scalp: some 250 guides.
 2. **The comb.** At each root, a direction along the scalp: away from the
-   crown, or towards a tie.
+   crown, or to a tie's point.
 3. **Guides.** Each guide is a chain of points about 2.5 cm apart, out to
    its region's length. It is laid out along the comb, on the scalp offset
    by a few millimeters, and then settled in the rest pose under gravity
@@ -137,9 +139,9 @@ grids:
 - **Colliders.** The body's capsules and soft spheres
   (`figure.BodyColliders`), the floor, and a skull: a few spheres fitted
   inside the scalp, so hair lies on the head and not on its capsule.
-- **Ties.** A tie is a particle. Each gathered guide's point at the tie's
-  length is pulled to within the bundle's radius of it, and the tie to
-  their mean. Its hold target is its rest place on the head.
+- **Ties.** A tie is a particle. Each gathered guide's tied point is
+  pulled to within the bundle's radius of it, and the tie to their mean.
+  Its hold target is its rest place on the head.
 - Fixed steps, with the drapes, in `Figure.Step`. About 250 guides of 10
   to 20 points: a few thousand particles, a fraction of a millisecond.
 
@@ -267,6 +269,50 @@ the viewer's fallback and the tests to compare.
   did while settling), so hanging hair can thin into a rope; nor do the
   render strands collide, only their guides.
 
+### As built: stage 4, ties
+
+- **Growing.** A tie's ring rests off the scalp at its point `at`, by
+  its radius and the 3 mm lift, and `length` below that. A tied guide
+  is laid along the scalp to the point (kept on the skin's surface, 3 mm
+  off it), straight to the ring, and down from it; its tied point
+  (`Guide.TieAt`) is the one at the ring. A guide too short to reach the
+  ring is left loose (on a sphere head, 30 cm hair doesn't reach round
+  from the far side); one rooted under the ring is tied at its root's
+  end and hangs from it. Settling takes each tied guide through its ring
+  (`hairstyle.Reach`: FABRIK from the ring back to the root and out
+  again, the point put back into the ring each way, twice, and the tail
+  following); the tail hangs from the ring and never lies on the skin,
+  and the guides of one tie don't push each other apart, or the bundle
+  swells out of the ring onto the scalp. On the default woman a tie adds
+  nothing to the growing time.
+- **Cuts** cut a tied guide only past its tie, as a ponytail is cut. It
+  is tied again at the first point at least as far along as before (the
+  hair to the ring is no shorter), and settling again takes it into the
+  ring, to within 3 mm of it.
+- **Render strands** of a tie (all three of their guides tied) are drawn
+  in to the ring down to their tied point, `tieFill`, 80% of its radius,
+  at most, and lose their random volume there: the tail is a bundle,
+  not a curtain.
+- **Simulated.** Each substep, after the guides' constraints, the ring
+  moves to the mean of its guides' tied points, driven to its target and
+  held within its hold, and each guide is taken through it (`Reach`) and
+  its points out of the colliders. `Strands` holds a ring as the hair
+  between it and the roots holds it: 5 mm calm, and 10% of the tie's
+  length more; loosened with the figure's `DrapeHold` as the hair is.
+  Held as loosely as the hair at the tied points (10% of their distance
+  down their guides, 1.5 to 2.5 cm), the tail's weight dragged the ring
+  down to its limit and pulled the guides out of it.
+- **Tested:** `TestTie` (a cap of hair on the sphere head tied at the
+  side, at no length and 5 cm: every guide through the ring, the tips
+  hanging below it), `TestTieCut` (the same cut 6 cm below the ring: the
+  guides still through it, no tip below the cut), `TestSimTie` (held
+  calm, and turned upside down: the ring within its hold, the guides
+  within 1.4 cm of its middle, the tails falling) and the ponytail in
+  `TestStyle` (the GPU's cards match the CPU's).
+- **Known looks.** Hair gathered across the scalp to the tie leaves the
+  scalp showing in streaks between the cards, where it thins towards the
+  point.
+
 ## The viewer: authoring in the Hair (Simulated) mode
 
 As built (stage 2; docs/viewer-ui.md has the panel):
@@ -275,11 +321,12 @@ As built (stage 2; docs/viewer-ui.md has the panel):
   style is worn, zoomed to the head's island (Fit the head). Each
   region's mask is shaded in a colour of its own, at the masks' 1024²
   (`Style.Painted`, about 25 ms, again only when strokes change or
-  another region is chosen); the crown is marked.
+  another region is chosen); the crown is marked, and each tie's point
+  with a double ring.
 - **Tools:** Paint and Erase with a radius, on the UV view or the body
   (shift), mirrored with Mirror (`clothing.Surface.MirrorUV`); a
   right-drag erases with either; Crown places the crown with a click,
-  on the skin only. A drag's strokes are drawn live, and are the
+  on the skin only, and Tie the chosen tie's point (or a new tie's). A drag's strokes are drawn live, and are the
   style's when the button comes up: the style regrows then, not while
   dragging.
 - **The panel:** New, Save, Revert, Save as (into `data/hairstyles`,
@@ -289,14 +336,18 @@ As built (stage 2; docs/viewer-ui.md has the panel):
   under them; the viewer's, not the file's); Add region (with the
   painted one's length, colour and tint) and Remove region; the painted
   region's name, length, colour, scalp tint and cuts (each with its
-  height, tilt and turn; Add cut and Remove). The painted region's cuts
-  are drawn in the 3D view as gridded squares about the head, moving
-  with it.
+  height, tilt and turn; Add cut and Remove); the ties, a button to
+  choose each, Add tie (the painted region's, low on the back of the
+  head, and the Tie tool to place it) and Remove tie, and the chosen
+  one's regions (checking a region takes it from another tie), length
+  and radius. The painted region's cuts are drawn in the 3D view as
+  gridded squares about the head, moving with it, and the chosen tie as
+  a ring where it rests.
 - **Undo** keeps whole styles (they are never changed in place), up to
   200; a slider's drag folds into one step. Loading or New forgets it.
-- To come with their stages: ties (stage 4), and the simulation picking
-  up each regrowth (stage 3: it does, starting at rest on the new
-  guides).
+- The simulation picks up each regrowth, starting at rest on the new
+  guides. A hidden region leaves its tie in the style worn (`Style.Keep`
+  numbers the ties' regions afresh), as a removed one leaves the style.
 
 ## Stages
 
@@ -331,5 +382,5 @@ As built (stage 2; docs/viewer-ui.md has the panel):
 - [x] Grown and drawn, static
 - [x] Authoring
 - [x] Simulated
-- [ ] Ties
+- [x] Ties
 - [ ] Cut over

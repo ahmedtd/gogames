@@ -211,3 +211,84 @@ func TestCut(t *testing.T) {
 		t.Errorf("tilted: lowest tip %.3f in front, %.3f behind", front-c[1], back-c[1])
 	}
 }
+
+// tieStyle is capStyle gathered into a ponytail at the side of the head,
+// tied length below where each strand reaches the gather point. Hair
+// must be long enough to reach round the head to it: 30 cm is not, from
+// the far side.
+func tieStyle(long, length float64) *Style {
+	st := capStyle(long)
+	st.Ties = []Tie{{Regions: []int{0}, At: [2]float64{0.25, 0.6}, Length: length, Radius: 0.012}}
+	return st
+}
+
+func TestTie(t *testing.T) {
+	c, r := mh.V3{0, 1.6, 0}, 0.09
+	for _, length := range []float64{0, 0.05} {
+		g, err := Grow(tieStyle(0.45, length), sphere(c, r, 40))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(g.Ties) != 1 || len(g.Ties[0].Guides) != len(g.Guides) {
+			t.Fatalf("length %v: %d ties, want 1 with all %d guides", length, len(g.Ties), len(g.Guides))
+		}
+		tie := &g.Ties[0]
+		worst, below := 0.0, 0
+		for _, gd := range g.Guides {
+			if gd.Tie != 0 || gd.TieAt < 1 || gd.TieAt >= gd.N-1 {
+				t.Fatalf("length %v: a guide tied at point %d of %d (tie %d)", length, gd.TieAt, gd.N, gd.Tie)
+			}
+			worst = max(worst, g.Rest[gd.First+gd.TieAt].Sub(tie.Rest).Len())
+			if g.Rest[gd.First+gd.N-1][1] < tie.Rest[1]-0.05 {
+				below++
+			}
+		}
+		if worst > tie.Radius+0.002 {
+			t.Errorf("length %v: a guide passes %.4f m from the ring's middle, outside its %.3f m", length, worst, tie.Radius)
+		}
+		if below < len(g.Guides)*9/10 {
+			t.Errorf("length %v: %d of %d tips hang 5 cm below the ring", length, below, len(g.Guides))
+		}
+		// The ring sits Length below the gather point, off the head.
+		if d := tie.Rest.Sub(c).Len(); d < r {
+			t.Errorf("length %v: the ring %.4f m inside the head", length, r-d)
+		}
+		t.Logf("length %v: ring at %.3f, guides within %.4f m of it, %d of %d tips below", length, tie.Rest, worst, below, len(g.Guides))
+	}
+}
+
+// TestTieCut cuts a ponytail level below its ring: the tail is cut, and
+// the guides still pass through the ring.
+func TestTieCut(t *testing.T) {
+	c, r := mh.V3{0, 1.6, 0}, 0.09
+	st := tieStyle(0.45, 0)
+	// 6 cm below the ring, at 1.632; the head is at 1.6.
+	st.Regions[0].Cuts = []Cut{{Height: -0.028}}
+	g, err := Grow(st, sphere(c, r, 40))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tie := &g.Ties[0]
+	worst, low, under := 0.0, math.Inf(1), 0
+	for _, gd := range g.Guides {
+		if gd.Tie != 0 {
+			t.Fatalf("a guide untied by the cut")
+		}
+		if gd.TieAt == 1 {
+			// Rooted under the ring: it hangs from its root, and its root's
+			// segment, shorter cut, hangs lower than it lay.
+			under++
+			continue
+		}
+		worst = max(worst, g.Rest[gd.First+gd.TieAt].Sub(tie.Rest).Len())
+		low = min(low, g.Rest[gd.First+gd.N-1][1])
+	}
+	// Settling again after the cut leaves a few millimetres' slack.
+	if worst > tie.Radius+0.004 {
+		t.Errorf("a cut guide passes %.4f m from the ring's middle, outside its %.3f m", worst, tie.Radius)
+	}
+	if want := tie.Rest[1] - 0.06; low < want-0.006 {
+		t.Errorf("the lowest tip at %.3f, below the cut at %.3f", low, want)
+	}
+	t.Logf("guides within %.4f m of the ring, the lowest tip at %.3f (cut at %.3f); %d of %d rooted under it", worst, low, tie.Rest[1]-0.06, under, len(g.Guides))
+}

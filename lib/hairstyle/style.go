@@ -21,7 +21,7 @@ import (
 )
 
 // Version is the style file's format version.
-const Version = 3
+const Version = 4
 
 // Style is a hairstyle: painted regions of hair, and the crown they grow
 // away from.
@@ -33,7 +33,28 @@ type Style struct {
 	// front hairline for hair combed back.
 	Crown   [2]float64 `json:"crown"`
 	Regions []Region   `json:"regions"`
+	// Ties gather regions' hair: a ponytail.
+	Ties []Tie `json:"ties,omitempty"`
 }
+
+// Tie gathers its regions' hair, combed along the scalp towards the UV
+// point At, into a ring Radius (m) round, Length (m) further on: each
+// strand passes through it as far down itself as it is along the scalp
+// to At, and Length more. A tie of no length is a ponytail tied at the
+// head; a longer one gathers the hair there and ties it lower down. A
+// region is gathered by one tie at most.
+type Tie struct {
+	Regions []int      `json:"regions"`
+	At      [2]float64 `json:"at"`
+	Length  float64    `json:"length"`
+	Radius  float64    `json:"radius"`
+}
+
+// A tie's bounds: its length and radius (m).
+const (
+	MaxTieLength               = 0.6
+	MinTieRadius, MaxTieRadius = 0.003, 0.08
+)
 
 // Region is an area of hair: where it was painted, and its hair.
 type Region struct {
@@ -134,7 +155,41 @@ func (s *Style) Validate() error {
 			}
 		}
 	}
+	tied := map[int]int{}
+	for ti, t := range s.Ties {
+		if !uv(t.At) {
+			errs = append(errs, fmt.Errorf("tie %d: at %v outside the UV square", ti, t.At))
+		}
+		if !finite(t.Length) || t.Length < 0 || t.Length > MaxTieLength {
+			errs = append(errs, fmt.Errorf("tie %d: length %v, want 0 to %v m", ti, t.Length, MaxTieLength))
+		}
+		if !finite(t.Radius) || t.Radius < MinTieRadius || t.Radius > MaxTieRadius {
+			errs = append(errs, fmt.Errorf("tie %d: radius %v, want %v to %v m", ti, t.Radius, MinTieRadius, MaxTieRadius))
+		}
+		for _, ri := range t.Regions {
+			switch other, dup := tied[ri]; {
+			case ri < 0 || ri >= len(s.Regions):
+				errs = append(errs, fmt.Errorf("tie %d: no region %d", ti, ri))
+			case dup:
+				errs = append(errs, fmt.Errorf("tie %d: region %d is tie %d's", ti, ri, other))
+			default:
+				tied[ri] = ti
+			}
+		}
+	}
 	return errors.Join(errs...)
+}
+
+// TieOf is the tie gathering region ri, or -1.
+func (s *Style) TieOf(ri int) int {
+	for ti, t := range s.Ties {
+		for _, r := range t.Regions {
+			if r == ri {
+				return ti
+			}
+		}
+	}
+	return -1
 }
 
 // MinLength and MaxLength bound a region's strands' length (m).
@@ -173,4 +228,31 @@ func Load(path string) (*Style, error) {
 // Marshal is the style's file contents.
 func (s *Style) Marshal() ([]byte, error) {
 	return json.MarshalIndent(s, "", "  ")
+}
+
+// Keep is s with only the regions keep says, its ties' regions numbered
+// as they are then (a tie keeps none of the others). s is not changed.
+func (s *Style) Keep(keep func(ri int) bool) *Style {
+	out := *s
+	out.Regions = nil
+	to := make([]int, len(s.Regions))
+	for ri, r := range s.Regions {
+		to[ri] = -1
+		if keep(ri) {
+			to[ri] = len(out.Regions)
+			out.Regions = append(out.Regions, r)
+		}
+	}
+	out.Ties = nil
+	for _, t := range s.Ties {
+		rs := t.Regions
+		t.Regions = nil
+		for _, ri := range rs {
+			if ri >= 0 && ri < len(to) && to[ri] >= 0 {
+				t.Regions = append(t.Regions, to[ri])
+			}
+		}
+		out.Ties = append(out.Ties, t)
+	}
+	return &out
 }

@@ -32,6 +32,7 @@ type Grown struct {
 	// draw them, one a colour.
 	Verts  []Vertex
 	Groups []Group
+	Ties   []GrownTie
 	// cutGuides marks the guides cut, while growing.
 	cutGuides []bool
 }
@@ -44,6 +45,20 @@ type Guide struct {
 	First, N int
 	Seg      float64
 	Root     Anchor
+	// Tie is the tie gathering the guide (Grown.Ties), or -1; TieAt its
+	// point that passes through the tie's ring.
+	Tie, TieAt int
+}
+
+// GrownTie is a tie as grown: its ring's middle at rest, moving with the
+// skin at Anchor (the point gathered at), its radius, how far down its
+// strands it is past the gathered point, and its guides.
+type GrownTie struct {
+	Rest   mh.V3
+	Anchor Anchor
+	Radius float64
+	Length float64
+	Guides []int32
 }
 
 // Anchor is a point on the skin: a blend of three of its vertices.
@@ -128,6 +143,19 @@ func Grow(s *Style, b *Body) (*Grown, error) {
 		return nil, fmt.Errorf("crown %v is on no face", s.Crown)
 	}
 	g := &Grown{Head: b.Head}
+	// The ties' rings at rest: off the scalp at the point gathered at by
+	// their radius, and hanging their length below it.
+	type tieAt struct{ gather, ring mh.V3 }
+	ties := make([]tieAt, len(s.Ties))
+	for ti, t := range s.Ties {
+		at, ok := sk.rootAt(t.At)
+		if !ok {
+			return nil, fmt.Errorf("tie %d at %v is on no face", ti, t.At)
+		}
+		gather := at.p.Add(at.n.Scale(t.Radius + Lift))
+		ties[ti] = tieAt{gather: gather, ring: gather.Add(mh.V3{0, -t.Length, 0})}
+		g.Ties = append(g.Ties, GrownTie{Rest: ties[ti].ring, Anchor: at.a, Radius: t.Radius, Length: t.Length})
+	}
 	type strand struct {
 		region int
 		root   root
@@ -175,9 +203,19 @@ func Grow(s *Style, b *Body) (*Grown, error) {
 		}
 		nseg := max(minSegs, int(math.Ceil(reg.Length/MaxSeg)))
 		seg := reg.Length / float64(nseg)
+		ti := s.TieOf(ri)
 		for _, rt := range groots {
-			gd := Guide{Region: ri, First: len(g.Rest), N: nseg + 1, Seg: seg, Root: rt.a}
-			g.Rest = append(g.Rest, sk.layout(rt, crown, seg, nseg)...)
+			gd := Guide{Region: ri, First: len(g.Rest), N: nseg + 1, Seg: seg, Root: rt.a, Tie: -1}
+			if ti < 0 {
+				g.Rest = append(g.Rest, sk.layout(rt, crown, seg, nseg)...)
+			} else {
+				pts, at := sk.layoutTied(rt, ties[ti].gather, ties[ti].ring, s.Ties[ti].Radius, seg, nseg)
+				g.Rest = append(g.Rest, pts...)
+				if at > 0 {
+					gd.Tie, gd.TieAt = ti, at
+					g.Ties[ti].Guides = append(g.Ties[ti].Guides, int32(len(g.Guides)))
+				}
+			}
 			g.Guides = append(g.Guides, gd)
 		}
 		// Render strands: each on the three guides nearest its root.
@@ -269,16 +307,38 @@ func Grow(s *Style, b *Body) (*Grown, error) {
 		oa, on := d.Dot(across0), d.Dot(out0)
 		flip := rng.IntN(2) == 1
 		volume := Volume * rng.Float64()
+		// A tied strand is gathered in to its ring at its guides' tied
+		// point, and stays in the bundle past it.
+		uTie, kTie := 0.0, 1.0
+		if gd.Tie >= 0 {
+			for k, gi := range st.guides {
+				tg := &g.Guides[gi]
+				if tg.Tie < 0 {
+					uTie = 0
+					break
+				}
+				uTie += st.w[k] * float64(tg.TieAt)
+			}
+			if off := math.Hypot(oa, on); uTie > 0 && off > 0 {
+				kTie = min(1, tieFill*g.Ties[gd.Tie].Radius/off)
+			}
+		}
 		base := int32(len(g.Verts))
 		for ri, u := range rows {
 			sg, t := at(u)
 			k := 1 - clump*smooth(u/end)
+			vol := volume * smooth(u)
+			if uTie > 0 {
+				f := smooth(u / uTie)
+				k = 1 + (kTie-1)*f
+				vol *= 1 - f
+			}
 			// Where its guides part, their blend cuts into the head: the
 			// row is pushed back out of the skin.
 			c, across, out := g.frame(g.Rest, normals, st.guides, w, sg, t)
-			p := c.Add(across.Scale(k * oa)).Add(out.Scale(k*on + volume*smooth(u)))
+			p := c.Add(across.Scale(k * oa)).Add(out.Scale(k*on + vol))
 			push := sk.collide(p).Sub(p)
-			ra, ro := k*oa+push.Dot(across), k*on+volume*smooth(u)+push.Dot(out)
+			ra, ro := k*oa+push.Dot(across), k*on+vol+push.Dot(out)
 			for side := range 2 {
 				hw := CardWidth / 2
 				if side == 0 {
@@ -310,6 +370,10 @@ func Grow(s *Style, b *Body) (*Grown, error) {
 	return g, nil
 }
 
+// tieFill is how far out in its ring a tied strand is, at most, as a
+// fraction of its radius.
+const tieFill = 0.8
+
 // The cut: at least minCut (m) of hair is left, below a cut from the
 // root; a cut strand ends up to bluntCut (m) short of it.
 const (
@@ -319,7 +383,10 @@ const (
 
 // cut cuts each guide of a region with cuts where, as it lies, it first
 // passes below one: it keeps its points, closer together, along the
-// part of it left. It reports which it cut.
+// part of it left. A tied guide is cut only past its tie, as a ponytail
+// is, and is tied at the first point at least as far along as it was
+// (the hair before it no shorter; settling again takes it into the
+// ring). It reports which it cut.
 func (g *Grown) cut(s *Style) []bool {
 	cut := make([]bool, len(g.Guides))
 	for gi := range g.Guides {
@@ -334,12 +401,19 @@ func (g *Grown) cut(s *Style) []bool {
 		if !ok {
 			continue
 		}
-		l = min(max(l, minCut), full)
+		tied, retie := 0.0, gd.Tie >= 0 && gd.TieAt > 1
+		if retie {
+			tied = float64(gd.TieAt) * gd.Seg
+		}
+		l = min(max(l, tied+minCut, minCut), full)
 		if l >= full {
 			continue
 		}
 		cut[gi] = true
 		seg := l / float64(gd.N-1)
+		if retie {
+			gd.TieAt = min(gd.N-1, int(math.Ceil(tied/seg-1e-9)))
+		}
 		out := make([]mh.V3, gd.N)
 		for j := range out {
 			out[j] = along(pts, gd.Seg, float64(j)*seg)
@@ -712,6 +786,12 @@ type root struct {
 // the nearest within uvSlack (a point on the edge of the layout, rounded
 // off it).
 func (s *skin) atUV(uv [2]float64) (mh.V3, bool) {
+	r, ok := s.rootAt(uv)
+	return r.p, ok
+}
+
+// rootAt is atUV as a root: its anchor, place and normal.
+func (s *skin) rootAt(uv [2]float64) (root, bool) {
 	best, out := -1, uvSlack
 	var bu, bv float64
 	for ti, t := range s.triUVs {
@@ -727,14 +807,20 @@ func (s *skin) atUV(uv [2]float64) (mh.V3, bool) {
 		}
 	}
 	if best < 0 {
-		return mh.V3{}, false
+		return root{}, false
 	}
 	bu, bv = max(bu, 0), max(bv, 0)
 	if sum := bu + bv; sum > 1 {
 		bu, bv = bu/sum, bv/sum
 	}
 	vs := s.tris[best]
-	return s.b.Verts[vs[0]].Scale(1 - bu - bv).Add(s.b.Verts[vs[1]].Scale(bu)).Add(s.b.Verts[vs[2]].Scale(bv)), true
+	w := [3]float64{1 - bu - bv, bu, bv}
+	var p, n mh.V3
+	for k, v := range vs {
+		p = p.Add(s.b.Verts[v].Scale(w[k]))
+		n = n.Add(s.normals[v].Scale(w[k]))
+	}
+	return root{a: Anchor{V: vs, W: w}, p: p, n: unitOr(n, mh.V3{0, 1, 0})}, true
 }
 
 // uvSlack is how far outside a triangle, in its barycentric coordinates,
@@ -816,15 +902,112 @@ func (s *skin) layout(rt root, crown mh.V3, seg float64, nseg int) []mh.V3 {
 	return pts
 }
 
+// layoutTied lays a tied guide's points from its root along the scalp
+// towards the point gathered at, then straight to the tie's ring and
+// down from it. at is the point at the ring (0: the guide is too short
+// to reach it; 1: it is rooted under the ring).
+func (s *skin) layoutTied(rt root, gather, ring mh.V3, radius, seg float64, nseg int) ([]mh.V3, int) {
+	n := rt.n
+	along := func(p, to, n mh.V3) mh.V3 {
+		d := to.Sub(p)
+		return unitOr(d.Sub(n.Scale(d.Dot(n))), mh.V3{0, -1, 0})
+	}
+	pts := make([]mh.V3, 0, nseg+1)
+	p := rt.p.Add(n.Scale(Lift))
+	pts = append(pts, p)
+	d := along(p, gather, n)
+	p = p.Add(d.Scale(math.Cos(rootAngle)).Add(n.Scale(math.Sin(rootAngle))).Scale(seg))
+	pts = append(pts, p)
+	at, phase := 0, 0
+	switch {
+	case p.Sub(ring).Len() <= radius:
+		// Rooted under the ring: gathered at its root's end.
+		at, phase = 1, 2
+	case p.Sub(gather).Len() < radius+seg:
+		phase = 1
+	}
+	for len(pts) <= nseg {
+		var x mh.V3
+		switch phase {
+		case 0: // along the scalp to the point gathered at
+			v := s.nearest(p)
+			nv := mh.V3{0, 1, 0}
+			if v >= 0 {
+				nv = s.normals[v]
+			}
+			x = p.Add(along(p, gather, nv).Scale(seg))
+			if v := s.nearest(x); v >= 0 {
+				// Onto the plane Lift off the skin: steps along a tangent
+				// plane rise off a convex scalp.
+				nv := s.normals[v]
+				x = x.Sub(nv.Scale(x.Sub(s.b.Verts[v]).Dot(nv) - Lift))
+			}
+			x = p.Add(unitOr(x.Sub(p), d).Scale(seg))
+			if x.Sub(gather).Len() < radius+seg/2 {
+				phase = 1
+			}
+		case 1: // to the ring
+			x = p.Add(unitOr(ring.Sub(p), mh.V3{0, -1, 0}).Scale(seg))
+			if x.Sub(ring).Len() < seg/2 || ring.Sub(p).Len() < seg {
+				at, phase = len(pts), 2
+			}
+		default: // down from it
+			x = p.Add(mh.V3{0, -seg, 0})
+		}
+		d = unitOr(x.Sub(p), d)
+		p = x
+		pts = append(pts, p)
+	}
+	return pts, at
+}
+
+// InRing is where a tied point at p is taken to: within radius of the
+// ring's middle c.
+func InRing(p, c mh.V3, radius float64) mh.V3 {
+	d := p.Sub(c)
+	if l := d.Len(); l > radius {
+		return c.Add(d.Scale(radius / l))
+	}
+	return p
+}
+
+// Reach takes point k of guide x (points seg apart, the first two
+// rooted) into the ring of the given radius about c, the points between
+// following (FABRIK, from the ring back and from the root out, twice: the
+// root's end holds, and the point is put back in the ring each way), and
+// the points past k after it. A guide tied at its root's end (k < 2) is
+// held there by its root.
+func Reach(x []mh.V3, k int, seg float64, c mh.V3, radius float64) {
+	if k < 2 {
+		return
+	}
+	for range 2 {
+		x[k] = InRing(x[k], c, radius)
+		for j := k - 1; j >= 2; j-- {
+			x[j] = x[j+1].Add(unitOr(x[j].Sub(x[j+1]), mh.V3{0, 1, 0}).Scale(seg))
+		}
+		for j := 2; j <= k; j++ {
+			x[j] = x[j-1].Add(unitOr(x[j].Sub(x[j-1]), mh.V3{0, -1, 0}).Scale(seg))
+		}
+	}
+	for j := k + 1; j < len(x); j++ {
+		x[j] = x[j-1].Add(unitOr(x[j].Sub(x[j-1]), mh.V3{0, -1, 0}).Scale(seg))
+	}
+}
+
 // settle lets the guides hang under gravity from their rooted first two
 // points, against the skin, damped to rest. Hair lying on the skin stays
 // where it was laid, as friction holds it: only what hangs off falls.
 func (s *skin) settle(g *Grown) {
 	prev := slices.Clone(g.Rest)
 	x := g.Rest
+	// A tied guide's tail, past its ring, hangs from it: it never lies.
+	hangs := func(gd *Guide, j int) bool { return gd.Tie >= 0 && j >= gd.TieAt }
 	lying := make([]bool, len(x))
-	for i, p := range x {
-		lying[i] = s.touching(p)
+	for _, gd := range g.Guides {
+		for j := range gd.N {
+			lying[gd.First+j] = !hangs(&gd, j) && s.touching(x[gd.First+j])
+		}
 	}
 	fall := mh.V3{0, -gravity * settleDT * settleDT, 0}
 	for range settleSteps {
@@ -845,12 +1028,27 @@ func (s *skin) settle(g *Grown) {
 				i := gd.First + j
 				p := x[i-1].Add(unitOr(x[i].Sub(x[i-1]), mh.V3{0, -1, 0}).Scale(gd.Seg))
 				x[i], lying[i] = s.collideTouch(p)
+				lying[i] = lying[i] && !hangs(&gd, j)
+			}
+			// Through its tie's ring, which stays where it was put.
+			if gd.Tie >= 0 {
+				t := &g.Ties[gd.Tie]
+				Reach(x[gd.First:gd.First+gd.N], gd.TieAt, gd.Seg, t.Rest, t.Radius)
+				for j := 2; j < gd.N; j++ {
+					x[gd.First+j] = s.collide(x[gd.First+j])
+				}
 			}
 		}
 		repel(g, x, lying)
 	}
-	// The skin push may stretch a segment a little: lengths last.
+	// The skin push may stretch a segment a little: lengths last (and a
+	// tied guide through its ring).
 	for _, gd := range g.Guides {
+		if gd.Tie >= 0 && gd.TieAt > 1 {
+			t := &g.Ties[gd.Tie]
+			Reach(x[gd.First:gd.First+gd.N], gd.TieAt, gd.Seg, t.Rest, t.Radius)
+			continue
+		}
 		for j := 2; j < gd.N; j++ {
 			i := gd.First + j
 			x[i] = x[i-1].Add(unitOr(x[i].Sub(x[i-1]), mh.V3{0, -1, 0}).Scale(gd.Seg))
@@ -861,7 +1059,8 @@ func (s *skin) settle(g *Grown) {
 // repel keeps the hanging parts of guides apart, as the hair between
 // them would: points of different guides nearer than GuideSpacing are
 // pushed apart, each half the way. Without it, hair hanging down the
-// back all slides into its middle.
+// back all slides into its middle. Guides gathered by the same tie are
+// left together: their ring holds them closer than that.
 func repel(g *Grown, x []mh.V3, lying []bool) {
 	type key [3]int32
 	cell := func(p mh.V3) key {
@@ -892,7 +1091,7 @@ func repel(g *Grown, x []mh.V3, lying []bool) {
 				for dy := int32(-1); dy <= 1; dy++ {
 					for dz := int32(-1); dz <= 1; dz++ {
 						for _, b := range cells[key{k[0] + dx, k[1] + dy, k[2] + dz}] {
-							if b <= a || owner[b] == int32(gi) {
+							if b <= a || owner[b] == int32(gi) || gd.Tie >= 0 && g.Guides[owner[b]].Tie == gd.Tie {
 								continue
 							}
 							d := x[b].Sub(x[a])

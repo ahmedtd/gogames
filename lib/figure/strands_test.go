@@ -20,18 +20,22 @@ import (
 func TestStyle(t *testing.T) {
 	a := testAssets(t)
 	r := testRenderer(t, a)
-	// bob is long, cut at the chin and lower in front.
-	for _, name := range []string{"long", "short", "bob"} {
+	// bob is long, cut at the chin and lower in front; ponytail long,
+	// tied low on the back of the head.
+	for _, name := range []string{"long", "short", "bob", "ponytail"} {
 		file := name
-		if name == "bob" {
+		if name == "bob" || name == "ponytail" {
 			file = "long"
 		}
 		st, err := hairstyle.Load("../../data/hairstyles/" + file + ".json")
 		if err != nil {
 			t.Fatal(err)
 		}
-		if name == "bob" {
+		switch name {
+		case "bob":
 			st.Regions[0].Cuts = []hairstyle.Cut{{Height: -0.1, Tilt: 15}}
+		case "ponytail":
+			st.Ties = []hairstyle.Tie{{Regions: []int{0}, At: [2]float64{0.70, 0.215}, Radius: 0.012}}
 		}
 		start := time.Now()
 		f, err := New(r, a, "figure", Spec{Body: map[string]float64{"macrodetails/Gender": 0}, Style: st,

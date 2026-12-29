@@ -28,9 +28,10 @@ const (
 	hairPaint hairTool = iota
 	hairErase
 	hairCrown
+	hairTie
 )
 
-var hairToolNames = [...]string{"Paint", "Erase", "Crown"}
+var hairToolNames = [...]string{"Paint", "Erase", "Crown", "Tie"}
 
 // hairEditor is the Hair (Simulated) mode's painting state.
 type hairEditor struct {
@@ -44,6 +45,8 @@ type hairEditor struct {
 	region int
 	radius float64
 	mirror bool
+	// tie is the tie chosen, which the tie tool places (-1: none).
+	tie int
 	// hidden regions are not grown or shaded, to see under them; it is
 	// the viewer's, not the file's.
 	hidden []bool
@@ -121,15 +124,9 @@ func (g *grownState) worn() *hairstyle.Style {
 	if g.wornOf == g.st && slices.Equal(g.wornHidden, g.ed.hidden) {
 		return g.wornSt
 	}
-	st := *g.st
-	st.Regions = nil
-	for ri, r := range g.st.Regions {
-		if ri >= len(g.ed.hidden) || !g.ed.hidden[ri] {
-			st.Regions = append(st.Regions, r)
-		}
-	}
-	g.wornOf, g.wornHidden, g.wornSt = g.st, slices.Clone(g.ed.hidden), &st
-	return &st
+	st := g.st.Keep(func(ri int) bool { return ri >= len(g.ed.hidden) || !g.ed.hidden[ri] })
+	g.wornOf, g.wornHidden, g.wornSt = g.st, slices.Clone(g.ed.hidden), st
+	return st
 }
 
 // editGrown wears st, an edit of the style worn, keeping the old one for
@@ -171,17 +168,19 @@ func (v *viewer) undoGrown(redo bool) {
 	e.redraw = true
 }
 
-// fitHidden keeps hidden and the region painted to the style's regions:
-// when their number changes, all are shown.
+// fitHidden keeps hidden and the region painted to the style's regions
+// (when their number changes, all are shown), and the tie chosen to its
+// ties.
 func (e *hairEditor) fitHidden(st *hairstyle.Style) {
-	n := 0
+	n, nt := 0, 0
 	if st != nil {
-		n = len(st.Regions)
+		n, nt = len(st.Regions), len(st.Ties)
 	}
 	if len(e.hidden) != n {
 		e.hidden = make([]bool, n)
 	}
 	e.region = min(max(e.region, 0), max(n-1, 0))
+	e.tie = min(max(e.tie, 0), nt-1)
 }
 
 // reset forgets the edits of the style before: st is worn now.
@@ -228,7 +227,7 @@ func (v *viewer) addRegion() {
 func (v *viewer) removeRegion(i int) {
 	e := &v.hair.grown.ed
 	hidden := slices.Delete(slices.Clone(e.hidden), i, i+1)
-	v.editRegions("", func(rs []hairstyle.Region) []hairstyle.Region { return slices.Delete(rs, i, i+1) })
+	v.editGrown(v.hair.grown.st.Keep(func(ri int) bool { return ri != i }), "")
 	e.hidden = hidden
 	if e.region > i {
 		e.region--
@@ -314,12 +313,68 @@ func (v *viewer) hairPointer(uv [2]float64, ok, left, right, leftPressed, rightP
 		st := *g.st
 		st.Crown = uv
 		v.editGrown(&st, "")
-	case !e.dragging && ok && (leftPressed && e.tool != hairCrown || rightPressed) && len(g.st.Regions) > 0:
+	case !e.dragging && ok && e.tool == hairTie && leftPressed:
+		if _, _, on := surf.Locate(uv); !on {
+			g.err = fmt.Errorf("a tie must be on the skin")
+			return
+		}
+		if e.tie < 0 {
+			v.addTie(uv)
+			return
+		}
+		v.editTie(e.tie, "", func(t *hairstyle.Tie) { t.At = uv })
+	case !e.dragging && ok && (leftPressed && e.tool != hairCrown && e.tool != hairTie || rightPressed) && len(g.st.Regions) > 0:
 		erase := rightPressed || e.tool == hairErase
 		e.live, e.cur, e.dragging = nil, [2]int{-1, -1}, true
 		e.liveErase = erase
 		e.extend(surf, uv)
 	}
+}
+
+// A new tie's radius (m), and where it gathers: low on the back of the
+// head, on its middle line.
+const tieRadius = 0.012
+
+var tieAt = [2]float64{0.716, 0.199}
+
+// addTie adds a tie at uv, of the painted region if no tie has it, and
+// chooses it.
+func (v *viewer) addTie(uv [2]float64) {
+	g := &v.hair.grown
+	st := *g.st
+	t := hairstyle.Tie{At: uv, Radius: tieRadius}
+	if ri := g.ed.region; ri < len(st.Regions) && st.TieOf(ri) < 0 {
+		t.Regions = []int{ri}
+	}
+	st.Ties = append(slices.Clone(st.Ties), t)
+	v.editGrown(&st, "")
+	g.ed.tie = len(st.Ties) - 1
+}
+
+// editTie wears an edit of tie ti, by f on a copy.
+func (v *viewer) editTie(ti int, key string, f func(t *hairstyle.Tie)) {
+	st := *v.hair.grown.st
+	st.Ties = slices.Clone(st.Ties)
+	t := st.Ties[ti]
+	t.Regions = slices.Clone(t.Regions)
+	f(&t)
+	st.Ties[ti] = t
+	v.editGrown(&st, key)
+}
+
+// setTied puts region ri in tie ti (on: out of any other) or out of it.
+func (v *viewer) setTied(ti, ri int, on bool) {
+	st := *v.hair.grown.st
+	st.Ties = slices.Clone(st.Ties)
+	for k := range st.Ties {
+		t := &st.Ties[k]
+		t.Regions = slices.DeleteFunc(slices.Clone(t.Regions), func(r int) bool { return r == ri })
+		if on && k == ti {
+			t.Regions = append(t.Regions, ri)
+			slices.Sort(t.Regions)
+		}
+	}
+	v.editGrown(&st, "")
 }
 
 // extend takes the drag's stroke, and its mirror image, to uv.
@@ -457,7 +512,7 @@ func hairOverlay(st *hairstyle.Style, hidden []bool, sel int) *image.RGBA {
 }
 
 // drawHair rebuilds the hair UV view: the skin, the masks, the drag's
-// strokes, the crown and the brush.
+// strokes, the crown, the ties (each a double ring) and the brush.
 func (u *uvView) drawHair(e *hairEditor, st *hairstyle.Style, surf *clothing.Surface) {
 	u.dl.Reset(float32(u.w), float32(u.h), nil)
 	u.drawBackdrop(surf)
@@ -484,9 +539,17 @@ func (u *uvView) drawHair(e *hairEditor, st *hairstyle.Style, surf *clothing.Sur
 	if st != nil {
 		u.ring(st.Crown, 7, uvSelected)
 		u.cross(st.Crown, 4, uvSelected)
+		for ti, t := range st.Ties {
+			c := uvBrushRing
+			if ti == e.tie {
+				c = uvSelected
+			}
+			u.ring(t.At, 6, c)
+			u.ring(t.At, 3, c)
+		}
 	}
 	if e.atOK {
-		if e.tool == hairCrown {
+		if e.tool == hairCrown || e.tool == hairTie {
 			u.cross(e.at, 6, uvBrushRing)
 		} else {
 			u.ring(e.at, e.radius*u.scale, uvBrushRing)
@@ -495,25 +558,37 @@ func (u *uvView) drawHair(e *hairEditor, st *hairstyle.Style, surf *clothing.Sur
 }
 
 // The cuts in the 3D view: each of the painted region's planes as a
-// square frame with lines across it, about the head, moving with it.
+// square frame with lines across it, about the head, moving with it; and
+// the chosen tie's ring, where it is held.
 const (
 	cutCap   = 1 << 12 // GPU vertices
 	cutHalf  = 0.16    // half a frame's side (m)
 	cutLines = 4       // lines across each way, inside the frame
 	cutTube  = 0.0012
+	tieSides = 24 // the ring's segments
 )
 
 var cutMaterial = fr.Material{Tint: [4]float32{1, 0.55, 0.15, 1}, Wrap: 0.5, Spec: 0.2, Shininess: 20}
 
-// updateCuts draws the painted region's cuts, while the hair UV view is
-// shown.
+// updateCuts draws the painted region's cuts and the chosen tie's ring,
+// while the hair UV view is shown.
 func (v *viewer) updateCuts() error {
 	if v.cutMesh == nil {
 		return nil
 	}
 	g := &v.hair.grown
 	e := &g.ed
-	show := v.hairPaneOn() && g.strands != nil && e.region < len(g.st.Regions) && len(g.st.Regions[e.region].Cuts) > 0
+	var cuts []hairstyle.Cut
+	var ring *hairstyle.GrownTie
+	if v.hairPaneOn() && g.strands != nil {
+		if e.region < len(g.st.Regions) {
+			cuts = g.st.Regions[e.region].Cuts
+		}
+		if e.tie >= 0 && e.tie < len(g.strands.G.Ties) {
+			ring = &g.strands.G.Ties[e.tie]
+		}
+	}
+	show := len(cuts) > 0 || ring != nil
 	v.cutMesh.Visible = show
 	if !show {
 		return nil
@@ -525,7 +600,7 @@ func (v *viewer) updateCuts() error {
 	head := xf[g.strands.HeadBone]
 	place := func(p mh.V3) v3 { return v.renderPos(head.Apply(p)) }
 	var out []byte
-	for _, c := range g.st.Regions[e.region].Cuts {
+	for _, c := range cuts {
 		o, n := c.Plane(g.strands.G.Head)
 		// Across the plane: u to the side, w front to back.
 		u := mh.V3{0, 0, 1}.Cross(n).Normalize()
@@ -535,6 +610,17 @@ func (v *viewer) updateCuts() error {
 			f := 2*float64(k)/float64(cutLines+1) - 1
 			out = tube(out, at(f, -1), at(f, 1), cutTube)
 			out = tube(out, at(-1, f), at(1, f), cutTube)
+		}
+	}
+	if ring != nil {
+		// Level, round the tail; a little out from the hair through it.
+		r := ring.Radius + 2*cutTube
+		at := func(k int) v3 {
+			a := 2 * math.Pi * float64(k) / tieSides
+			return place(ring.Rest.Add(mh.V3{r * math.Cos(a), 0, r * math.Sin(a)}))
+		}
+		for k := range tieSides {
+			out = tube(out, at(k), at(k+1), 2*cutTube)
 		}
 	}
 	out = out[:min(len(out), cutCap*fr.VertexStride)]

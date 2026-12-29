@@ -42,6 +42,9 @@ type Sim struct {
 	// Radius is a point's collision radius.
 	Radius float64
 
+	// Ties are the ties' rings (Grown.Ties), in order.
+	Ties []SimTie
+
 	lastTarget []mh.V3
 	lastCol    Colliders
 	p, corr    []mh.V3
@@ -73,6 +76,16 @@ type prepCapsule struct {
 	l2, r  float64
 	mid    mh.V3
 	reach2 float64
+}
+
+// SimTie is a tie's ring: its middle Pos, pulled to the middle of its
+// guides' tied points, and held to Target (set each frame, as the
+// points') by MaxDist and Drive.
+type SimTie struct {
+	Pos, Target    mh.V3
+	MaxDist, Drive float64
+	last           mh.V3
+	driveK         float64
 }
 
 // Colliders are what the hair collides with in a step: capsules (a
@@ -140,6 +153,21 @@ func (s *Sim) Reset(pts []mh.V3) {
 	clear(s.V)
 	s.lastTarget = append(s.lastTarget[:0], pts...)
 	s.lastCol = Colliders{}
+	if len(s.Ties) != len(s.G.Ties) {
+		s.Ties = make([]SimTie, len(s.G.Ties))
+		for i := range s.Ties {
+			s.Ties[i].MaxDist = math.Inf(1)
+		}
+	}
+}
+
+// ResetTies puts the ties' rings at pos, still, and takes them as their
+// targets.
+func (s *Sim) ResetTies(pos []mh.V3) {
+	for i, p := range pos {
+		t := &s.Ties[i]
+		t.Pos, t.Target, t.last = p, p, p
+	}
 }
 
 // Step advances the hair by dt seconds against col.
@@ -163,10 +191,17 @@ func (s *Sim) Step(dt float64, col Colliders) {
 	}
 	sub := Colliders{Capsules: make([]Capsule, len(col.Capsules)), Planes: col.Planes}
 	tgt := make([]mh.V3, len(s.X))
+	tgtTies := make([]mh.V3, len(s.Ties))
+	for i := range s.Ties {
+		s.Ties[i].driveK = 1 - math.Exp(-s.Ties[i].Drive*h)
+	}
 	for k := range n {
 		f := float64(k+1) / float64(n)
 		for i := range tgt {
 			tgt[i] = lerp(s.lastTarget[i], s.Target[i], f)
+		}
+		for i, t := range s.Ties {
+			tgtTies[i] = lerp(t.last, t.Target, f)
 		}
 		for i, c := range col.Capsules {
 			if smooth {
@@ -175,13 +210,16 @@ func (s *Sim) Step(dt float64, col Colliders) {
 			}
 			sub.Capsules[i] = c
 		}
-		s.substep(h, tgt, sub)
+		s.substep(h, tgt, tgtTies, sub)
 	}
 	copy(s.lastTarget, s.Target)
+	for i := range s.Ties {
+		s.Ties[i].last = s.Ties[i].Target
+	}
 	s.lastCol = Colliders{Capsules: append(s.lastCol.Capsules[:0], col.Capsules...)}
 }
 
-func (s *Sim) substep(h float64, tgt []mh.V3, col Colliders) {
+func (s *Sim) substep(h float64, tgt, tgtTies []mh.V3, col Colliders) {
 	keep := math.Max(0, 1-s.Damping*h)
 	s.prep = s.prep[:0]
 	for _, c := range col.Capsules {
@@ -231,6 +269,10 @@ func (s *Sim) substep(h float64, tgt []mh.V3, col Colliders) {
 			s.corr[i] = q.Sub(p)
 			s.p[i], s.contact[i] = s.collide(q, col, s.runOf[i])
 		}
+	}
+	s.tie(tgtTies, col)
+	for _, gd := range g.Guides {
+		f := gd.First
 		for j := 2; j < gd.N; j++ {
 			i := f + j
 			v := s.p[i].Sub(s.X[i]).Scale(1 / h)
@@ -244,6 +286,42 @@ func (s *Sim) substep(h float64, tgt []mh.V3, col Colliders) {
 		}
 		for j := range gd.N {
 			s.X[f+j] = s.p[f+j]
+		}
+	}
+}
+
+// tie moves each tie to the middle of its guides' tied points, held to
+// its target tgt, and takes each guide through its ring, its points past
+// the ring after it, out of the colliders.
+func (s *Sim) tie(tgt []mh.V3, col Colliders) {
+	g := s.G
+	for ti := range s.Ties {
+		t := &s.Ties[ti]
+		gt := &g.Ties[ti]
+		if len(gt.Guides) == 0 {
+			continue
+		}
+		var mid mh.V3
+		for _, gi := range gt.Guides {
+			gd := &g.Guides[gi]
+			mid = mid.Add(s.p[gd.First+gd.TieAt])
+		}
+		p := mid.Scale(1 / float64(len(gt.Guides)))
+		p = p.Add(tgt[ti].Sub(p).Scale(t.driveK))
+		if m := t.MaxDist; !math.IsInf(m, 1) {
+			if d := p.Sub(tgt[ti]); d.Dot(d) > m*m {
+				p = tgt[ti].Add(d.Scale(m / d.Len()))
+			}
+		}
+		t.Pos = p
+		for _, gi := range gt.Guides {
+			gd := &g.Guides[gi]
+			x := s.p[gd.First : gd.First+gd.N]
+			Reach(x, gd.TieAt, gd.Seg, t.Pos, gt.Radius)
+			for j := 2; j < gd.N; j++ {
+				i := gd.First + j
+				s.p[i], s.contact[i] = s.collide(s.p[i], col, s.runOf[i])
+			}
 		}
 	}
 }

@@ -92,3 +92,51 @@ func BenchmarkSim(b *testing.B) {
 		s.Step(1.0/60, col)
 	}
 }
+
+// TestSimTie holds a ponytail's ring with the head, turned upright and
+// upside down: the guides keep through the ring, and the tail falls.
+func TestSimTie(t *testing.T) {
+	c, r := mh.V3{0, 1.6, 0}, 0.09
+	g, err := Grow(tieStyle(0.45, 0), sphere(c, r, 40))
+	if err != nil {
+		t.Fatal(err)
+	}
+	gt := &g.Ties[0]
+	for _, tc := range []struct {
+		name string
+		rot  mh.M3
+	}{{"calm", mh.Identity3()}, {"upside down", mh.AxisAngle(mh.V3{0, 0, 1}, math.Pi)}} {
+		xf := mh.RotateAbout(tc.rot, c)
+		pts := make([]mh.V3, len(g.Rest))
+		for i, p := range g.Rest {
+			pts[i] = xf.Apply(p)
+		}
+		s := NewSim(g, pts)
+		ring := xf.Apply(gt.Rest)
+		s.ResetTies([]mh.V3{ring})
+		// Held as lib/figure holds a tie at the head.
+		s.Ties[0].Drive, s.Ties[0].MaxDist = 8, 0.005
+		col := Colliders{Capsules: []Capsule{{A: c, B: c, R: r}}}
+		for range 240 {
+			s.Step(1.0/60, col)
+		}
+		tie := s.Ties[0].Pos
+		if d := tie.Sub(ring).Len(); d > 0.005+1e-9 {
+			t.Errorf("%s: the ring %.4f m from its target", tc.name, d)
+		}
+		worst, falls := 0.0, 0
+		for _, gd := range g.Guides {
+			worst = max(worst, s.X[gd.First+gd.TieAt].Sub(tie).Len())
+			if s.X[gd.First+gd.N-1][1] < tie[1]-0.05 {
+				falls++
+			}
+		}
+		if worst > gt.Radius+0.003 {
+			t.Errorf("%s: a guide %.4f m from the ring's middle, outside its %.3f m", tc.name, worst, gt.Radius)
+		}
+		if falls < len(g.Guides)*9/10 {
+			t.Errorf("%s: %d of %d tips hang 5 cm below the ring", tc.name, falls, len(g.Guides))
+		}
+		t.Logf("%s: ring %.4f m from its target, guides within %.4f m of it, %d of %d tips below", tc.name, tie.Sub(ring).Len(), worst, falls, len(g.Guides))
+	}
+}

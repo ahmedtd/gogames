@@ -46,6 +46,10 @@ type Strands struct {
 	// Pts and Normals are the guides' points and out directions of the
 	// last Move (or Simulated).
 	Pts, Normals []mh.V3
+	// TieInf are each tie's influences (its gathered point's), TiePts
+	// their rings' middles as last moved.
+	TieInf [][]mh.Influence
+	TiePts []mh.V3
 	// Sim simulates the guides, if Simulate made it.
 	Sim  *hairstyle.Sim
 	head mh.V3 // the head's middle as last moved
@@ -101,6 +105,9 @@ func (s *Strands) Collide(col hairstyle.Colliders) hairstyle.Colliders {
 const (
 	strandHold  = 0.1
 	strandDrive = 8
+	// tieSlack is a tie's hold at rest, tied at the head: strandHold
+	// of its length more, tied lower.
+	tieSlack = 0.005
 )
 
 // NewStrands takes grown g on a skin whose vertices have influences inf.
@@ -109,6 +116,10 @@ func NewStrands(g *hairstyle.Grown, sk *mh.Skeleton, inf [][]mh.Influence, root 
 	for _, gd := range g.Guides {
 		a := gd.Root
 		s.Inf = append(s.Inf, blend([][]mh.Influence{inf[a.V[0]], inf[a.V[1]], inf[a.V[2]]}, a.W[:], root))
+	}
+	for _, t := range g.Ties {
+		a := t.Anchor
+		s.TieInf = append(s.TieInf, blend([][]mh.Influence{inf[a.V[0]], inf[a.V[1]], inf[a.V[2]]}, a.W[:], root))
 	}
 	return s
 }
@@ -130,6 +141,10 @@ func (s *Strands) Move(xf []mh.Affine) {
 	}
 	s.head = xf[s.HeadBone].Apply(g.Head)
 	s.Normals = hairstyle.Normals(g.Guides, s.Pts, s.head, s.Normals)
+	s.TiePts = s.TiePts[:0]
+	for ti, t := range g.Ties {
+		s.TiePts = append(s.TiePts, blendXF(s.TieInf[ti], xf).Apply(t.Rest))
+	}
 }
 
 // Simulate takes the last Move's points as the simulation's targets,
@@ -139,13 +154,30 @@ func (s *Strands) Move(xf []mh.Affine) {
 func (s *Strands) Simulate(loose float64, jump bool) {
 	if s.Sim == nil {
 		s.Sim = hairstyle.NewSim(s.G, s.Pts)
+		s.Sim.ResetTies(s.TiePts)
 		jump = false
 	}
 	sim := s.Sim
 	if jump {
 		sim.Reset(s.Pts)
+		sim.ResetTies(s.TiePts)
 	}
 	copy(sim.Target, s.Pts)
+	for ti, t := range s.G.Ties {
+		st := &sim.Ties[ti]
+		st.Target = s.TiePts[ti]
+		// Held by the taut hair between it and the roots: as tightly as
+		// hair near them, looser the lower it is tied.
+		var down float64
+		for _, gi := range t.Guides {
+			gd := &s.G.Guides[gi]
+			down += float64(gd.TieAt) / float64(gd.N-1)
+		}
+		if n := float64(len(t.Guides)); n > 0 {
+			down /= n
+		}
+		st.MaxDist, st.Drive = clothing.LooseHold(tieSlack+strandHold*t.Length, strandDrive, down, loose)
+	}
 	for _, gd := range s.G.Guides {
 		l := gd.Seg * float64(gd.N-1)
 		for j := 2; j < gd.N; j++ {
@@ -156,9 +188,12 @@ func (s *Strands) Simulate(loose float64, jump bool) {
 }
 
 // guideXF is guide gi's blend of the bone transforms xf.
-func (s *Strands) guideXF(gi int, xf []mh.Affine) mh.Affine {
+func (s *Strands) guideXF(gi int, xf []mh.Affine) mh.Affine { return blendXF(s.Inf[gi], xf) }
+
+// blendXF is the blend of the bone transforms xf by influences inf.
+func blendXF(inf []mh.Influence, xf []mh.Affine) mh.Affine {
 	var t mh.Affine
-	for _, in := range s.Inf[gi] {
+	for _, in := range inf {
 		b, w := &xf[in.Bone], in.Weight
 		for j := range t.R {
 			t.R[j] += b.R[j] * w
