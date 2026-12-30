@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	fr "github.com/ahmedtd/gogames/lib/figurerender"
+	"github.com/ahmedtd/gogames/lib/hairstyle"
 	mh "github.com/ahmedtd/gogames/lib/makehuman"
 	"github.com/gogpu/gputypes"
 	"github.com/gogpu/wgpu"
@@ -64,11 +65,18 @@ func yaw(a, x, z float64) mh.Affine {
 func TestFigure(t *testing.T) {
 	a := testAssets(t)
 	r := testRenderer(t, a)
+	style := func(name string) *hairstyle.Style {
+		st, err := hairstyle.Load("../../data/hairstyles/" + name + ".json")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return st
+	}
 	specs := []Spec{
 		{Body: mh.Values{"macrodetails/Gender": 0}, Garments: garments("dirndltop", "pleatedskirt"),
-			Hair: "long01", Eyebrows: "eyebrow001", Eyelashes: "eyelashes01", HairColor: BlondeHair},
+			Style: style("long"), Eyebrows: "eyebrow001", Eyelashes: "eyelashes01", HairColor: BlondeHair},
 		{Body: mh.Values{"macrodetails/Gender": 0, "macrodetails/Age": 0.8, "skin/melanin": 1}, Garments: garments("lacedbodice", "skirt"),
-			Hair: "ponytail01", HairColor: BlackHair},
+			Style: style("short"), HairColor: BlackHair},
 		{Body: mh.Values{"macrodetails/Gender": 1}, Skin: "male_generic", Garments: garments("skirt")},
 	}
 	places := []mh.Affine{yaw(0, -0.6, 0), yaw(math.Pi/2, 0.6, 0), yaw(math.Pi, 0, 1.5)}
@@ -81,11 +89,11 @@ func TestFigure(t *testing.T) {
 		if len(f.drapes) == 0 {
 			t.Fatalf("figure %d: no drapes", i)
 		}
-		if want := len(slices.DeleteFunc([]string{s.Hair, s.Eyebrows, s.Eyelashes}, func(n string) bool { return n == "" })); len(f.hair) != want {
-			t.Fatalf("figure %d: %d hair meshes, want %d", i, len(f.hair), want)
+		if want := len(slices.DeleteFunc([]string{s.Eyebrows, s.Eyelashes}, func(n string) bool { return n == "" })); len(f.hair) != want {
+			t.Fatalf("figure %d: %d eyebrow and eyelash meshes, want %d", i, len(f.hair), want)
 		}
-		if (f.hairSim != nil) != (s.Hair != "") {
-			t.Fatalf("figure %d: hair simulated %v, style %q", i, f.hairSim != nil, s.Hair)
+		if (f.style != nil) != (s.Style != nil) {
+			t.Fatalf("figure %d: style grown %v, given %v", i, f.style != nil, s.Style != nil)
 		}
 		skin, _ := a.Skin(s.Skin)
 		if n := len(f.restSkin); n != len(skin.Proxy.Verts) {
@@ -158,16 +166,7 @@ func TestFigure(t *testing.T) {
 			}
 		}
 	}
-	// And the simulated hair.
-	for i, f := range figs {
-		if hs := f.hairSim; hs != nil {
-			ha, err := a.Hair(mh.Hair, specs[i].Hair)
-			if err != nil {
-				t.Fatal(err)
-			}
-			compareVertices(t, fmt.Sprintf("figure %d hair", i), r, hs.mesh, ha.Topology.Pack(hs.rig.Place(f.xf, hs.c.X, nil), 0))
-		}
-	}
+	// The hair's cards on the GPU are as the CPU places them: TestStyle.
 	bg := img.RGBAAt(2, 2)
 	for i, f := range figs {
 		// The middle of each figure, its hips, on screen.

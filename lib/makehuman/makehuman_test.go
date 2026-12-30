@@ -486,7 +486,7 @@ func TestGlutes(t *testing.T) {
 	}
 }
 
-// TestHairProxies loads every vendored hairstyle, eyebrow and eyelash and
+// TestHairProxies loads every vendored eyebrow and eyelash and
 // checks each fits a morphed body without flying apart: every fitted
 // vertex within a head's reach of the head.
 func TestHairProxies(t *testing.T) {
@@ -495,7 +495,7 @@ func TestHairProxies(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, kind := range []string{Hair, Eyebrows, Eyelashes} {
+	for _, kind := range []string{Eyebrows, Eyelashes} {
 		names, err := Proxies(m.DataDir, kind)
 		if err != nil {
 			t.Fatal(err)

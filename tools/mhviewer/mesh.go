@@ -3,9 +3,7 @@ package main
 import (
 	"github.com/ahmedtd/gogames/lib/figure"
 	"github.com/ahmedtd/gogames/lib/hairstyle"
-	"github.com/ahmedtd/gogames/lib/ragdoll"
 	"io/fs"
-	"log"
 	"maps"
 	"math"
 	"path/filepath"
@@ -23,14 +21,10 @@ type morphResult struct {
 	// skin, then each replacement skin. eyes is nil without eyes.
 	skins [][]byte
 	eyes  []byte
-	// hair holds the packed hairstyle, eyebrows and eyelashes (nil for
-	// none) of hair set hairGen.
-	hair    [3][]byte
+	// hair holds the packed eyebrows and eyelashes (nil for none) of
+	// hair set hairGen.
+	hair    [2][]byte
 	hairGen int
-	// hairRig simulates the hairstyle, if it is long, on this body
-	// (figure.HairRig); it is the same rig while the choice and the
-	// body's shape are.
-	hairRig *figure.HairRig
 	// strands is the grown style of choice strandsGen on this body (nil
 	// for none, or strandsErr), the same while the choice and the body's
 	// shape are.
@@ -91,8 +85,8 @@ type morpher struct {
 
 	mu     sync.Mutex
 	latest *morphResult
-	hair   hairSet  // the Hair mode's choice, fitted with each body
-	grown  grownSet // the Hair (Simulated) mode's, grown on each body
+	hair   hairSet  // the Hair mode's eyebrows and eyelashes, fitted with each body
+	grown  grownSet // the Hair mode's style, grown on each body
 
 	// preload progress, for the info line.
 	loaded, total atomic.Int64
@@ -127,14 +121,12 @@ func (m *morpher) request(v mh.Values, pose mh.Pose, g []mh.Affine, seq int) {
 	}
 }
 
-// hairSet is the hair the morpher fits: a hairstyle, eyebrows and
-// eyelashes (nil for none), and the choice's generation.
+// hairSet is the hair the morpher fits: eyebrows and eyelashes (nil for
+// none), and the choice's generation.
 type hairSet struct {
 	gen     int
-	proxies [3]*mh.Proxy
-	topos   [3]*figure.Topology
-	// style is the hairstyle, for its rig.
-	style *figure.Hair
+	proxies [2]*mh.Proxy
+	topos   [2]*figure.Topology
 }
 
 // grownSet is the grown style the morpher grows (docs/hairstyles.md):
@@ -189,10 +181,6 @@ func (m *morpher) run() {
 		posed        = make([]mh.V3, 0)
 		restGen      int // counts body shapes, for the garments' relaxation
 		restSkins    [][]mh.V3
-		// rig is the hairstyle's rig for the choice and body shape
-		// rigKey says.
-		rig    *figure.HairRig
-		rigKey [2]int
 		// strands are the grown style for the choice and body shape
 		// strandsKey says.
 		strands    *figure.Strands
@@ -276,13 +264,6 @@ func (m *morpher) run() {
 				r.hair[i] = hair.topos[i].Pack(fit(p), lo)
 			}
 		}
-		if k := [2]int{hair.gen, restGen}; k != rigKey {
-			rig, rigKey = nil, k
-			if hair.style != nil {
-				rig = m.hairRig(hair.style, rest, joints)
-			}
-		}
-		r.hairRig = rig
 		if k := [2]int{grown.gen, restGen}; k != strandsKey {
 			strands, strandsErr, strandsKey = nil, nil, k
 			if grown.st != nil && grown.skin < len(restSkins) {
@@ -351,21 +332,4 @@ func (m *morpher) preload() {
 		m.model.Target(rel) // errors resurface when the target is used
 		m.loaded.Add(1)
 	}
-}
-
-// hairRig rigs a hairstyle on a body (nil: not long), against the body's
-// colliders at rest.
-func (m *morpher) hairRig(h *figure.Hair, rest, joints []mh.V3) *figure.HairRig {
-	sk := m.model.Skeleton
-	body := rest[:m.model.BodyVerts]
-	rd, err := ragdoll.New(sk, body, joints, sk.Limits(joints), ragdoll.Options{})
-	if err != nil {
-		log.Printf("hair: %v", err)
-		return nil
-	}
-	xf := make([]mh.Affine, len(sk.Bones))
-	for i := range xf {
-		xf[i] = mh.Affine{R: mh.Identity3()}
-	}
-	return figure.NewHairRig(h, rest, joints, sk, figure.BodyColliders(rd, figure.SoftSpheres(m.model, rest), xf))
 }

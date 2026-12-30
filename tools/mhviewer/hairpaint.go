@@ -1,6 +1,6 @@
 package main
 
-// Painting the Hair (Simulated) mode's style (docs/hairstyles.md, stage
+// Painting the Hair mode's style (docs/hairstyles.md, stage
 // 2): a UV view beside the body, zoomed to the head, with the regions'
 // masks shaded; paint and erase strokes on it or on the body (shift),
 // mirrored if asked; the crown placed with a click; undo. A stroke is
@@ -33,7 +33,7 @@ const (
 
 var hairToolNames = [...]string{"Paint", "Erase", "Crown", "Tie"}
 
-// hairEditor is the Hair (Simulated) mode's painting state.
+// hairEditor is the Hair mode's painting state.
 type hairEditor struct {
 	view   uvView
 	gpu    uvTarget
@@ -104,10 +104,10 @@ var hairRegionUI = []color.RGBA{
 
 func regionUI(i int) color.RGBA { return hairRegionUI[i%len(hairRegionUI)] }
 
-// hairPaneOn says the hair UV view is shown: in the Hair (Simulated)
-// mode, with a style worn.
+// hairPaneOn says the hair UV view is shown: in the Hair mode, with a
+// style worn.
 func (v *viewer) hairPaneOn() bool {
-	return !v.con.on && v.panel.mode == modeGrown && v.hair.grown.st != nil
+	return !v.con.on && v.panel.mode == modeHair && v.hair.grown.st != nil
 }
 
 // fitHead shows the head's UV island.

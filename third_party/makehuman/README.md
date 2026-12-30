@@ -52,20 +52,20 @@ default male, Gender 1), from the `proxymeshes/` directory of
   Data Collection AB, Joel Palmius and Jonas Hauquier).
 - SHA-256: `5ab7df9b…` (.proxy), `e9d6fc93…` (.obj).
 
-## Hair, eyebrows and eyelashes
+## Eyebrows and eyelashes
 
-`data/hair/`, `data/eyebrows/` and `data/eyelashes/` are MakeHuman's 1.x
-system hairstyles (afro01, bob01, bob02, braid01, long01, ponytail01,
-short01 to short04), eyebrows (eyebrow001 to eyebrow012) and eyelashes
-(eyelashes01 to eyelashes04), from the `hair/`, `eyebrows/` and
-`eyelashes/` directories of the same `makehuman_system_assets_cc0.zip`.
-Each is its `.obj`, `.mhclo`, `.mhmat` and colour texture.
+`data/eyebrows/` and `data/eyelashes/` are MakeHuman's 1.x system
+eyebrows (eyebrow001 to eyebrow012) and eyelashes (eyelashes01 to
+eyelashes04), from the `eyebrows/` and `eyelashes/` directories of the
+same `makehuman_system_assets_cc0.zip`. Each is its `.obj`, `.mhclo`,
+`.mhmat` and colour texture. (MakeHuman's hairstyles, once here, gave
+way to our own: docs/hairstyles.md.)
 
 - License: CC0 (the file headers: released as CC0 in September 2020 by
   Data Collection AB, Joel Palmius and Jonas Hauquier).
-- Changed: the hair textures are scaled from 2048² to 1024² (Lanczos, in
-  premultiplied alpha), the renderer's texture size. short02's normal
-  map, which nothing reads, is left out.
+- Changed: the textures are scaled from 2048² to 1024² (Lanczos, in
+  premultiplied alpha), the renderer's texture size, where they were
+  larger.
 
 ## Derived skin layer maps
 

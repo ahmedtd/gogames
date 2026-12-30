@@ -57,7 +57,7 @@ type compileResult struct {
 }
 
 // layout returns the 3D fr.Viewport and the UV view's left edge and width (0
-// outside construction mode and the Hair (Simulated) mode's painting).
+// outside construction mode and the Hair mode's painting).
 func (v *viewer) layout(fbW, fbH int) (vp fr.Viewport, uvX, uvW int) {
 	w := fbW - v.panelW
 	if v.hairPaneOn() {

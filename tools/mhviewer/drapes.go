@@ -89,10 +89,7 @@ type drapeState struct {
 	// tab's say in it, standing.
 	hold  clothing.DrapeHold
 	loose float64
-	// hair is the Hair mode's hairstyle, if it is long, simulated with
-	// the drapes.
-	hair *hairDrape
-	// grown is the Hair (Simulated) mode's style, simulated with the
+	// grown is the Hair mode's style, simulated with the
 	// drapes; head the spheres inside the head and neck it collides
 	// with, for body shape headGen; fitted the strands its colliders
 	// were fitted to (Strands.FitColliders); grownXF the bones its
@@ -104,15 +101,8 @@ type drapeState struct {
 	grownXF []mh.Affine
 }
 
-// hairDrape is a long hairstyle on its grid (figure.HairRig).
-type hairDrape struct {
-	rig   *figure.HairRig
-	c     *cloth.Cloth
-	verts []mh.V3
-}
-
 // active reports whether there is anything to simulate: drapes, or hair.
-func (s *drapeState) active() bool { return len(s.sims) > 0 || s.hair != nil || s.grown != nil }
+func (s *drapeState) active() bool { return len(s.sims) > 0 || s.grown != nil }
 
 // takeGrownSim simulates the grown style's strands (nil: none); new ones
 // start on their targets.
@@ -123,20 +113,6 @@ func (v *viewer) takeGrownSim(st *figure.Strands) {
 		if st != nil {
 			st.Sim = nil // started at the next placeDrapes
 		}
-	}
-}
-
-// takeHairRig simulates the hairstyle on rig (nil: none), if it isn't
-// already: a new rig starts on its targets.
-func (v *viewer) takeHairRig(rig *figure.HairRig) {
-	s := &v.drapes
-	switch {
-	case rig == nil:
-		s.hair = nil
-	case s.hair == nil || s.hair.rig != rig:
-		s.hair = &hairDrape{rig: rig, c: rig.NewCloth()}
-		s.jump = true
-		log.Printf("hair: %d by %d grid", rig.Rows, rig.Cols)
 	}
 }
 
@@ -360,16 +336,6 @@ func (v *viewer) placeDrapes(dt float64) {
 			}
 		}
 	}
-	if h := s.hair; h != nil {
-		c := h.c
-		h.rig.Targets(c, xf)
-		h.rig.Hold(c, s.hold.Looseness())
-		if s.jump {
-			for k := range c.X {
-				c.X[k], c.V[k] = c.Target[k], vec3.T{}
-			}
-		}
-	}
 	if g := s.grown; g != nil {
 		// On the latest pose, as the drapes; updateGrown shifts it onto
 		// the body drawn.
@@ -430,9 +396,6 @@ func (v *viewer) stepDrapesOnce() {
 			sim.x[k] = mh.V3(p)
 		}
 	}
-	if h := s.hair; h != nil {
-		h.c.Step(ragdollStep, col)
-	}
 	if g := s.grown; g != nil && g.Sim != nil && s.rd != nil {
 		g.Sim.Step(ragdollStep, v.grownColliders(s.grownXF))
 	}
@@ -449,23 +412,8 @@ func (v *viewer) drapeColliders() cloth.Colliders {
 	}
 }
 
-// updateDrapes uploads the drapes' meshes, shown with the garments, and
-// the simulated hair's.
+// updateDrapes uploads the drapes' meshes, shown with the garments.
 func (v *viewer) updateDrapes() error {
-	if h, m := v.drapes.hair, v.hair.mesh[0]; h != nil && m != nil {
-		// Skinned with the body drawn, which the morph worker made from
-		// an earlier pose: with the latest, the scalp would lead the head
-		// in a hop and cut into it.
-		xf := v.shownXF
-		if xf == nil {
-			xf = v.drapePose()
-		}
-		h.verts = h.rig.Place(xf, h.c.X, h.verts)
-		if err := v.gpu.UploadVertices(m, v.hair.cur[0].Topology.Pack(h.verts, v.ground)); err != nil {
-			return err
-		}
-		m.Visible = true
-	}
 	for _, sim := range v.drapes.sims {
 		if sim.x == nil {
 			continue

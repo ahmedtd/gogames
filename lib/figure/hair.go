@@ -4,16 +4,16 @@ import (
 	"fmt"
 	"image"
 	"math"
-	"slices"
 
 	fr "github.com/ahmedtd/gogames/lib/figurerender"
 	mh "github.com/ahmedtd/gogames/lib/makehuman"
 )
 
-// Hair is a hairstyle, eyebrows or eyelashes (docs/hair.md): a MakeHuman
-// proxy of cards, its texture made grey for tinting.
+// Hair is eyebrows or eyelashes (docs/hair.md): a MakeHuman proxy of
+// cards, its texture made grey for tinting. Hairstyles are grown
+// (lib/hairstyle, strands.go).
 type Hair struct {
-	// Kind is mh.Hair, mh.Eyebrows or mh.Eyelashes; Name the style.
+	// Kind is mh.Eyebrows or mh.Eyelashes; Name the style.
 	Kind, Name string
 	Proxy      *mh.Proxy
 	// Texture is the proxy's texture, grey: each texel's luminance,
@@ -21,15 +21,12 @@ type Hair struct {
 	// twice a colour gives that colour on average. Alpha is the
 	// texture's.
 	Texture *image.RGBA
-	// Curly hair's strands don't run along its texture's v (MakeHuman's
-	// "afro" tag): it has no highlight.
-	Curly bool
 	// Topology draws the proxy with its UVs.
 	Topology *Topology
 }
 
-// Hair is the vendored proxy of a kind (mh.Hair, mh.Eyebrows or
-// mh.Eyelashes) named name, loaded once.
+// Hair is the vendored proxy of a kind (mh.Eyebrows or mh.Eyelashes)
+// named name, loaded once.
 func (a *Assets) Hair(kind, name string) (*Hair, error) {
 	key := kind + "/" + name
 	a.mu.Lock()
@@ -45,8 +42,8 @@ func (a *Assets) Hair(kind, name string) (*Hair, error) {
 	return h, nil
 }
 
-// LoadHair loads the proxy of a kind (mh.Hair, mh.Eyebrows or
-// mh.Eyelashes) named name from a MakeHuman data directory, for a caller
+// LoadHair loads the proxy of a kind (mh.Eyebrows or mh.Eyelashes) named
+// name from a MakeHuman data directory, for a caller
 // without Assets (Assets.Hair loads each once).
 func LoadHair(dataDir, kind, name string) (*Hair, error) {
 	p, err := mh.LoadProxy(mh.ProxyPath(dataDir, kind, name))
@@ -60,7 +57,7 @@ func LoadHair(dataDir, kind, name string) (*Hair, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s %s: %w", kind, name, err)
 	}
-	return &Hair{Kind: kind, Name: name, Proxy: p, Texture: greyHair(tex), Curly: slices.Contains(p.Tags, "afro"), Topology: ProxyTopology(p)}, nil
+	return &Hair{Kind: kind, Name: name, Proxy: p, Texture: greyHair(tex), Topology: ProxyTopology(p)}, nil
 }
 
 // greyHair is tex made grey (Hair.Texture). Bright texels clip at white,
@@ -179,41 +176,31 @@ const (
 )
 
 // Material is the hair's material in a linear colour: HairMaterial with
-// its texture, shaded for its kind (eyebrows and eyelashes darker, and
-// casting no shadow).
+// its texture, shaded darker for its kind, and casting no shadow.
 func (h *Hair) Material(color [3]float64) fr.Material {
-	shade := 1.0
-	switch h.Kind {
-	case mh.Eyebrows:
-		shade = eyebrowShade
-	case mh.Eyelashes:
+	shade := eyebrowShade
+	if h.Kind == mh.Eyelashes {
 		shade = eyelashShade
 	}
-	mat := HairMaterial(color, shade, h.Curly)
+	mat := HairMaterial(color, shade)
 	mat.Texture = h.Texture
 	// Their shadows on the face, ray traced, are as dark as a point
 	// light makes them; a real scene's ambient light washes them out.
-	mat.NoShadow = h.Kind != mh.Hair
+	mat.NoShadow = true
 	return mat
 }
 
 // HairMaterial shades hair cards of a linear colour, shaded by shade
 // (1 for a hairstyle, less for eyebrows and eyelashes): solid where the
 // texture's alpha is high, with a blended fringe below it, and a
-// highlight across the strands (none for curly hair).
-func HairMaterial(color [3]float64, shade float64, curly bool) fr.Material {
+// highlight across the strands.
+func HairMaterial(color [3]float64, shade float64) fr.Material {
 	// The grey texture averages one half.
 	t := func(i int) float32 { return float32(2 * shade * color[i]) }
 	mat := fr.Material{
 		Tint:        [4]float32{t(0), t(1), t(2), 1},
 		AlphaCutoff: 0.6, Fringe: 0.08,
 		Grain: fr.GrainHair, Wrap: 0.3, Spec: 0.12, Shininess: 60, HairShift: 0.1,
-	}
-	if curly {
-		// No highlight: the strands' direction is the texture's v only
-		// along short runs, and a highlight across them lands in
-		// patches that follow the cards.
-		mat.Spec, mat.HairShift = 0, 0
 	}
 	return mat
 }

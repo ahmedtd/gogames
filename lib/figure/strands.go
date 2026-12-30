@@ -240,7 +240,7 @@ func (s *Strands) Topology(i int) *Topology {
 // Material is group i's material.
 func (s *Strands) Material(i int) fr.Material {
 	m := s.G.Groups[i].Melanin
-	mat := HairMaterial(HairColor(m[0], m[1]), 1, false)
+	mat := HairMaterial(HairColor(m[0], m[1]), 1)
 	mat.Texture = StrandTexture()
 	return mat
 }

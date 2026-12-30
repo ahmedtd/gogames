@@ -47,6 +47,7 @@ import (
 	"github.com/ahmedtd/gogames/lib/biomech"
 	"github.com/ahmedtd/gogames/lib/figure"
 	fr "github.com/ahmedtd/gogames/lib/figurerender"
+	"github.com/ahmedtd/gogames/lib/hairstyle"
 	"github.com/ahmedtd/gogames/lib/humanrig"
 	mh "github.com/ahmedtd/gogames/lib/makehuman"
 	"github.com/gogpu/gogpu"
@@ -61,6 +62,7 @@ func main() {
 	flag.StringVar(&o.data, "data", "", "MakeHuman data directory (default: the repo's third_party/makehuman/data)")
 	flag.StringVar(&o.garments, "garments", "", "the garments directory (default: the repo's data/garments)")
 	flag.StringVar(&o.anims, "anims", "", "the animations directory (default: the repo's data/animations)")
+	flag.StringVar(&o.hairstyles, "hairstyles", "", "the hairstyles directory (default: the repo's data/hairstyles)")
 	flag.BoolVar(&o.noSolve, "nosolve", false, "play the keys' interpolation where no bake fits, without solving")
 	flag.StringVar(&o.render, "render", "auto", "auto (ray traced where the GPU has ray queries), ray, or raster")
 	flag.StringVar(&o.capture, "capture", "", "render one frame offscreen to this PNG and exit")
@@ -83,12 +85,13 @@ func main() {
 }
 
 type options struct {
-	data, garments, anims, render, capture string
-	move, focus, camAt                     string
-	noSolve, run                           bool
-	time, limp, exert                      float64
-	camYaw, camPitch, camDist              float64
-	width, height                          int
+	data, garments, anims, hairstyles string
+	render, capture                   string
+	move, focus, camAt                string
+	noSolve, run                      bool
+	time, limp, exert                 float64
+	camYaw, camPitch, camDist         float64
+	width, height                     int
 }
 
 // cast are the figures: bodies, outfits, where they stand, and where
@@ -102,9 +105,10 @@ var cast = []struct {
 	body     mh.Values
 	skin     string // the skin mesh; "" the female default
 	garments []string
-	// hair, eyebrows and eyelashes, and the hair's colour
+	// hair is the hairstyle (data/hairstyles), worn in the colour of
+	// melanin (figure.HairColor), as are the eyebrows and eyelashes
 	hair, brows, lashes string
-	hairColor           [3]float64
+	melanin             [2]float64
 	x, z                float64
 	heading             float64 // radians about +y; 0 faces +z, the camera
 	move                [2]float64
@@ -115,7 +119,7 @@ var cast = []struct {
 		name:     "dirndl",
 		body:     mh.Values{"macrodetails/Gender": 0},
 		garments: []string{"dirndltop", "pleatedskirt"},
-		hair:     "long01", brows: "eyebrow001", lashes: "eyelashes01", hairColor: figure.BlondeHair,
+		hair:     "long", brows: "eyebrow001", lashes: "eyelashes01", melanin: [2]float64{0.3, 0.35}, // blonde
 		x: -1.1, z: -0.5, heading: 0.35,
 		move: [2]float64{-1.6, 2}, focus: mh.V3{-1.2, 1.4, 6},
 		tint: [4]float32{0.95, 0.35, 0.3, 1},
@@ -125,7 +129,7 @@ var cast = []struct {
 		body: mh.Values{"macrodetails/Gender": 0, "macrodetails/Age": 0.75, "macrodetails-universal/Weight": 0.8, "breast/BreastSize": 0.85,
 			"macrodetails/African": 0.8, "macrodetails/Caucasian": 0.1, "macrodetails/Asian": 0.1},
 		garments: []string{"lacedbodice", "skirt"},
-		hair:     "afro01", brows: "eyebrow006", lashes: "eyelashes02", hairColor: figure.BlackHair,
+		hair:     "crop", brows: "eyebrow006", lashes: "eyelashes02", melanin: [2]float64{8, 0}, // black
 		x: 1, z: -1, heading: 0,
 		move: [2]float64{-1, -1.2}, focus: mh.V3{0, 1.5, 4},
 		tint: [4]float32{0.95, 0.75, 0.25, 1},
@@ -136,7 +140,7 @@ var cast = []struct {
 			"macrodetails/African": 0.1, "macrodetails/Caucasian": 0.1, "macrodetails/Asian": 0.8},
 		skin:     "male_generic",
 		garments: []string{"skirt"},
-		hair:     "short02", brows: "eyebrow010", lashes: "eyelashes03", hairColor: figure.DarkBrownHair,
+		hair:     "short", brows: "eyebrow010", lashes: "eyelashes03", melanin: [2]float64{4, 0.2}, // dark brown
 		x: 1.5, z: 1, heading: -0.35,
 		move: [2]float64{1.8, -2}, focus: mh.V3{1.2, 1.3, 4},
 		tint: [4]float32{0.3, 0.8, 0.85, 1},
@@ -150,7 +154,7 @@ func run(o options) error {
 	for _, d := range []struct {
 		dir  *string
 		name string
-	}{{&o.garments, "garments"}, {&o.anims, "animations"}} {
+	}{{&o.garments, "garments"}, {&o.anims, "animations"}, {&o.hairstyles, "hairstyles"}} {
 		if *d.dir == "" {
 			dir, err := dataDir(d.name)
 			if err != nil {
@@ -368,8 +372,15 @@ func (g *game) setup(device *wgpu.Device, queue *wgpu.Queue, format gputypes.Tex
 		for _, n := range c.garments {
 			paths = append(paths, filepath.Join(g.o.garments, n+".garment"))
 		}
+		style, err := hairstyle.Load(filepath.Join(g.o.hairstyles, c.hair+".json"))
+		if err != nil {
+			return fmt.Errorf("%s: %w", c.name, err)
+		}
+		for ri := range style.Regions {
+			style.Regions[ri].Melanin = c.melanin
+		}
 		f, err := figure.New(r, g.a, c.name, figure.Spec{Body: c.body, Skin: c.skin, Garments: paths,
-			Hair: c.hair, Eyebrows: c.brows, Eyelashes: c.lashes, HairColor: c.hairColor})
+			Style: style, Eyebrows: c.brows, Eyelashes: c.lashes, HairColor: figure.HairColor(c.melanin[0], c.melanin[1])})
 		if err != nil {
 			return fmt.Errorf("%s: %w", c.name, err)
 		}

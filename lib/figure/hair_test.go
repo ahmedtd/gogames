@@ -30,12 +30,13 @@ func TestHairColor(t *testing.T) {
 	}
 }
 
-// TestHairTexture: a style's grey texture averages one half over its
+// TestHairTexture: eyebrows' and eyelashes' grey texture averages one half over its
 // solid texels, linear, and keeps the texture's alpha.
 func TestHairTexture(t *testing.T) {
 	a := testAssets(t)
-	for _, n := range []string{"long01", "afro01", "short02"} {
-		h, err := a.Hair(mh.Hair, n)
+	for _, k := range [][2]string{{mh.Eyebrows, "eyebrow001"}, {mh.Eyebrows, "eyebrow010"}, {mh.Eyelashes, "eyelashes01"}} {
+		n := k[1]
+		h, err := a.Hair(k[0], n)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -55,11 +56,5 @@ func TestHairTexture(t *testing.T) {
 		if mean := sum / float64(k); mean < 0.49 || mean > 0.51 {
 			t.Errorf("%s: solid texels average %.3f", n, mean)
 		}
-	}
-	if h, _ := a.Hair(mh.Hair, "afro01"); !h.Curly {
-		t.Error("afro01 isn't curly")
-	}
-	if h, _ := a.Hair(mh.Hair, "long01"); h.Curly {
-		t.Error("long01 is curly")
 	}
 }

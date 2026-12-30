@@ -1,7 +1,7 @@
 package main
 
-// The Hair mode: a hairstyle, eyebrows and eyelashes (docs/hair.md), and
-// their colour.
+// The Hair mode: a hairstyle of ours (grownhair.go, docs/hairstyles.md),
+// and MakeHuman's eyebrows and eyelashes (docs/hair.md) and their colour.
 
 import (
 	"fmt"
@@ -14,11 +14,12 @@ import (
 	mh "github.com/ahmedtd/gogames/lib/makehuman"
 )
 
-// hairKinds are what the Hair mode picks, in order: a hairstyle,
+// hairKinds are the MakeHuman proxies the Hair mode picks, in order:
 // eyebrows and eyelashes.
-var hairKinds = [3]string{mh.Hair, mh.Eyebrows, mh.Eyelashes}
+var hairKinds = [2]string{mh.Eyebrows, mh.Eyelashes}
 
-// hairPresets are the colour swatches: their melanin.
+// hairPresets are the eyebrows' and eyelashes' colour swatches: their
+// melanin.
 var hairPresets = []struct {
 	name     string
 	eu, pheo float64
@@ -36,17 +37,18 @@ var hairPresets = []struct {
 // the proxies with the body.
 type hairState struct {
 	// names are each kind's styles; sel the chosen one's name ("" none).
-	names [3][]string
-	sel   [3]string
-	// eu and pheo are the colour's melanin (figure.HairColor).
+	names [2][]string
+	sel   [2]string
+	// eu and pheo are the eyebrows' and eyelashes' melanin
+	// (figure.HairColor).
 	eu, pheo float64
 	// highlight is the strands' highlight, on or off (to compare).
 	highlight bool
 
 	loaded map[string]*figure.Hair // by kind/name
-	cur    [3]*figure.Hair
-	mesh   [3]*fr.Mesh
-	// grown is the Hair (Simulated) mode's style (grownhair.go).
+	cur    [2]*figure.Hair
+	mesh   [2]*fr.Mesh
+	// grown is the style (grownhair.go).
 	grown grownState
 	// gen counts choices; the morpher's results carry the one they fit.
 	// dirty asks syncHair to make the meshes; recolor to set their
@@ -55,8 +57,8 @@ type hairState struct {
 	dirty, recolor bool
 }
 
-// newHairState lists the vendored styles; none is chosen, the colour is
-// brown.
+// newHairState lists the vendored eyebrows and eyelashes; none is
+// chosen, the colour is brown.
 func newHairState(dataDir string) (hairState, error) {
 	h := hairState{eu: 2.4, highlight: true, loaded: map[string]*figure.Hair{}}
 	for i, k := range hairKinds {
@@ -69,17 +71,12 @@ func newHairState(dataDir string) (hairState, error) {
 	return h, nil
 }
 
-// parseHair sets the choice from -hair (style,eyebrows,eyelashes, any
-// empty) and -haircolor (a preset's name, or eumelanin,pheomelanin).
-func (h *hairState) parseHair(styles, color string) error {
-	if styles != "" {
-		for i, n := range strings.Split(styles, ",") {
-			if i >= len(hairKinds) {
-				return fmt.Errorf("-hair %q: at most a style, eyebrows and eyelashes", styles)
-			}
-			if err := h.choose(i, strings.TrimSpace(n)); err != nil {
-				return fmt.Errorf("-hair: %w", err)
-			}
+// parseHair sets the choice from -eyebrows and -eyelashes (names, ""
+// none) and -haircolor (a preset's name, or eumelanin,pheomelanin).
+func (h *hairState) parseHair(brows, lashes, color string) error {
+	for i, n := range [2]string{brows, lashes} {
+		if err := h.choose(i, strings.TrimSpace(n)); err != nil {
+			return fmt.Errorf("-%s: %w", hairKinds[i], err)
 		}
 	}
 	if color != "" {
@@ -168,12 +165,7 @@ func (v *viewer) syncHair() error {
 			m.Visible = false // until the morpher has fitted it
 			h.cur[i], h.mesh[i] = ha, m
 			set.proxies[i], set.topos[i] = ha.Proxy, ha.Topology
-			if k == mh.Hair {
-				set.style = ha
-			}
 		}
-		// The simulated hair is for the old meshes.
-		v.drapes.hair = nil
 		if v.morph != nil {
 			v.morph.setHair(set)
 		}
@@ -201,10 +193,9 @@ func (v *viewer) uploadHair(r *morphResult) error {
 	if r.hairGen != v.hair.gen {
 		return nil
 	}
-	v.takeHairRig(r.hairRig)
 	for i, m := range v.hair.mesh {
-		if m == nil || r.hair[i] == nil || i == 0 && v.drapes.hair != nil {
-			continue // a simulated style is drawn with the drapes
+		if m == nil || r.hair[i] == nil {
+			continue
 		}
 		if err := v.gpu.UploadVertices(m, r.hair[i]); err != nil {
 			return err
@@ -220,11 +211,29 @@ func (v *viewer) frameHead() {
 	v.cam.dist = 1.1
 }
 
-// hairMode is the Hair mode: the style, eyebrows and eyelashes, the
-// colour, the highlight, and the camera to the head.
+// hairMode is the Hair mode: the style; the eyebrows and eyelashes and
+// their colour; the highlight, and the camera to the head.
 func (v *viewer) hairMode(ui *imui.Context) {
 	h := &v.hair
-	labels := [3]string{"Hairstyle", "Eyebrows", "Eyelashes"}
+	v.styleUI(ui)
+	ui.Spacing()
+	ui.SeparatorText("Eyebrows and eyelashes")
+	v.browsUI(ui)
+	ui.Spacing()
+	if ui.Checkbox("Strand highlight", &h.highlight) {
+		h.recolor = true
+	}
+	ui.SetItemTooltip("The highlight across the strands; off to compare")
+	if ui.Button("Frame the head") {
+		v.frameHead()
+	}
+	ui.SetItemTooltip("Turn the camera to the head, close")
+}
+
+// browsUI picks the eyebrows and eyelashes, and their colour.
+func (v *viewer) browsUI(ui *imui.Context) {
+	h := &v.hair
+	labels := [2]string{"Eyebrows", "Eyelashes"}
 	for i := range hairKinds {
 		items := append([]string{"none"}, h.names[i]...)
 		sel := 0
@@ -241,9 +250,6 @@ func (v *viewer) hairMode(ui *imui.Context) {
 			if err := h.choose(i, name); err != nil {
 				log.Print(err)
 			}
-			if i == 0 && name != "" {
-				v.setGrown(nil, "") // one style or the other
-			}
 		}
 		if ha := h.cur[i]; ha != nil {
 			var tags []string
@@ -255,9 +261,6 @@ func (v *viewer) hairMode(ui *imui.Context) {
 			info := fmt.Sprintf("%d vertices, %d faces", len(ha.Proxy.Verts), len(ha.Proxy.Faces))
 			if len(tags) > 0 {
 				info += "; " + strings.Join(tags, ", ")
-			}
-			if ha.Curly {
-				info += " (curly: no highlight)"
 			}
 			ui.TextDisabled(info)
 		}
@@ -285,13 +288,4 @@ func (v *viewer) hairMode(ui *imui.Context) {
 	ui.SetItemTooltip("Red to yellow pigment: about 3 with little eumelanin is red")
 	c := h.color()
 	ui.TextDisabled(fmt.Sprintf("albedo %.3f %.3f %.3f (linear)", c[0], c[1], c[2]))
-	ui.Spacing()
-	if ui.Checkbox("Strand highlight", &h.highlight) {
-		h.recolor = true
-	}
-	ui.SetItemTooltip("The highlight across the strands; off to compare")
-	if ui.Button("Frame the head") {
-		v.frameHead()
-	}
-	ui.SetItemTooltip("Turn the camera to the head, close")
 }

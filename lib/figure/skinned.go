@@ -132,3 +132,14 @@ func blend(lists [][]mh.Influence, weights []float64, fallback int) []mh.Influen
 	}
 	return out
 }
+
+// proxyInfluences are a proxy's vertices' bone influences: the blend of
+// its reference vertices' (as mh.Proxy.FitPosed skins them).
+func proxyInfluences(sk *mh.Skeleton, p *mh.Proxy, root int) [][]mh.Influence {
+	w := sk.Weights
+	out := make([][]mh.Influence, len(p.Ref))
+	for i, r := range p.Ref {
+		out[i] = blend([][]mh.Influence{w[r[0]], w[r[1]], w[r[2]]}, p.Weight[i][:], root)
+	}
+	return out
+}

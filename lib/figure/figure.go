@@ -40,13 +40,13 @@ type Spec struct {
 	Garments []string
 	// Skin names the skin mesh (Assets.Skin); "" is the assets' default.
 	Skin string
-	// Hair, Eyebrows and Eyelashes name the hairstyle, eyebrows and
-	// eyelashes (Assets.Hair); "" is none. HairColor is their linear
-	// colour (HairColor); zero is BrownHair.
-	Hair, Eyebrows, Eyelashes string
-	HairColor                 [3]float64
-	// Style is a grown hairstyle (docs/hairstyles.md), in place of Hair;
-	// nil is none.
+	// Eyebrows and Eyelashes name MakeHuman's eyebrows and eyelashes
+	// (Assets.Hair); "" is none. HairColor is their linear colour
+	// (HairColor); zero is BrownHair.
+	Eyebrows, Eyelashes string
+	HairColor           [3]float64
+	// Style is the hairstyle, grown on the body (docs/hairstyles.md);
+	// nil is none. Its regions have their own colours.
 	Style *hairstyle.Style
 }
 
@@ -75,10 +75,8 @@ type Figure struct {
 
 	skin, eyes  *fr.Mesh
 	skinS, eyeS *skinned // baked at rest
-	// hair are the hairstyle, eyebrows and eyelashes, skinned but for
-	// a long style's, which is simulated (hairSim).
-	hair    []*fr.Mesh
-	hairSim *hairSim
+	// hair are the eyebrows and eyelashes, skinned.
+	hair []*fr.Mesh
 	// style is the grown hairstyle (Spec.Style), or nil.
 	style *styled
 	// bones are the skeleton's transforms on the GPU, which skin the
@@ -140,15 +138,6 @@ func newPart(r *fr.Renderer, label string, dp *clothing.DressPart) (*part, error
 	}
 	p.mesh.Visible = false
 	return p, nil
-}
-
-// hairSim is a long hairstyle simulated on its grid (HairRig); gpu makes
-// its mesh from the particles.
-type hairSim struct {
-	rig  *HairRig
-	c    *cloth.Cloth
-	mesh *fr.Mesh
-	gpu  *gpuHair
 }
 
 // drape is one of a garment's skirts or other drapes.
@@ -312,8 +301,8 @@ func New(r *fr.Renderer, a *Assets, name string, s Spec) (_ *Figure, err error) 
 		}
 	}
 
-	// The drapes and long hair collide with the body.
-	if len(f.drapes) > 0 || s.Hair != "" || s.Style != nil {
+	// The drapes and the hair collide with the body.
+	if len(f.drapes) > 0 || s.Style != nil {
 		if f.rd, err = ragdoll.New(sk, f.rest[:m.BodyVerts], f.joints, f.limits, ragdoll.Options{}); err != nil {
 			return nil, err
 		}
@@ -329,13 +318,10 @@ func New(r *fr.Renderer, a *Assets, name string, s Spec) (_ *Figure, err error) 
 	return f, nil
 }
 
-// addHair adds s's hairstyle, eyebrows and eyelashes, skinned with the
-// body.
+// addHair grows s's hairstyle, and adds its eyebrows and eyelashes,
+// skinned with the body.
 func (f *Figure) addHair(s Spec) error {
 	if s.Style != nil {
-		if s.Hair != "" {
-			return fmt.Errorf("both a hairstyle (%s) and a grown style (%s)", s.Hair, s.Style.Name)
-		}
 		skin, err := f.a.Skin(s.Skin)
 		if err != nil {
 			return err
@@ -348,7 +334,7 @@ func (f *Figure) addHair(s Spec) error {
 	if color == ([3]float64{}) {
 		color = BrownHair
 	}
-	for _, h := range []struct{ kind, name string }{{mh.Hair, s.Hair}, {mh.Eyebrows, s.Eyebrows}, {mh.Eyelashes, s.Eyelashes}} {
+	for _, h := range []struct{ kind, name string }{{mh.Eyebrows, s.Eyebrows}, {mh.Eyelashes, s.Eyelashes}} {
 		if h.name == "" {
 			continue
 		}
@@ -362,17 +348,6 @@ func (f *Figure) addHair(s Spec) error {
 		}
 		mesh.Visible = false
 		f.hair = append(f.hair, mesh)
-		if h.kind != mh.Hair {
-			// Eyebrows and eyelashes aren't simulated.
-		} else if rig := NewHairRig(ha, f.rest, f.joints, f.a.Model.Skeleton, f.colliders(f.restPose()).Capsules); rig != nil {
-			hs := &hairSim{rig: rig, c: rig.NewCloth(), mesh: mesh}
-			var err error
-			if hs.gpu, err = newGPUHair(f.r, rig, ha.Topology, mesh, len(f.a.Model.Skeleton.Bones)); err != nil {
-				return err
-			}
-			f.hairSim = hs
-			continue
-		}
 		if err := f.attach(mesh, newSkinned(ha.Topology, ha.Proxy.Fit(f.rest), nil, f.proxyInfluences(ha.Proxy))); err != nil {
 			return err
 		}
@@ -548,8 +523,8 @@ func (f *Figure) Step(dt float64, g []mh.Affine, place mh.Affine) {
 // garments and body (a grown style's from its last Move), steps the
 // simulated ones, and packs their meshes.
 func (f *Figure) stepDrapes(dt float64, xf []mh.Affine) {
-	hs, st := f.hairSim, f.style
-	if len(f.drapes) == 0 && hs == nil && st == nil {
+	st := f.style
+	if len(f.drapes) == 0 && st == nil {
 		return
 	}
 	sk := f.a.Model.Skeleton
@@ -579,16 +554,6 @@ func (f *Figure) stepDrapes(dt float64, xf []mh.Affine) {
 			}
 		}
 	}
-	if hs != nil {
-		c := hs.c
-		hs.rig.Targets(c, xf)
-		hs.rig.Hold(c, f.hold.Looseness())
-		if f.jump {
-			for k := range c.X {
-				c.X[k], c.V[k] = c.Target[k], vec3.T{}
-			}
-		}
-	}
 	if st != nil {
 		st.s.Simulate(f.hold.Looseness(), f.jump)
 	}
@@ -606,9 +571,6 @@ func (f *Figure) stepDrapes(dt float64, xf []mh.Affine) {
 				d.c.Step(DrapeStep, col)
 			}
 		}
-		if hs != nil {
-			hs.c.Step(DrapeStep, col)
-		}
 		if st != nil {
 			st.s.Sim.Step(DrapeStep, st.s.Collide(HairColliders(f.rd, f.soft, f.head, xf, col.Planes)))
 		}
@@ -616,9 +578,6 @@ func (f *Figure) stepDrapes(dt float64, xf []mh.Affine) {
 	}
 	if st != nil {
 		st.s.Simulated()
-	}
-	if hs != nil {
-		hs.gpu.pack(hs.rig, xf, f.boneXF, hs.c.X)
 	}
 	for _, d := range f.drapes {
 		if d.c != nil {
@@ -661,11 +620,6 @@ func (f *Figure) Upload() error {
 	}
 	for _, m := range f.hair {
 		m.Visible = true
-	}
-	if hs := f.hairSim; hs != nil {
-		if err := hs.gpu.write(f.r); err != nil {
-			return err
-		}
 	}
 	if h := f.style; h != nil {
 		if err := h.gpu.write(f.r); err != nil {
@@ -711,9 +665,6 @@ func (f *Figure) Remove() {
 			rm(p.mesh)
 		}
 	}
-	if hs := f.hairSim; hs != nil && hs.gpu != nil {
-		f.r.RemoveDeformer(hs.gpu.d)
-	}
 	if h := f.style; h != nil {
 		for _, m := range h.meshes {
 			rm(m)
@@ -736,5 +687,5 @@ func (f *Figure) Remove() {
 	if f.bones != nil {
 		f.r.RemoveBones(f.bones)
 	}
-	f.skin, f.eyes, f.hair, f.hairSim, f.style, f.garments, f.drapes, f.bones = nil, nil, nil, nil, nil, nil, nil, nil
+	f.skin, f.eyes, f.hair, f.style, f.garments, f.drapes, f.bones = nil, nil, nil, nil, nil, nil, nil
 }

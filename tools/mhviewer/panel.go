@@ -54,11 +54,10 @@ const (
 	modeGarment
 	modeAnimate
 	modeHair
-	modeGrown
 	numModes
 )
 
-var modeNames = [numModes]string{"BodyParams", "Pose", "View", "Garment", "Animate", "Hair", "Hair (Simulated)"}
+var modeNames = [numModes]string{"BodyParams", "Pose", "View", "Garment", "Animate", "Hair"}
 
 // modeByName finds a mode by its name, any case; "body" is BodyParams.
 func modeByName(s string) (viewMode, bool) {
@@ -69,9 +68,6 @@ func modeByName(s string) (viewMode, bool) {
 	}
 	if strings.EqualFold(s, "body") {
 		return modeBody, true
-	}
-	if strings.EqualFold(s, "simhair") || strings.EqualFold(s, "grown") {
-		return modeGrown, true
 	}
 	return 0, false
 }

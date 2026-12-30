@@ -60,15 +60,14 @@ func EyesPath(dataDir, variant string) string {
 }
 
 // Kinds of vendored proxies besides skins and eyes, by their directory in
-// the data: hairstyles, eyebrows and eyelashes.
+// the data: eyebrows and eyelashes.
 const (
-	Hair      = "hair"
 	Eyebrows  = "eyebrows"
 	Eyelashes = "eyelashes"
 )
 
-// Proxies lists the vendored proxies of a kind (Hair, Eyebrows or
-// Eyelashes), by name. ProxyPath gives a name's .mhclo file.
+// Proxies lists the vendored proxies of a kind (Eyebrows or Eyelashes),
+// by name. ProxyPath gives a name's .mhclo file.
 func Proxies(dataDir, kind string) ([]string, error) {
 	des, err := os.ReadDir(filepath.Join(dataDir, kind))
 	if err != nil {

@@ -66,18 +66,7 @@ status line under them, and the mode's content below, scrolling.
   Propose from the keys, and lists the solve's flights (their time in
   the air and rise; red where they take a push from nowhere).
 
-- **Hair.** The hairstyle, eyebrows and eyelashes, each picked from
-  the vendored ones or none, with their size and MakeHuman's tags; the
-  colour, from swatches (black, dark brown, brown, red, blonde, grey) or
-  eumelanin and pheomelanin sliders, with the albedo they make; the
-  strands' highlight, on or off to compare; and Frame the head
-  (docs/hair.md). The hair is fitted with the body, so it follows the
-  sliders, poses and the ragdoll. Long styles, braids and ponytails
-  (long01, braid01, ponytail01) are simulated with the drapes, held and
-  let go as they are: `-ragdoll 2 -hold ankles` hangs the body, and the
-  hair falls past the head. MakeHuman's hairstyles are to go: the
-  Hair (Simulated) mode's replace them.
-- **Hair (Simulated).** Our own hairstyles (docs/hairstyles.md), grown
+- **Hair.** Our own hairstyles (docs/hairstyles.md), grown
   from the scalp with the body on the morph worker, and simulated with
   the drapes (held calm, let go in a hop, a ragdoll or hung: `-hairstyle
   long -ragdoll 3 -hold ankles`). With a style worn,
@@ -106,10 +95,12 @@ status line under them, and the mode's content below, scrolling.
   on the body), a right-drag erases, a middle-drag pans and the wheel
   zooms; with Crown a click places the crown, with Tie the chosen tie. A stroke is the style's
   when the button comes up, and the style regrows then; a slider's drag
-  is one undo step. The highlight and Frame the head are the Hair
-  mode's. Choosing a style here takes off the Hair mode's MakeHuman
-  style, and choosing one there takes this off; the eyebrows and
-  eyelashes stay the Hair mode's.
+  is one undo step. Below the style, under "Eyebrows and eyelashes":
+  MakeHuman's eyebrows and eyelashes, each picked from the vendored ones
+  or none, with their size and tags, and their colour, from swatches
+  (black, dark brown, brown, red, blonde, grey) or eumelanin and
+  pheomelanin sliders, with the albedo they make (docs/hair.md). Last,
+  the strands' highlight, on or off to compare, and Frame the head.
 
 Loading has no native dialog (no CGO): Load... opens a file browser in
 the panel, starting in the first loaded garment's folder (or
@@ -128,11 +119,12 @@ Garment mode editing `-edit`: a worn garment (`-garment`) with that path,
 else the file loaded, else a new garment there; without `-edit`, a new
 untitled one. `-uvfocus` and `-panel` imply `-construct`. `-anim` starts
 in the Animate mode with an animation, at `-frame`, with `-overlays`
-(effort, forces, balance). `-hair style,eyebrows,eyelashes` (any may be
-empty) and `-haircolor` (a swatch's name, or eumelanin,pheomelanin)
-pick the hair. `-hairstyle` grows a style of ours (docs/hairstyles.md):
-a name in `data/hairstyles`, such as `long`, or a file; in place of
-`-hair`'s style. `-mode simhair` starts in the Hair (Simulated) mode.
+(effort, forces, balance). `-hairstyle` grows a style of ours
+(docs/hairstyles.md): a name in `data/hairstyles`, such as `long`, or a
+file. `-eyebrows`, `-eyelashes` (names, as in MakeHuman's data) and
+`-haircolor` (a swatch's name, or eumelanin,pheomelanin) pick the
+eyebrows and eyelashes and their colour. `-mode hair` starts in the Hair
+mode.
 
 ## State
 
@@ -143,10 +135,11 @@ a name in `data/hairstyles`, such as `long`, or a file; in place of
   bone's angle sliders sit above it, so they stay in sight.
 - [x] Garment mode: wardrobe paths, the tree, loading, per-garment
   editors, the tool palette.
-- [x] Hair mode, `-hair` and `-haircolor`.
-- [x] Hair (Simulated) mode and `-hairstyle`: choosing, the regions'
-  length and colour, saving; painting in a UV view, the crown, regions
-  added and removed, undo; scalp tint, volume, cuts and ties.
+- [x] Hair mode and `-hairstyle`: choosing, the regions' length and
+  colour, saving; painting in a UV view, the crown, regions added and
+  removed, undo; scalp tint, volume, cuts and ties; the eyebrows and
+  eyelashes, `-eyebrows`, `-eyelashes` and `-haircolor`. (MakeHuman's
+  hairstyles, once picked here with `-hair`, are gone: docs/hair.md.)
 - [x] Flags and tests: the tree, loading, Worn, Unload and New are
   driven by clicks in `tools/mhviewer` tests.
 

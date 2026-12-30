@@ -1,17 +1,14 @@
 package main
 
-// The Hair (Simulated) mode: our own hairstyles (docs/hairstyles.md),
-// grown from the scalp on the morph worker with the body. A style is
-// picked from data/hairstyles (or -hairstyle), and each region's length
-// and colour edited, regrowing as they change; its regions are painted
-// in a UV view beside the body (hairpaint.go); Save writes it back. It replaces
-// the Hair mode's MakeHuman style, which is to be removed; the eyebrows
-// and eyelashes stay there.
+// The Hair mode's hairstyles (docs/hairstyles.md), grown from the scalp
+// on the morph worker with the body. A style is picked from
+// data/hairstyles (or -hairstyle), and each region's length and colour
+// edited, regrowing as they change; its regions are painted in a UV view
+// beside the body (hairpaint.go); Save writes it back.
 
 import (
 	"fmt"
 	"image/color"
-	"log"
 	"os"
 	"path/filepath"
 	"slices"
@@ -84,15 +81,9 @@ func (v *viewer) loadGrown(name string) error {
 	return nil
 }
 
-// setGrown wears style st from file path (nil: none), in place of the
-// Hair mode's MakeHuman style.
+// setGrown wears style st from file path (nil: none).
 func (v *viewer) setGrown(st *hairstyle.Style, path string) {
 	g := &v.hair.grown
-	if st != nil && v.hair.sel[0] != "" {
-		if err := v.hair.choose(0, ""); err != nil {
-			log.Print(err)
-		}
-	}
 	g.st, g.path, g.edited, g.err = st, path, false, nil
 	g.ed.reset(st)
 	g.gen++
@@ -240,10 +231,10 @@ func (v *viewer) saveGrown() error {
 	return nil
 }
 
-// grownMode is the Hair (Simulated) mode: the style and its file; the
+// styleUI is the Hair mode's style: the style and its file; the
 // painting's tools; the regions, and the painted one's name, length and
-// colour; the highlight, and the camera to the head.
-func (v *viewer) grownMode(ui *imui.Context) {
+// colour; the ties.
+func (v *viewer) styleUI(ui *imui.Context) {
 	h := &v.hair
 	g := &h.grown
 	e := &g.ed
@@ -301,7 +292,7 @@ func (v *viewer) grownMode(ui *imui.Context) {
 	}
 	ui.EndFlow()
 	if g.st == nil {
-		ui.TextWrappedColored(ui.Style.Colors.TextDim, "Our own hair, grown from painted regions of the scalp (docs/hairstyles.md). The Hair mode keeps the eyebrows and eyelashes.")
+		ui.TextWrappedColored(ui.Style.Colors.TextDim, "Hair grown from painted regions of the scalp (docs/hairstyles.md).")
 		return
 	}
 	ui.InputText("Save as##grown", &e.saveAs)
@@ -409,16 +400,6 @@ func (v *viewer) grownMode(ui *imui.Context) {
 		v.regionUI(ui, ri)
 	}
 	v.tiesUI(ui)
-
-	ui.Spacing()
-	if ui.Checkbox("Strand highlight##grown", &h.highlight) {
-		h.recolor = true
-	}
-	ui.SetItemTooltip("The highlight across the strands; off to compare")
-	if ui.Button("Frame the head##grown") {
-		v.frameHead()
-	}
-	ui.SetItemTooltip("Turn the camera to the head, close")
 }
 
 // regionUI edits region ri: its name, length and colour.

@@ -23,7 +23,7 @@ Agreed:
 | Authoring | mhviewer's Hair mode: regions of hair painted on the head in the UV view, each with a length and a colour. |
 | Ties | A region, or several, can be gathered by a tie at a set length down their strands: a ponytail. |
 | Not now | Braids, buns, curls, cut or layered lengths, a combing brush. |
-| MakeHuman's hairstyles | Removed once ours work: the proxy styles, the guide grid and chains (`HairRig`, `JobHair`). |
+| MakeHuman's hairstyles | Removed once ours work: the proxy styles, the guide grid and chains (`HairRig`, `JobHair`). Done in stage 5. |
 
 Proposed, to confirm:
 
@@ -213,7 +213,7 @@ the viewer's fallback and the tests to compare.
   then and 59,000 since the hairline was lowered beside the ears,
   deformed, and their ray tracing structure rebuilt); raster,
   within the noise. Growing takes 180 ms for long, 70 ms for short.
-- **The viewer:** the Hair (Simulated) mode and `-hairstyle`
+- **The viewer:** the Hair mode (then Hair (Simulated)) and `-hairstyle`
   (docs/viewer-ui.md): a style chosen from `data/hairstyles`, its
   regions' length and colour edited and saved. The morph worker grows
   it with the body, on the skin shown; an edit makes a new style (the
@@ -369,7 +369,29 @@ simulation alike, so the hair grown is the hair the solver holds:
   order now (by bone, by target name), so the same body skins and
   morphs the same, bit for bit.
 
-## The viewer: authoring in the Hair (Simulated) mode
+### As built: stage 5, cut over
+
+- **The figures testbed** wears ours: the slight woman `long` in blonde,
+  the man `short` in dark brown, and the heavier woman `crop`, a new
+  style: `short`'s region cut to 3 cm at volume 1, in black. She wore
+  MakeHuman's afro01 before; curly hair is not done yet, so `crop`
+  stands in. The cast gives each a melanin, which colours every region
+  of the loaded style and the eyebrows and eyelashes (`-hairstyles`
+  names the directory, by default `data/hairstyles`).
+- **Removed:** `figure.HairRig` and its cloth (hairsim.go), its GPU job
+  `JobHair` and its WGSL, `Spec.Hair`, `Hair.Curly` (the afro's shading
+  without a highlight), `mh.Hair`, and the ten vendored styles
+  (`third_party/makehuman/data/hair`, 14 MB). docs/hair.md is now about
+  the eyebrows and eyelashes, with a note of what was there.
+- **The viewer** has one Hair mode: the style's authoring, then the
+  eyebrows and eyelashes and their colour, then the highlight and Frame
+  the head. `-hair` gave way to `-eyebrows` and `-eyelashes`;
+  `-haircolor` colours those. The `simhair` mode name is gone.
+- **Known looks.** Black hair under the testbed's key light reads grey
+  from across the floor: at an albedo of 0.02 the white highlight is
+  most of what is seen, at any volume. To look at.
+
+## The viewer: authoring in the Hair mode
 
 As built (stage 2; docs/viewer-ui.md has the panel):
 
@@ -439,4 +461,4 @@ As built (stage 2; docs/viewer-ui.md has the panel):
 - [x] Authoring
 - [x] Simulated
 - [x] Ties
-- [ ] Cut over
+- [x] Cut over
