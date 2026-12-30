@@ -56,11 +56,11 @@ and steps it; `figurerender` gets one deformer job.
 
 ```json
 {
-  "version": 4,
+  "version": 5,
   "name": "ponytail",
   "crown": [0.71, 0.52],
   "regions": [
-    {"name": "top", "length": 0.35, "melanin": [0.6, 0.2], "scalp": 0.9,
+    {"name": "top", "length": 0.35, "melanin": [0.6, 0.2], "scalp": 0.9, "volume": 0.5,
      "strokes": [{"radius": 0.01, "points": [[0.70, 0.50], [0.72, 0.56]]},
                  {"radius": 0.005, "points": [[0.71, 0.53]], "erase": true}],
      "cuts": [{"height": -0.12, "tilt": 15, "turn": 0}]}
@@ -76,7 +76,9 @@ and steps it; `figurerender` gets one deformer job.
   Mirroring is the editor's: a mirrored stroke is saved as a stroke.
 - `length` is the strand length in meters; `melanin` the colour;
   `scalp` how far the skin under the region takes the hair's colour, 0
-  to 1 (version 3): about 0.9 for a head of hair, 0 for body hair.
+  to 1 (version 3): about 0.9 for a head of hair, 0 for body hair;
+  `volume` how much room the hair takes, 0 to 1 (version 5; below,
+  "As built: volume"): 0.5 for most hair, 0 lying flat.
 - `cuts` trim the region's hair as it hangs at rest where it first
   passes below any of them (version 3). A cut is a plane through the
   point `height` (m) above the head's middle, level at `tilt` 0; `tilt`
@@ -176,8 +178,9 @@ the viewer's fallback and the tests to compare.
   over painted skin, then on and turning down; then settled: 120 damped
   steps under gravity, follow-the-leader, against the skin (its nearest
   vertex's tangent plane). Points lying on the scalp stay put (friction);
-  hanging points of different guides push apart to the guides' spacing,
-  or the hair down the back slides into a rope at the spine.
+  hanging points of different guides pushed apart to the guides'
+  spacing, or the hair down the back slid into a rope at the spine
+  (since replaced by the volume pass: "As built: volume").
 - **Render strands** blend their three nearest guides (inverse square
   distance) with an offset in the blend's frame, clumped in by half at
   the tips, up to 8 mm of random volume, 12% random shortening, and
@@ -265,9 +268,8 @@ the viewer's fallback and the tests to compare.
   draws it on the body drawn (a frame or two behind, from the morph
   worker): `Strands.Shift` moves each guide's points by how far its
   rest points move from the one pose to the other.
-- **Not yet:** guides don't push each other apart while simulated (they
-  did while settling), so hanging hair can thin into a rope; nor do the
-  render strands collide, only their guides.
+- **Not yet:** the render strands don't collide, only their guides.
+  (Guides now keep apart while simulated: "As built: volume".)
 
 ### As built: stage 4, ties
 
@@ -313,6 +315,60 @@ the viewer's fallback and the tests to compare.
   scalp showing in streaks between the cards, where it thins towards the
   point.
 
+### As built: volume
+
+Hair takes room (lib/hairstyle/volume.go), in settling and in the
+simulation alike, so the hair grown is the hair the solver holds:
+
+- **The room.** Each guide stands for the strands of its share of its
+  region's scalp (its roots' share of the region's area), and they take
+  a cross-section of `Volume` × `MaxFill` (0.3) of that share. Strands
+  are 0.6% of the scalp they grow from; loosely lying, crossing, they
+  take some ten times that, and the grid needs more before the hair on
+  the head fills half a cell: `MaxFill` was set by eye.
+- **The grid.** Each step the guides' points spread their room
+  (cross-section × segment) into a grid of 1.5 cm nodes round the hair,
+  trilinearly. A node's fill is its hair's room over a cell's, plus what
+  of it is inside the body (from the signed distance to the nearest
+  collider, through a cell: the ragdoll's capsules, the head's spheres,
+  the floor; while growing, the skin). Its overflow is the fill past 1;
+  a node with no hair has none, so only those with hair ask the body,
+  and the colliders are bucketed 3 cm a side to answer.
+- **The push.** Each point, not a root's nor within 2 points of its
+  tie's, is pushed down the overflow's gradient (the nodes' central
+  differences, blended at the point): 0.5 of a cell per unit of overflow
+  across a cell, at most 0.2 of a cell a step. Only overflow pushes, so
+  hair is never drawn together; against the head the body's side is
+  full, so crowded hair is pushed outwards. The push moves a point (a
+  share each substep) and gives it no speed, and it takes away the
+  point's speed against the push, as a collider does: without that,
+  gravity's speed gathered past the bounded push and the hair on top
+  lay flat on the head. It only takes energy out: held calm, the hair
+  is still within a second.
+- **Settling** pushes the same way each of its steps, in place of
+  pushing hanging guides apart; a lying point pushed off the skin falls
+  again until the push holds it.
+- **Looks.** On the sphere head (`TestVolume`) the hair on top lies on
+  average 3.2 mm off the head at volume 0, 5.1 mm at 0.5 and 9.3 mm at
+  1 (its outermost tenth 4.6, 8.7 and 17 mm). On the long style the
+  hair over the ears and down the back fills out, and the ledge at the
+  nape goes; at 0 the hair, taking no room, falls into strings. A
+  ponytail's tail fans out below its tie. Short hair barely changes:
+  5 cm of it doesn't gather enough to overflow (fuller short hair wants
+  lift at the roots, which this doesn't make).
+- **Hung upside down** (`TestStyleHang`), a strand may fold over onto
+  the hair hanging below it and lie there: every tip still falls past
+  the crown, and all but one of 136 at least 5 cm past it (the test
+  allows 2%).
+- **Cost:** about 1 ms more a step for the long style on the default
+  woman (1.9 ms to 2.9 ms, 2,300 points): building the grid and asking
+  the body, then the pushes.
+- **Determinism.** The hang test's result varied from run to run, in
+  the last bits of the body: `makehuman` added a vertex's bone weights,
+  and a body's morph targets, in Go's map order. They are summed in
+  order now (by bone, by target name), so the same body skins and
+  morphs the same, bit for bit.
+
 ## The viewer: authoring in the Hair (Simulated) mode
 
 As built (stage 2; docs/viewer-ui.md has the panel):
@@ -335,7 +391,7 @@ As built (stage 2; docs/viewer-ui.md has the panel):
   (hidden regions are left out of the style grown and tinted, to see
   under them; the viewer's, not the file's); Add region (with the
   painted one's length, colour and tint) and Remove region; the painted
-  region's name, length, colour, scalp tint and cuts (each with its
+  region's name, length, colour, scalp tint, volume and cuts (each with its
   height, tilt and turn; Add cut and Remove); the ties, a button to
   choose each, Add tie (the painted region's, low on the back of the
   head, and the Tie tool to place it) and Remove tie, and the chosen

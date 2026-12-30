@@ -1,6 +1,7 @@
 package hairstyle
 
 import (
+	"fmt"
 	"math"
 	"testing"
 
@@ -75,21 +76,28 @@ func TestSim(t *testing.T) {
 	t.Logf("calm: at most %.0f%% of a point's distance down from where it grew; upside down, %d of %d tips fallen", 100*far, falls, len(g.Guides))
 }
 
-// BenchmarkSim is a step of 40 cm hair on the sphere head.
+// BenchmarkSim is a step of 40 cm hair on the sphere head, with no
+// volume and with the style files' (volume.go's pass).
 func BenchmarkSim(b *testing.B) {
 	c, r := mh.V3{0, 1.6, 0}, 0.09
-	g, err := Grow(capStyle(0.4), sphere(c, r, 40))
-	if err != nil {
-		b.Fatal(err)
-	}
-	s := NewSim(g, g.Rest)
-	col := Colliders{Capsules: []Capsule{{A: c, B: c, R: r}}}
-	for range 60 {
-		s.Step(1.0/60, col)
-	}
-	b.ReportMetric(float64(len(s.X)), "points")
-	for b.Loop() {
-		s.Step(1.0/60, col)
+	for _, v := range []float64{0, 0.5} {
+		b.Run(fmt.Sprintf("volume%g", v), func(b *testing.B) {
+			st := capStyle(0.4)
+			st.Regions[0].Volume = v
+			g, err := Grow(st, sphere(c, r, 40))
+			if err != nil {
+				b.Fatal(err)
+			}
+			s := NewSim(g, g.Rest)
+			col := Colliders{Capsules: []Capsule{{A: c, B: c, R: r}}}
+			for range 60 {
+				s.Step(1.0/60, col)
+			}
+			b.ReportMetric(float64(len(s.X)), "points")
+			for b.Loop() {
+				s.Step(1.0/60, col)
+			}
+		})
 	}
 }
 

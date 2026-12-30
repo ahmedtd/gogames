@@ -2,7 +2,9 @@ package makehuman
 
 import (
 	"fmt"
+	"maps"
 	"path/filepath"
+	"slices"
 	"sync"
 )
 
@@ -72,10 +74,13 @@ func (m *Model) Target(rel string) (*Target, error) {
 	return t, nil
 }
 
-// Morph returns the base vertices with the weighted targets added.
+// Morph returns the base vertices with the weighted targets added, in
+// the targets' order by name: the same weights morph the same, bit for
+// bit.
 func (m *Model) Morph(weights map[string]float64) ([]V3, error) {
 	v := append([]V3(nil), m.Base.Verts...)
-	for rel, w := range weights {
+	for _, rel := range slices.Sorted(maps.Keys(weights)) {
+		w := weights[rel]
 		t, err := m.Target(rel)
 		if err != nil {
 			return nil, err

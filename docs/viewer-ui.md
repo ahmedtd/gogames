@@ -94,7 +94,8 @@ status line under them, and the mode's content below, scrolling.
   shaded, to see under them; not saved), Add region and Remove region;
   and the painted region's name, length, colour (the swatches, or
   eumelanin and pheomelanin), scalp tint (how far the skin under it
-  takes the hair's colour: 0 for body hair) and cuts (planes the hair is
+  takes the hair's colour: 0 for body hair), volume (how much room the
+  hair takes: 0 flat, 50% most hair) and cuts (planes the hair is
   cut at as it hangs at rest, each a height under the head's middle, a
   tilt and a turn, drawn about the head in the 3D view); then the ties
   (ponytails), a button to choose each, Add tie (gathering the painted
@@ -145,7 +146,7 @@ a name in `data/hairstyles`, such as `long`, or a file; in place of
 - [x] Hair mode, `-hair` and `-haircolor`.
 - [x] Hair (Simulated) mode and `-hairstyle`: choosing, the regions'
   length and colour, saving; painting in a UV view, the crown, regions
-  added and removed, undo; scalp tint, cuts and ties.
+  added and removed, undo; scalp tint, volume, cuts and ties.
 - [x] Flags and tests: the tree, loading, Worn, Unload and New are
   driven by clicks in `tools/mhviewer` tests.
 

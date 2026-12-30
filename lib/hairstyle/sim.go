@@ -2,6 +2,7 @@ package hairstyle
 
 import (
 	"math"
+	"slices"
 
 	mh "github.com/ahmedtd/gogames/lib/makehuman"
 )
@@ -59,7 +60,24 @@ type Sim struct {
 	// shapeK and driveK are each point's shape and drive fractions a
 	// substep, for this step.
 	shapeK, driveK []float64
+	// The hair's room (volume.go): each point's, whether the pass moves
+	// it, the grid, and this step's push, a share each substep.
+	vol    []float64
+	move   []bool
+	grid   volGrid
+	push   []mh.V3
+	pushed bool
+	planes []Plane
+	// The capsules near each bucket of volBucket nodes a side of the
+	// grid: items[at[b]:at[b+1]], for solidAt.
+	bucketDims [3]int
+	bucketAt   []int32
+	bucketItem []int32
 }
+
+// volBucket is how many of the volume grid's nodes a side of a bucket of
+// capsules spans.
+const volBucket = 2
 
 // simRun is how many points of a guide share a list of the capsules
 // near them, and simMargin how much further than they reach (m) a
@@ -142,8 +160,97 @@ func NewSim(g *Grown, pts []mh.V3) *Sim {
 	for i := range s.MaxDist {
 		s.MaxDist[i] = math.Inf(1)
 	}
+	s.vol, s.move = g.volumes()
+	s.push = make([]mh.V3, n)
+	s.grid.solidAt, s.grid.framed = s.solidAt, s.bucket
 	s.Reset(pts)
 	return s
+}
+
+// bucket lists, for each bucket of the grid's nodes, the capsules within
+// a cell of it.
+func (s *Sim) bucket() {
+	g := &s.grid
+	nb := 1
+	for k := range 3 {
+		s.bucketDims[k] = (g.dims[k] + volBucket - 1) / volBucket
+		nb *= s.bucketDims[k]
+	}
+	s.bucketAt = append(s.bucketAt[:0], make([]int32, nb+1)...)
+	size := volBucket * volCell
+	ranges := func(c *prepCapsule) (lo, hi [3]int, ok bool) {
+		b := c.a.Add(c.ab)
+		reach := c.r - s.Radius + volCell
+		for k := range 3 {
+			lo[k] = max(int(math.Floor((min(c.a[k], b[k])-reach-g.origin[k])/size)), 0)
+			hi[k] = min(int(math.Floor((max(c.a[k], b[k])+reach-g.origin[k])/size)), s.bucketDims[k]-1)
+			if lo[k] > hi[k] {
+				return lo, hi, false
+			}
+		}
+		return lo, hi, true
+	}
+	each := func(f func(b int32, ci int32)) {
+		for ci := range s.prep {
+			lo, hi, ok := ranges(&s.prep[ci])
+			if !ok {
+				continue
+			}
+			for z := lo[2]; z <= hi[2]; z++ {
+				for y := lo[1]; y <= hi[1]; y++ {
+					for x := lo[0]; x <= hi[0]; x++ {
+						f(int32((z*s.bucketDims[1]+y)*s.bucketDims[0]+x), int32(ci))
+					}
+				}
+			}
+		}
+	}
+	each(func(b, _ int32) { s.bucketAt[b+1]++ })
+	for b := range nb {
+		s.bucketAt[b+1] += s.bucketAt[b]
+	}
+	s.bucketItem = append(s.bucketItem[:0], make([]int32, s.bucketAt[nb])...)
+	fill := slices.Clone(s.bucketAt[:nb])
+	each(func(b, ci int32) { s.bucketItem[fill[b]] = ci; fill[b]++ })
+}
+
+// solidAt is the signed distance from p, a node of the grid, to the
+// nearest collider of this substep's (negative inside), or +Inf past a
+// cell of them all.
+func (s *Sim) solidAt(p mh.V3) float64 {
+	d := math.Inf(1)
+	g := &s.grid
+	var b [3]int
+	for k := range 3 {
+		b[k] = min(max(int((p[k]-g.origin[k])/(volBucket*volCell)), 0), s.bucketDims[k]-1)
+	}
+	bi := (b[2]*s.bucketDims[1]+b[1])*s.bucketDims[0] + b[0]
+	for _, ci := range s.bucketItem[s.bucketAt[bi]:s.bucketAt[bi+1]] {
+		c := &s.prep[ci]
+		t := 0.0
+		if c.l2 > 0 {
+			t = min(max(p.Sub(c.a).Dot(c.ab)/c.l2, 0), 1)
+		}
+		d = min(d, p.Sub(c.a.Add(c.ab.Scale(t))).Len()-(c.r-s.Radius))
+	}
+	for _, pl := range s.planes {
+		d = min(d, pl.N.Dot(p)-pl.D)
+	}
+	return d
+}
+
+// volume finds this step's push for each point the volume pass moves,
+// from where the points are: out of crowded hair, and off the body.
+func (s *Sim) volume() {
+	s.grid.build(s.X, s.vol)
+	s.pushed = false
+	for i, p := range s.X {
+		s.push[i] = mh.V3{}
+		if s.move[i] {
+			s.push[i] = s.grid.push(p)
+			s.pushed = s.pushed || s.push[i] != (mh.V3{})
+		}
+	}
 }
 
 // Reset puts the points at pts, still, and takes them as the targets.
@@ -210,7 +317,7 @@ func (s *Sim) Step(dt float64, col Colliders) {
 			}
 			sub.Capsules[i] = c
 		}
-		s.substep(h, tgt, tgtTies, sub)
+		s.substep(h, tgt, tgtTies, sub, k == 0, 1/float64(n))
 	}
 	copy(s.lastTarget, s.Target)
 	for i := range s.Ties {
@@ -219,7 +326,9 @@ func (s *Sim) Step(dt float64, col Colliders) {
 	s.lastCol = Colliders{Capsules: append(s.lastCol.Capsules[:0], col.Capsules...)}
 }
 
-func (s *Sim) substep(h float64, tgt, tgtTies []mh.V3, col Colliders) {
+// substep advances the hair h seconds; the first of a step finds the
+// step's volume push, and each moves the points share of it.
+func (s *Sim) substep(h float64, tgt, tgtTies []mh.V3, col Colliders, first bool, share float64) {
 	keep := math.Max(0, 1-s.Damping*h)
 	s.prep = s.prep[:0]
 	for _, c := range col.Capsules {
@@ -227,6 +336,10 @@ func (s *Sim) substep(h float64, tgt, tgtTies []mh.V3, col Colliders) {
 		r := c.R + s.Radius
 		reach := ab.Len()/2 + r
 		s.prep = append(s.prep, prepCapsule{a: c.A, ab: ab, l2: ab.Dot(ab), r: r, mid: c.A.Add(ab.Scale(0.5)), reach2: reach * reach})
+	}
+	s.planes = col.Planes
+	if first {
+		s.volume()
 	}
 	g := s.G
 	for _, gd := range g.Guides {
@@ -242,6 +355,9 @@ func (s *Sim) substep(h float64, tgt, tgtTies []mh.V3, col Colliders) {
 			i := f + j
 			s.V[i] = s.V[i].Scale(keep).Add(s.Gravity.Scale(h))
 			s.p[i] = s.X[i].Add(s.V[i].Scale(h))
+			if s.pushed {
+				s.p[i] = s.p[i].Add(s.push[i].Scale(share))
+			}
 		}
 		for j := 2; j < gd.N; j++ {
 			i := f + j
@@ -276,6 +392,11 @@ func (s *Sim) substep(h float64, tgt, tgtTies []mh.V3, col Colliders) {
 		for j := 2; j < gd.N; j++ {
 			i := f + j
 			v := s.p[i].Sub(s.X[i]).Scale(1 / h)
+			if s.pushed {
+				// The push moves the point, at no speed, and stops it
+				// moving against it.
+				v = unpushed(v.Sub(s.push[i].Scale(share/h)), s.push[i])
+			}
 			if j+1 < gd.N {
 				v = v.Sub(s.corr[i+1].Scale(simFTLDamp / h))
 			}

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 )
 
@@ -117,6 +118,11 @@ func LoadSkeleton(dataDir string, nverts int) (*Skeleton, error) {
 			}
 			s.Weights[v] = append(s.Weights[v], Influence{Bone: int32(bi), Weight: p[1]})
 		}
+	}
+	// The file's bones come from a map, in no order: sorted, the same
+	// body skins the same, bit for bit.
+	for _, ws := range s.Weights {
+		slices.SortFunc(ws, func(a, b Influence) int { return int(a.Bone) - int(b.Bone) })
 	}
 	for v, ws := range s.Weights {
 		var sum float64

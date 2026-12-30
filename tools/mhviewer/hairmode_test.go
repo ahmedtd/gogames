@@ -190,7 +190,7 @@ func TestHairPaint(t *testing.T) {
 
 	// Regions: added, painted, hidden, removed.
 	v.addRegion()
-	if len(g.st.Regions) != 2 || e.region != 1 || g.st.Regions[1].Name != "region 2" || g.st.Regions[1].Length != 0.32 || g.st.Regions[1].Scalp != 0.9 {
+	if len(g.st.Regions) != 2 || e.region != 1 || g.st.Regions[1].Name != "region 2" || g.st.Regions[1].Length != 0.32 || g.st.Regions[1].Scalp != 0.9 || g.st.Regions[1].Volume != 0.5 {
 		t.Fatalf("added: %+v, painting %d", g.st.Regions, e.region)
 	}
 	e.tool = hairPaint

@@ -468,6 +468,13 @@ func (v *viewer) regionUI(ui *imui.Context, ri int) {
 		edit("scalp", func(r *hairstyle.Region) { r.Scalp = tint / 100 })
 	}
 	ui.SetItemTooltip("How far the skin under the region takes the hair's colour: about 90% for a head of hair, so no scalp shows between the strands; 0 for body hair")
+	vol := 100 * r.Volume
+	if ui.Slider(fmt.Sprintf("Volume##grown%d", ri), &vol, 0, 100, imui.SliderOpts{
+		Default: 50, Reset: 50, Format: func(x float64) string { return fmt.Sprintf("%.0f%%", x) }, Bright: vol != 0,
+	}) {
+		edit("volume", func(r *hairstyle.Region) { r.Volume = vol / 100 })
+	}
+	ui.SetItemTooltip("How much room the hair takes: crowded hair is pushed apart and off the head. 0 lies flat (and through other hair), 50% for most hair, 100% big")
 
 	ui.SeparatorText("Cuts")
 	ui.TextWrappedColored(ui.Style.Colors.TextDim, "The region's hair is cut, as it hangs at rest, where it first passes below a plane (drawn by the head).")

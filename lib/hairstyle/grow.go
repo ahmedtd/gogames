@@ -48,6 +48,9 @@ type Guide struct {
 	// Tie is the tie gathering the guide (Grown.Ties), or -1; TieAt its
 	// point that passes through the tie's ring.
 	Tie, TieAt int
+	// Area is the guide's strands' cross-section, loosely packed (m²):
+	// the room they take (volume.go). 0 takes none.
+	Area float64
 }
 
 // GrownTie is a tie as grown: its ring's middle at rest, moving with the
@@ -100,9 +103,9 @@ const (
 	MaxSeg = 0.025
 	// Lift is how far off the skin hair lies.
 	Lift = 0.003
-	// Volume is how far off the scalp a render strand may rise, at
+	// Rise is how far off the scalp a render strand may rise, at
 	// random, over its first segment: the cards lie in layers.
-	Volume = 0.008
+	Rise = 0.008
 	// CardWidth is a card's width.
 	CardWidth = 0.01
 )
@@ -204,8 +207,10 @@ func Grow(s *Style, b *Body) (*Grown, error) {
 		nseg := max(minSegs, int(math.Ceil(reg.Length/MaxSeg)))
 		seg := reg.Length / float64(nseg)
 		ti := s.TieOf(ri)
+		// Each guide's share of the region's scalp, by its roots'.
+		area := reg.Volume * MaxFill * float64(len(roots)) * RenderSpacing * RenderSpacing / float64(len(groots))
 		for _, rt := range groots {
-			gd := Guide{Region: ri, First: len(g.Rest), N: nseg + 1, Seg: seg, Root: rt.a, Tie: -1}
+			gd := Guide{Region: ri, First: len(g.Rest), N: nseg + 1, Seg: seg, Root: rt.a, Tie: -1, Area: area}
 			if ti < 0 {
 				g.Rest = append(g.Rest, sk.layout(rt, crown, seg, nseg)...)
 			} else {
@@ -306,7 +311,7 @@ func Grow(s *Style, b *Body) (*Grown, error) {
 		d := lifted.Sub(c0)
 		oa, on := d.Dot(across0), d.Dot(out0)
 		flip := rng.IntN(2) == 1
-		volume := Volume * rng.Float64()
+		volume := Rise * rng.Float64()
 		// A tied strand is gathered in to its ring at its guides' tied
 		// point, and stays in the bundle past it.
 		uTie, kTie := 0.0, 1.0
@@ -996,8 +1001,9 @@ func Reach(x []mh.V3, k int, seg float64, c mh.V3, radius float64) {
 }
 
 // settle lets the guides hang under gravity from their rooted first two
-// points, against the skin, damped to rest. Hair lying on the skin stays
-// where it was laid, as friction holds it: only what hangs off falls.
+// points, against the skin, damped to rest, taking their room (volume.go).
+// Hair lying on the skin stays where it was laid, as friction holds it:
+// only what hangs off falls, or what crowded hair pushes off.
 func (s *skin) settle(g *Grown) {
 	prev := slices.Clone(g.Rest)
 	x := g.Rest
@@ -1010,6 +1016,14 @@ func (s *skin) settle(g *Grown) {
 		}
 	}
 	fall := mh.V3{0, -gravity * settleDT * settleDT, 0}
+	vg := volGrid{solidAt: func(p mh.V3) float64 {
+		v := s.nearest(p)
+		if v < 0 {
+			return math.Inf(1)
+		}
+		return p.Sub(s.b.Verts[v]).Dot(s.normals[v])
+	}}
+	vol, move := g.volumes()
 	for range settleSteps {
 		for _, gd := range g.Guides {
 			for j := 2; j < gd.N; j++ {
@@ -1039,7 +1053,19 @@ func (s *skin) settle(g *Grown) {
 				}
 			}
 		}
-		repel(g, x, lying)
+		// The hair's room: pushed out of crowded hair, its speed kept.
+		vg.build(x, vol)
+		for i := range x {
+			if !move[i] {
+				continue
+			}
+			if d := vg.push(x[i]); d != (mh.V3{}) {
+				v := unpushed(x[i].Sub(prev[i]), d)
+				x[i] = x[i].Add(d)
+				prev[i] = x[i].Sub(v)
+				lying[i] = lying[i] && s.touching(x[i])
+			}
+		}
 	}
 	// The skin push may stretch a segment a little: lengths last (and a
 	// tied guide through its ring).
@@ -1052,59 +1078,6 @@ func (s *skin) settle(g *Grown) {
 		for j := 2; j < gd.N; j++ {
 			i := gd.First + j
 			x[i] = x[i-1].Add(unitOr(x[i].Sub(x[i-1]), mh.V3{0, -1, 0}).Scale(gd.Seg))
-		}
-	}
-}
-
-// repel keeps the hanging parts of guides apart, as the hair between
-// them would: points of different guides nearer than GuideSpacing are
-// pushed apart, each half the way. Without it, hair hanging down the
-// back all slides into its middle. Guides gathered by the same tie are
-// left together: their ring holds them closer than that.
-func repel(g *Grown, x []mh.V3, lying []bool) {
-	type key [3]int32
-	cell := func(p mh.V3) key {
-		return key{int32(math.Floor(p[0] / GuideSpacing)), int32(math.Floor(p[1] / GuideSpacing)), int32(math.Floor(p[2] / GuideSpacing))}
-	}
-	owner := make([]int32, len(x))
-	cells := map[key][]int32{}
-	for gi, gd := range g.Guides {
-		for j := 2; j < gd.N; j++ {
-			i := gd.First + j
-			owner[i] = int32(gi)
-			if !lying[i] {
-				k := cell(x[i])
-				cells[k] = append(cells[k], int32(i))
-			}
-		}
-	}
-	// In index order, each pair once (b after a), so the same style grows
-	// the same hair.
-	for gi, gd := range g.Guides {
-		for j := 2; j < gd.N; j++ {
-			a := int32(gd.First + j)
-			if lying[a] {
-				continue
-			}
-			k := cell(x[a])
-			for dx := int32(-1); dx <= 1; dx++ {
-				for dy := int32(-1); dy <= 1; dy++ {
-					for dz := int32(-1); dz <= 1; dz++ {
-						for _, b := range cells[key{k[0] + dx, k[1] + dy, k[2] + dz}] {
-							if b <= a || owner[b] == int32(gi) || gd.Tie >= 0 && g.Guides[owner[b]].Tie == gd.Tie {
-								continue
-							}
-							d := x[b].Sub(x[a])
-							l := d.Len()
-							if l >= GuideSpacing || l < 1e-9 {
-								continue
-							}
-							push := d.Scale(0.25 * (GuideSpacing - l) / l)
-							x[a], x[b] = x[a].Sub(push), x[b].Add(push)
-						}
-					}
-				}
-			}
 		}
 	}
 }

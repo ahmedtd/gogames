@@ -21,7 +21,7 @@ import (
 )
 
 // Version is the style file's format version.
-const Version = 4
+const Version = 5
 
 // Style is a hairstyle: painted regions of hair, and the crown they grow
 // away from.
@@ -69,6 +69,11 @@ type Region struct {
 	// between the cards is the hair's; 0 for body hair, over skin that
 	// shows as it is.
 	Scalp float64 `json:"scalp"`
+	// Volume is how much room the region's hair takes, 0 to 1 (version
+	// 5): 0 lies flat and through other hair; 1 is big hair, its strands
+	// taking MaxFill of their scalp's area across (docs/hairstyles.md,
+	// volume).
+	Volume float64 `json:"volume"`
 	// Strokes paint the region, in the skin's UV layout, in order: an
 	// erase stroke takes away what the strokes before it painted.
 	Strokes []Stroke `json:"strokes"`
@@ -137,6 +142,9 @@ func (s *Style) Validate() error {
 		}
 		if !finite(r.Scalp) || r.Scalp < 0 || r.Scalp > 1 {
 			errs = append(errs, fmt.Errorf("region %d (%s): scalp %v, want 0 to 1", ri, r.Name, r.Scalp))
+		}
+		if !finite(r.Volume) || r.Volume < 0 || r.Volume > 1 {
+			errs = append(errs, fmt.Errorf("region %d (%s): volume %v, want 0 to 1", ri, r.Name, r.Volume))
 		}
 		for _, c := range r.Cuts {
 			if !finite(c.Height) || math.Abs(c.Height) > 1 || !finite(c.Tilt) || math.Abs(c.Tilt) > MaxTilt || !finite(c.Turn) {

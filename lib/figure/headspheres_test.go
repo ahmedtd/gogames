@@ -157,15 +157,26 @@ func TestStyleHang(t *testing.T) {
 	_, _, inside = run(still(upside))
 	topY := flip.Apply(top)[1]
 	var tips, lowest float64 = math.Inf(-1), math.Inf(1)
+	short := 0
 	for _, gd := range s.G.Guides {
-		tips = max(tips, s.Sim.X[gd.First+gd.N-1][1])
+		y := s.Sim.X[gd.First+gd.N-1][1]
+		tips = max(tips, y)
+		if y > topY-0.05 {
+			short++
+		}
 	}
 	for _, p := range s.Sim.X {
 		lowest = min(lowest, p[1])
 	}
-	t.Logf("upside down: crown %.3f, highest tip %.3f, lowest point %.3f; %.4f m into the head", topY, tips, lowest, inside)
-	if tips > topY-0.05 {
-		t.Errorf("upside down: a tip at %.3f, not 5 cm past the crown at %.3f", tips, topY)
+	t.Logf("upside down: crown %.3f, highest tip %.3f (%d of %d not 5 cm past it), lowest point %.3f; %.4f m into the head", topY, tips, short, len(s.G.Guides), lowest, inside)
+	// Every tip falls past the crown, and all but a few 5 cm past it:
+	// with volume, a strand may fold over onto the hair hanging below
+	// it, and lie there.
+	if tips > topY {
+		t.Errorf("upside down: a tip at %.3f, above the crown at %.3f", tips, topY)
+	}
+	if short > len(s.G.Guides)/50 {
+		t.Errorf("upside down: %d of %d tips not 5 cm past the crown at %.3f", short, len(s.G.Guides), topY)
 	}
 	if lowest > topY-0.15 {
 		t.Errorf("upside down: the lowest point at %.3f, not 15 cm past the crown at %.3f", lowest, topY)

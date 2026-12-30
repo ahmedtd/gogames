@@ -203,9 +203,9 @@ func (v *viewer) editRegions(key string, f func(rs []hairstyle.Region) []hairsty
 // paints it.
 func (v *viewer) addRegion() {
 	e := &v.hair.grown.ed
-	r := hairstyle.Region{Length: 0.2, Melanin: [2]float64{2.4, 0}, Scalp: 0.9}
+	r := hairstyle.Region{Length: 0.2, Melanin: [2]float64{2.4, 0}, Scalp: 0.9, Volume: 0.5}
 	if rs := v.hair.grown.st.Regions; e.region < len(rs) {
-		r.Length, r.Melanin, r.Scalp = rs[e.region].Length, rs[e.region].Melanin, rs[e.region].Scalp
+		r.Length, r.Melanin, r.Scalp, r.Volume = rs[e.region].Length, rs[e.region].Melanin, rs[e.region].Scalp, rs[e.region].Volume
 	}
 	names := map[string]bool{}
 	for _, r := range v.hair.grown.st.Regions {
@@ -241,7 +241,7 @@ func (v *viewer) newGrown() {
 		Version: hairstyle.Version,
 		Name:    "untitled",
 		Crown:   [2]float64{0.72, 0.48},
-		Regions: []hairstyle.Region{{Name: "hair", Length: 0.2, Melanin: [2]float64{2.4, 0}, Scalp: 0.9}},
+		Regions: []hairstyle.Region{{Name: "hair", Length: 0.2, Melanin: [2]float64{2.4, 0}, Scalp: 0.9, Volume: 0.5}},
 	}, "")
 	v.hair.grown.edited = true
 }

@@ -1,5 +1,5 @@
 {
-  "version": 4,
+  "version": 5,
   "name": "short",
   "crown": [
     0.641,
@@ -14,6 +14,7 @@
         0.2
       ],
       "scalp": 0.9,
+      "volume": 0.5,
       "strokes": [
         {
           "radius": 0.006,
