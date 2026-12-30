@@ -4,7 +4,7 @@ import (
 	"math"
 	"slices"
 
-	mh "github.com/ahmedtd/gogames/lib/makehuman"
+	"github.com/ahmedtd/vmath/vec3"
 )
 
 // Part kinds besides material names.
@@ -85,16 +85,16 @@ const liftSmoothing = 4
 
 // Normals returns the normals to Place the parts with on the garment
 // vertices verts: the garment's normals, smoothed.
-func (d *Dressing) Normals(verts []mh.V3) []mh.V3 {
+func (d *Dressing) Normals(verts []vec3.T) []vec3.T {
 	n := d.g.Normals(verts)
-	tmp := make([]mh.V3, len(n))
+	tmp := make([]vec3.T, len(n))
 	for range liftSmoothing {
 		for v := range n {
 			c := n[v]
 			for _, w := range d.adj[v] {
-				c = c.Add(n[w])
+				c = vec3.AddVV(c, n[w])
 			}
-			tmp[v] = c.Normalize()
+			tmp[v] = vec3.Normalize(c)
 		}
 		n, tmp = tmp, n
 	}
@@ -181,50 +181,50 @@ const UVPerMeter = uvPerMeter
 
 // Place returns the part's points on the garment vertices verts, whose
 // normals (Dressing.Normals) are normals.
-func (p *DressPart) Place(verts, normals []mh.V3) []mh.V3 {
-	out := make([]mh.V3, len(p.Points))
+func (p *DressPart) Place(verts, normals []vec3.T) []vec3.T {
+	out := make([]vec3.T, len(p.Points))
 	for i, q := range p.Points {
-		var x, n mh.V3
+		var x, n vec3.T
 		for k, v := range q.V {
 			if w := q.W[k]; w != 0 {
-				x = x.Add(verts[v].Scale(w))
-				n = n.Add(normals[v].Scale(w))
+				x = vec3.AddVV(x, vec3.MulVS(verts[v], w))
+				n = vec3.AddVV(n, vec3.MulVS(normals[v], w))
 			}
 		}
 		for k, v := range q.V2 {
 			if w := q.W2[k]; w != 0 {
-				x = x.Add(verts[v].Scale(w))
-				n = n.Add(normals[v].Scale(w))
+				x = vec3.AddVV(x, vec3.MulVS(verts[v], w))
+				n = vec3.AddVV(n, vec3.MulVS(normals[v], w))
 			}
 		}
 		if q.Frame[0] != q.Frame[1] {
 			// A frame's vertices are spread along a hem: their normals
 			// are steadier than those of the slivers a cut leaves on it,
 			// but tilted where it curves, so the two are averaged.
-			f := normals[q.Frame[0]].Add(normals[q.Frame[1]])
+			f := vec3.AddVV(normals[q.Frame[0]], normals[q.Frame[1]])
 			if q.Mix > 0 {
-				f2 := normals[q.Frame2[0]].Add(normals[q.Frame2[1]])
-				f = f.Scale(1 - q.Mix).Add(f2.Scale(q.Mix))
+				f2 := vec3.AddVV(normals[q.Frame2[0]], normals[q.Frame2[1]])
+				f = vec3.AddVV(vec3.MulVS(f, 1-q.Mix), vec3.MulVS(f2, q.Mix))
 			}
-			n = n.Normalize().Add(f.Normalize())
+			n = vec3.AddVV(vec3.Normalize(n), vec3.Normalize(f))
 		}
-		if l := n.Len(); l > 0 {
-			n = n.Scale(1 / l)
+		if l := n.Norm(); l > 0 {
+			n = vec3.MulVS(n, 1/l)
 		}
-		x = x.Add(n.Scale(q.Lift))
+		x = vec3.AddVV(x, vec3.MulVS(n, q.Lift))
 		if q.Off != [2]float64{} {
-			e1 := verts[q.V[1]].Sub(verts[q.V[0]])
+			e1 := vec3.SubVV(verts[q.V[1]], verts[q.V[0]])
 			if q.Frame[0] != q.Frame[1] {
-				e1 = verts[q.Frame[1]].Sub(verts[q.Frame[0]])
+				e1 = vec3.SubVV(verts[q.Frame[1]], verts[q.Frame[0]])
 			}
-			e1 = e1.Sub(n.Scale(e1.Dot(n))).Normalize()
+			e1 = vec3.Normalize(vec3.SubVV(e1, vec3.MulVS(n, vec3.IProd(e1, n))))
 			if q.Mix > 0 {
-				f := verts[q.Frame2[1]].Sub(verts[q.Frame2[0]])
-				f = f.Sub(n.Scale(f.Dot(n))).Normalize()
-				e1 = e1.Scale(1 - q.Mix).Add(f.Scale(q.Mix)).Normalize()
+				f := vec3.SubVV(verts[q.Frame2[1]], verts[q.Frame2[0]])
+				f = vec3.Normalize(vec3.SubVV(f, vec3.MulVS(n, vec3.IProd(f, n))))
+				e1 = vec3.Normalize(vec3.AddVV(vec3.MulVS(e1, 1-q.Mix), vec3.MulVS(f, q.Mix)))
 			}
-			e2 := n.Cross(e1)
-			x = x.Add(e1.Scale(q.Off[0])).Add(e2.Scale(q.Off[1]))
+			e2 := vec3.CProd(n, e1)
+			x = vec3.AddVV(vec3.AddVV(x, vec3.MulVS(e1, q.Off[0])), vec3.MulVS(e2, q.Off[1]))
 		}
 		out[i] = x
 	}
@@ -377,7 +377,7 @@ type dresser struct {
 	specs []MaterialSpec
 	// rest and restN are the garment's vertices on the unmorphed skin and
 	// their lift normals, for lacings.
-	rest, restN []mh.V3
+	rest, restN []vec3.T
 	// field is the gathers' folds, or nil.
 	field *gatherField
 	// sheet is set for a drape panel's dresser (dressPanel): the
@@ -490,33 +490,33 @@ func (b *dresser) baryIn(ti int, uv [2]float64) [3]float64 {
 // jacobian is the derivative of rest-pose position by UV in the surface
 // triangle under garment triangle ti, and its normal. The surface's
 // triangles are well shaped where a garment's may be slivers.
-func (b *dresser) jacobian(ti int) (pu, pv, n mh.V3) {
+func (b *dresser) jacobian(ti int) (pu, pv, n vec3.T) {
 	return surfaceJacobian(b.g.Surface, b.g.TriSurf[ti])
 }
 
 // surfaceJacobian is the derivative of rest-pose position by UV in
 // surface triangle st, and its normal.
-func surfaceJacobian(s *Surface, st int32) (pu, pv, n mh.V3) {
+func surfaceJacobian(s *Surface, st int32) (pu, pv, n vec3.T) {
 	t, u := s.Tris[st], s.TriUVs[st]
-	e1, e2 := s.Rest[t[1]].Sub(s.Rest[t[0]]), s.Rest[t[2]].Sub(s.Rest[t[0]])
+	e1, e2 := vec3.SubVV(s.Rest[t[1]], s.Rest[t[0]]), vec3.SubVV(s.Rest[t[2]], s.Rest[t[0]])
 	d1 := [2]float64{s.UVs[u[1]][0] - s.UVs[u[0]][0], s.UVs[u[1]][1] - s.UVs[u[0]][1]}
 	d2 := [2]float64{s.UVs[u[2]][0] - s.UVs[u[0]][0], s.UVs[u[2]][1] - s.UVs[u[0]][1]}
 	det := d1[0]*d2[1] - d2[0]*d1[1]
 	if math.Abs(det) < 1e-18 {
 		k := 1 / uvPerMeter
-		return mh.V3{k, 0, 0}, mh.V3{0, k, 0}, mh.V3{0, 0, 1}
+		return vec3.T{k, 0, 0}, vec3.T{0, k, 0}, vec3.T{0, 0, 1}
 	}
-	pu = e1.Scale(d2[1] / det).Sub(e2.Scale(d1[1] / det))
-	pv = e2.Scale(d1[0] / det).Sub(e1.Scale(d2[0] / det))
-	return pu, pv, pu.Cross(pv).Normalize()
+	pu = vec3.SubVV(vec3.MulVS(e1, d2[1]/det), vec3.MulVS(e2, d1[1]/det))
+	pv = vec3.SubVV(vec3.MulVS(e2, d1[0]/det), vec3.MulVS(e1, d2[0]/det))
+	return pu, pv, vec3.Normalize(vec3.CProd(pu, pv))
 }
 
 // uvOffset is the UV step, in garment triangle ti, that moves by o (a
 // rest-pose vector along the surface) on the body.
-func (b *dresser) uvOffset(ti int, o mh.V3) [2]float64 {
+func (b *dresser) uvOffset(ti int, o vec3.T) [2]float64 {
 	pu, pv, _ := b.jacobian(ti)
-	a, c, d := pu.Dot(pu), pu.Dot(pv), pv.Dot(pv)
-	r0, r1 := pu.Dot(o), pv.Dot(o)
+	a, c, d := vec3.IProd(pu, pu), vec3.IProd(pu, pv), vec3.IProd(pv, pv)
+	r0, r1 := vec3.IProd(pu, o), vec3.IProd(pv, o)
 	det := a*d - c*c
 	if det == 0 {
 		return [2]float64{}
@@ -532,7 +532,7 @@ func (b *dresser) metersAlong(uv, duv [2]float64) float64 {
 		return math.Hypot(duv[0], duv[1]) / uvPerMeter
 	}
 	pu, pv, _ := surfaceJacobian(b.g.Surface, int32(st))
-	return pu.Scale(duv[0]).Add(pv.Scale(duv[1])).Len()
+	return vec3.AddVV(vec3.MulVS(pu, duv[0]), vec3.MulVS(pv, duv[1])).Norm()
 }
 
 // place puts a point at uv, found in the garment, or extrapolated from
@@ -567,8 +567,8 @@ func (b *dresser) side(uv, t [2]float64, side float64) (int, [2]float64, bool) {
 		return 0, [2]float64{}, false
 	}
 	pu, pv, n := b.jacobian(ti)
-	along := pu.Scale(t[0]).Add(pv.Scale(t[1]))
-	across := n.Cross(along).Normalize()
+	along := vec3.AddVV(vec3.MulVS(pu, t[0]), vec3.MulVS(pv, t[1]))
+	across := vec3.Normalize(vec3.CProd(n, along))
 	step := b.uvOffset(ti, across)
 	if step[0]*left[0]+step[1]*left[1] < 0 {
 		step = [2]float64{-step[0], -step[1]}

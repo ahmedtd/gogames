@@ -3,7 +3,7 @@ package clothing
 import (
 	"math"
 
-	mh "github.com/ahmedtd/gogames/lib/makehuman"
+	"github.com/ahmedtd/vmath/vec3"
 )
 
 // Trim kinds, also the kinds of the parts Dress draws them as.
@@ -88,10 +88,10 @@ const (
 // cloth there, or else the skin.
 func (b *dresser) clearTrim(pt *Point, uv [2]float64) {
 	x := (&DressPart{Points: []Point{*pt}}).Place(b.rest, b.restN)[0]
-	var ref, n mh.V3
+	var ref, n vec3.T
 	if ti, w, ok := b.locate(uv); ok {
 		ref, n = b.restAt(b.g.Tris[ti], w, [3]int32{}, [3]float64{})
-		ref = ref.Add(n.Scale(b.thickness(ti)))
+		ref = vec3.AddVV(ref, vec3.MulVS(n, b.thickness(ti)))
 	} else {
 		s := b.g.Surface
 		st, bc, ok := s.Locate(uv)
@@ -101,7 +101,7 @@ func (b *dresser) clearTrim(pt *Point, uv [2]float64) {
 		_, _, n = surfaceJacobian(s, int32(st))
 		ref = s.PointAt(s.Rest, st, bc)
 	}
-	if c := x.Sub(ref).Dot(n); c < trimLift {
+	if c := vec3.IProd(vec3.SubVV(x, ref), n); c < trimLift {
 		pt.Lift += trimLift - c
 	}
 }

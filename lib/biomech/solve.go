@@ -42,6 +42,8 @@ import (
 
 	"github.com/ahmedtd/gogames/lib/anim"
 	mh "github.com/ahmedtd/gogames/lib/makehuman"
+	"github.com/ahmedtd/vmath/mat33"
+	"github.com/ahmedtd/vmath/vec3"
 )
 
 // The solve's weights and units: a residual of 1 costs as much as a
@@ -250,7 +252,7 @@ func (l *layout) D() int { return len(l.dofs) }
 
 // apply sets the correction x on pose and the place: the root's
 // orientation (in pose) and offset, each joint's chain's angles.
-func (l *layout) apply(pose mh.Pose, root anim.Root, x []float64) mh.V3 {
+func (l *layout) apply(pose mh.Pose, root anim.Root, x []float64) vec3.T {
 	lim := l.m.lim
 	root.Pos[0] += x[0]
 	root.Pos[1] += x[1]
@@ -277,25 +279,25 @@ func (l *layout) apply(pose mh.Pose, root anim.Root, x []float64) mh.V3 {
 			pose[b] = lim[b].Rotation(a+dx[0], bb+dx[1], tw+dx[2])
 		}
 	}
-	return mh.V3(root.Pos)
+	return vec3.T(root.Pos)
 }
 
 // Pose is the solved pose at frame (fractional between frames: the
 // corrections interpolated) and the body's offset, to apply after the
 // bones.
-func (s *Solution) Pose(frame float64) (mh.Pose, mh.V3) {
+func (s *Solution) Pose(frame float64) (mh.Pose, vec3.T) {
 	return s.PoseOn(s.lay.clip, frame)
 }
 
 // PoseOn is Pose with the corrections on another clip's interpolation
 // (of the same skeleton): an edited animation's, until it is solved
 // again.
-func (s *Solution) PoseOn(clip *anim.Clip, frame float64) (mh.Pose, mh.V3) {
+func (s *Solution) PoseOn(clip *anim.Clip, frame float64) (mh.Pose, vec3.T) {
 	l := s.lay
 	pose, root := clip.Sample(frame)
 	n := len(s.Delta)
 	if n == 0 {
-		return pose, mh.V3(root.Pos)
+		return pose, vec3.T(root.Pos)
 	}
 	f0 := math.Floor(frame)
 	u := frame - f0
@@ -319,7 +321,7 @@ type frameBase struct {
 	root anim.Root
 	// local are the base rotations of the layout's bones; angles each
 	// joint's chain's bones' angles (by DOF index's joint, then chain).
-	local  []mh.M3
+	local  []mat33.T
 	angles [][][3]float64
 }
 
@@ -417,9 +419,9 @@ func (p *problem) setup() {
 	p.base = make([]frameBase, p.n)
 	for f := range p.n {
 		pose, root := lay.clip.Sample(float64(f))
-		fb := frameBase{pose: pose, root: root, local: make([]mh.M3, len(lay.bones))}
+		fb := frameBase{pose: pose, root: root, local: make([]mat33.T, len(lay.bones))}
 		for i, b := range lay.bones {
-			fb.local[i] = mh.Identity3()
+			fb.local[i] = mat33.Identity()
 			if r, ok := pose[b]; ok {
 				fb.local[i] = r
 			}
@@ -579,13 +581,13 @@ func (p *problem) beside(f, dir int, g []mh.Affine) []mh.Affine {
 	if !p.loops || p.a.Travel == ([3]float64{}) || (n >= 0 && n < p.n) {
 		return g
 	}
-	t := mh.V3(p.a.Travel)
+	t := vec3.T(p.a.Travel)
 	if n < 0 {
-		t = t.Scale(-1)
+		t = vec3.MulVS(t, -1)
 	}
 	out := make([]mh.Affine, len(g))
 	for i, a := range g {
-		out[i] = mh.Affine{R: a.R, T: a.T.Add(t)}
+		out[i] = mh.Affine{R: a.R, T: vec3.AddVV(a.T, t)}
 	}
 	return out
 }
@@ -608,7 +610,7 @@ func (p *problem) solveFrame(f int, x []float64, g []mh.Affine) {
 	root.Heading += x[3] / deg
 	root.Pitch += x[4] / deg
 	root.Roll += x[5] / deg
-	off := mh.V3{root.Pos[0] + x[0], root.Pos[1] + x[1], root.Pos[2] + x[2]}
+	off := vec3.T{root.Pos[0] + x[0], root.Pos[1] + x[1], root.Pos[2] + x[2]}
 	for i, b := range lay.bones {
 		r := fb.local[i]
 		if b == lay.root {
@@ -635,7 +637,7 @@ func (p *problem) solveFrame(f int, x []float64, g []mh.Affine) {
 	}
 	// The offset, after the bones (now every parent has been used).
 	for _, b := range lay.bones {
-		g[b].T = g[b].T.Add(off)
+		g[b].T = vec3.AddVV(g[b].T, off)
 	}
 }
 
@@ -1202,14 +1204,14 @@ func (p *problem) misses(s *state) []Miss {
 		p.solveFrame(f, zero, gb)
 		ends := []struct {
 			part  int
-			point mh.V3
+			point vec3.T
 		}{
 			{m.HandL, m.Grips[m.HandL]}, {m.HandR, m.Grips[m.HandR]},
 			{m.FootL, soleMiddle(m.Soles[m.FootL])}, {m.FootR, soleMiddle(m.Soles[m.FootR])},
 		}
 		for _, e := range ends {
 			root := m.Parts[e.part].Root
-			d := s.g[f][root].Apply(e.point).Sub(gb[root].Apply(e.point)).Len()
+			d := vec3.SubVV(s.g[f][root].Apply(e.point), gb[root].Apply(e.point)).Norm()
 			ms.Centimetres = max(ms.Centimetres, d*100)
 		}
 		out[ki] = ms
@@ -1217,12 +1219,12 @@ func (p *problem) misses(s *state) []Miss {
 	return out
 }
 
-func soleMiddle(ps []mh.V3) mh.V3 {
-	var c mh.V3
+func soleMiddle(ps []vec3.T) vec3.T {
+	var c vec3.T
 	for _, q := range ps {
-		c = c.Add(q)
+		c = vec3.AddVV(c, q)
 	}
-	return c.Scale(1 / float64(len(ps)))
+	return vec3.MulVS(c, 1/float64(len(ps)))
 }
 
 // FrameLoads are the loads an animation holds at frame.
@@ -1272,22 +1274,22 @@ func ProposeContacts(m *Model, a *anim.Animation, clip *anim.Clip) [4][]bool {
 	}
 	type at struct {
 		down bool
-		pos  mh.V3
+		pos  vec3.T
 	}
 	limbs := m.Limbs()
 	keys := make([][4]at, len(a.Keys))
 	for ki, k := range a.Keys {
 		pose, root := clip.Sample(float64(k.Frame))
-		g := m.Solve(pose, mh.V3(root.Pos))
+		g := m.Solve(pose, vec3.T(root.Pos))
 		for fi, foot := range limbs {
 			low := math.Inf(1)
-			var mid mh.V3
+			var mid vec3.T
 			for _, sp := range m.Soles[foot] {
 				q := g[m.Parts[foot].Root].Apply(sp)
 				low = min(low, q[1])
-				mid = mid.Add(q)
+				mid = vec3.AddVV(mid, q)
 			}
-			keys[ki][fi] = at{down: low-m.Ground <= PlantHeight, pos: mid.Scale(1 / float64(len(m.Soles[foot])))}
+			keys[ki][fi] = at{down: low-m.Ground <= PlantHeight, pos: vec3.MulVS(mid, 1/float64(len(m.Soles[foot])))}
 		}
 	}
 	for fi := range limbs {
@@ -1313,9 +1315,9 @@ func ProposeContacts(m *Model, a *anim.Animation, clip *anim.Clip) [4][]bool {
 			}
 			to := keys[nk][fi].pos
 			if last { // the next round's, gone on by the travel
-				to = to.Add(mh.V3(a.Travel))
+				to = vec3.AddVV(to, vec3.T(a.Travel))
 			}
-			d := to.Sub(keys[ki][fi].pos)
+			d := vec3.SubVV(to, keys[ki][fi].pos)
 			if math.Hypot(d[0], d[2]) > plantDrift {
 				continue
 			}

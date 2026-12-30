@@ -8,6 +8,7 @@ import (
 	mh "github.com/ahmedtd/gogames/lib/makehuman"
 	"github.com/ahmedtd/vmath/mat33"
 	"github.com/ahmedtd/vmath/quat"
+	"github.com/ahmedtd/vmath/vec3"
 )
 
 // Bake is the solution s of animation a, as a bake for the body of the
@@ -18,9 +19,9 @@ func (m *Model) Bake(a *anim.Animation, s *Solution, body map[string]float64) *a
 		b.Body = map[string]float64{}
 	}
 	poses := make([]mh.Pose, s.Frames)
-	places := make([]mh.V3, s.Frames)
+	places := make([]vec3.T, s.Frames)
 	turned := map[int]bool{}
-	id := mh.Identity3()
+	id := mat33.Identity()
 	for f := range s.Frames {
 		poses[f], places[f] = s.Pose(float64(f))
 		for bone, r := range poses[f] {
@@ -40,7 +41,7 @@ func (m *Model) Bake(a *anim.Animation, s *Solution, body map[string]float64) *a
 			if !ok {
 				r = id
 			}
-			fr.Turns[i] = quat.FromMat33(mat33.T(r))
+			fr.Turns[i] = quat.FromMat33(r)
 		}
 		b.Frames = append(b.Frames, fr)
 	}

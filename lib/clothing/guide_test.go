@@ -5,7 +5,7 @@ import (
 	"math"
 	"testing"
 
-	mh "github.com/ahmedtd/gogames/lib/makehuman"
+	"github.com/ahmedtd/vmath/vec3"
 )
 
 func testBones(t *testing.T) *Bones {
@@ -26,7 +26,7 @@ func boneGuide(t *testing.T, b *Bones, name string) Guide {
 	p := b.at(i, 0.5)
 	front, bd := p, math.Inf(1)
 	for _, q := range ss["hm08"].Rest {
-		if d := q.Sub(p); d[2] > 0 && math.Hypot(d[0], d[1]) < 0.01 && d[2] < bd {
+		if d := vec3.SubVV(q, p); d[2] > 0 && math.Hypot(d[0], d[1]) < 0.01 && d[2] < bd {
 			front, bd = q, d[2]
 		}
 	}
@@ -63,7 +63,7 @@ func TestCutPlane(t *testing.T) {
 					}
 					for i, p := range cv.Pts {
 						q := s.PointAt(s.Rest, int(p.Tri), p.Bary)
-						if d := math.Abs(q.Sub(ctr).Dot(n)); d > 1e-9 {
+						if d := math.Abs(vec3.IProd(vec3.SubVV(q, ctr), n)); d > 1e-9 {
 							t.Fatalf("point %d is %g off the plane", i, d)
 						}
 						if uv := s.UVAt(int(p.Tri), p.Bary); dist2(uv, cv.UV[i]) > 1e-12 {
@@ -102,13 +102,13 @@ func TestGuideFollowsBone(t *testing.T) {
 	c0, n0, _ := g.Plane(b)
 	tall := &Bones{Names: b.Names}
 	for i := range b.Names {
-		tall.Heads = append(tall.Heads, b.Heads[i].Scale(1.1))
-		tall.Tails = append(tall.Tails, b.Tails[i].Scale(1.1))
+		tall.Heads = append(tall.Heads, vec3.MulVS(b.Heads[i], 1.1))
+		tall.Tails = append(tall.Tails, vec3.MulVS(b.Tails[i], 1.1))
 	}
 	c1, n1, _ := g.Plane(tall)
 	i := b.Index("wrist.L")
-	want := tall.at(i, g.T).Add(mh.V3(g.Offset))
-	if c1.Sub(want).Len() > 1e-12 || c1.Sub(c0).Len() < 0.05 || n1 != n0 {
+	want := vec3.AddVV(tall.at(i, g.T), vec3.T(g.Offset))
+	if vec3.SubVV(c1, want).Norm() > 1e-12 || vec3.SubVV(c1, c0).Norm() < 0.05 || n1 != n0 {
 		t.Errorf("taller body: centre %v, want %v", c1, want)
 	}
 	m, ok := g.Mirrored(b)
@@ -119,8 +119,8 @@ func TestGuideFollowsBone(t *testing.T) {
 	if math.Abs(cm[0]+c0[0]) > 1e-9 || math.Abs(cm[1]-c0[1]) > 1e-9 || math.Abs(nm[0]+n0[0]) > 1e-9 {
 		t.Errorf("mirror centre %v normal %v, of %v %v", cm, nm, c0, n0)
 	}
-	moved := g.Moved(b, c0.Add(n0.Scale(0.01)), n0)
-	if c, _, _ := moved.Plane(b); c.Sub(c0).Len()-0.01 > 1e-12 {
+	moved := g.Moved(b, vec3.AddVV(c0, vec3.MulVS(n0, 0.01)), n0)
+	if c, _, _ := moved.Plane(b); vec3.SubVV(c, c0).Norm()-0.01 > 1e-12 {
 		t.Errorf("moved 1 cm: %v from %v", c, c0)
 	}
 }

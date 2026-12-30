@@ -32,7 +32,7 @@ const (
 // rest body (its base mesh's vertices), each moving with the head or a
 // neck bone: hair collides with them in place of the ragdoll's head
 // capsule, which stands well off the scalp, so hair lies on the head.
-func HeadSpheres(m *mh.Model, rest []mh.V3) []SoftSphere {
+func HeadSpheres(m *mh.Model, rest []vec3.T) []SoftSphere {
 	sk := m.Skeleton
 	head := sk.Bone("head")
 	if head < 0 {
@@ -53,19 +53,19 @@ func HeadSpheres(m *mh.Model, rest []mh.V3) []SoftSphere {
 		}
 	}
 	n := min(m.BodyVerts, len(sk.Weights), len(rest))
-	normals := make([]mh.V3, n)
+	normals := make([]vec3.T, n)
 	for _, q := range m.BodyQuads {
 		a, b, c, d := rest[q[0]], rest[q[1]], rest[q[2]], rest[q[3]]
-		nn := c.Sub(a).Cross(d.Sub(b))
+		nn := vec3.CProd(vec3.SubVV(c, a), vec3.SubVV(d, b))
 		for _, v := range q {
 			if int(v) < n {
-				normals[v] = normals[v].Add(nn)
+				normals[v] = vec3.AddVV(normals[v], nn)
 			}
 		}
 	}
 	var skin []int32 // the head's and neck's
 	bone := make([]int, n)
-	lo, hi := mh.V3{math.Inf(1), math.Inf(1), math.Inf(1)}, mh.V3{math.Inf(-1), math.Inf(-1), math.Inf(-1)}
+	lo, hi := vec3.T{math.Inf(1), math.Inf(1), math.Inf(1)}, vec3.T{math.Inf(-1), math.Inf(-1), math.Inf(-1)}
 	for v := range n {
 		bone[v] = -1
 		best := 0.0
@@ -95,7 +95,7 @@ func HeadSpheres(m *mh.Model, rest []mh.V3) []SoftSphere {
 		}
 	}
 	// The near vertices by cell, for the nearest.
-	cellOf := func(p mh.V3) [3]int32 {
+	cellOf := func(p vec3.T) [3]int32 {
 		return [3]int32{int32(math.Floor(p[0] / headCell)), int32(math.Floor(p[1] / headCell)), int32(math.Floor(p[2] / headCell))}
 	}
 	cells := map[[3]int32][]int32{}
@@ -103,7 +103,7 @@ func HeadSpheres(m *mh.Model, rest []mh.V3) []SoftSphere {
 		k := cellOf(rest[v])
 		cells[k] = append(cells[k], v)
 	}
-	nearest := func(c mh.V3) (int32, float64) {
+	nearest := func(c vec3.T) (int32, float64) {
 		k := cellOf(c)
 		nv, nd := int32(-1), math.Inf(1)
 		for ring := int32(0); ring < 6; ring++ {
@@ -114,8 +114,8 @@ func HeadSpheres(m *mh.Model, rest []mh.V3) []SoftSphere {
 							continue
 						}
 						for _, v := range cells[[3]int32{k[0] + dx, k[1] + dy, k[2] + dz}] {
-							if d := rest[v].Sub(c); d.Dot(d) < nd {
-								nv, nd = v, d.Dot(d)
+							if d := vec3.SubVV(rest[v], c); vec3.IProd(d, d) < nd {
+								nv, nd = v, vec3.IProd(d, d)
 							}
 						}
 					}
@@ -129,7 +129,7 @@ func HeadSpheres(m *mh.Model, rest []mh.V3) []SoftSphere {
 		return nv, nd
 	}
 	type cand struct {
-		c      mh.V3
+		c      vec3.T
 		r      float64
 		bone   int
 		covers []int32 // indices into skin
@@ -138,10 +138,10 @@ func HeadSpheres(m *mh.Model, rest []mh.V3) []SoftSphere {
 	for x := lo[0]; x <= hi[0]; x += headGrid {
 		for y := lo[1]; y <= hi[1]; y += headGrid {
 			for z := lo[2]; z <= hi[2]; z += headGrid {
-				c := mh.V3{x, y, z}
+				c := vec3.T{x, y, z}
 				nv, nd := nearest(c)
 				// Inside: behind the nearest vertex's surface.
-				if nv < 0 || c.Sub(rest[nv]).Dot(normals[nv]) >= 0 || bone[nv] < 0 {
+				if nv < 0 || vec3.IProd(vec3.SubVV(c, rest[nv]), normals[nv]) >= 0 || bone[nv] < 0 {
 					continue
 				}
 				if r := math.Sqrt(nd); r >= headMinR {
@@ -154,7 +154,7 @@ func HeadSpheres(m *mh.Model, rest []mh.V3) []SoftSphere {
 		cd := &cands[ci]
 		reach := cd.r + headCover
 		for si, v := range skin {
-			if d := rest[v].Sub(cd.c); d.Dot(d) <= reach*reach {
+			if d := vec3.SubVV(rest[v], cd.c); vec3.IProd(d, d) <= reach*reach {
 				cd.covers = append(cd.covers, int32(si))
 			}
 		}
@@ -192,7 +192,7 @@ func HeadSpheres(m *mh.Model, rest []mh.V3) []SoftSphere {
 		for _, si := range cd.covers {
 			covered[si] = true
 		}
-		out = append(out, SoftSphere{Bone: cd.bone, Center: vec3.T(cd.c), Radius: cd.r})
+		out = append(out, SoftSphere{Bone: cd.bone, Center: cd.c, Radius: cd.r})
 		cands = slices.Delete(cands, best, best+1)
 	}
 	return out
@@ -207,16 +207,16 @@ func HairColliders(rd *ragdoll.Ragdoll, soft, head []SoftSphere, xf []mh.Affine,
 		if rd.Parts[i].Name == "head" {
 			continue
 		}
-		col.Capsules = append(col.Capsules, hairstyle.Capsule{A: mh.V3(c.P0), B: mh.V3(c.P1), R: c.Radius})
+		col.Capsules = append(col.Capsules, hairstyle.Capsule{A: c.P0, B: c.P1, R: c.Radius})
 	}
 	for _, sps := range [][]SoftSphere{soft, head} {
 		for _, sp := range sps {
-			p := xf[sp.Bone].Apply(mh.V3(sp.Center))
+			p := xf[sp.Bone].Apply(sp.Center)
 			col.Capsules = append(col.Capsules, hairstyle.Capsule{A: p, B: p, R: sp.Radius})
 		}
 	}
 	for _, pl := range planes {
-		col.Planes = append(col.Planes, hairstyle.Plane{N: mh.V3(pl.Normal), D: pl.Offset})
+		col.Planes = append(col.Planes, hairstyle.Plane{N: pl.Normal, D: pl.Offset})
 	}
 	return col
 }

@@ -32,7 +32,7 @@ type SoftSphere struct {
 // (its base mesh's vertices), by least squares to the skin the bone
 // moves (its weight at least softWeight): that skin is a cap of the
 // tissue's round.
-func SoftSpheres(model *mh.Model, rest []mh.V3) []SoftSphere {
+func SoftSpheres(model *mh.Model, rest []vec3.T) []SoftSphere {
 	s := model.Skeleton
 	var out []SoftSphere
 	for _, t := range []struct {
@@ -47,7 +47,7 @@ func SoftSpheres(model *mh.Model, rest []mh.V3) []SoftSphere {
 		for vi, ws := range s.Weights[:min(len(s.Weights), model.BodyVerts)] {
 			for _, w := range ws {
 				if int(w.Bone) == b && w.Weight >= softWeight {
-					pts = append(pts, vec3.T(rest[vi]))
+					pts = append(pts, rest[vi])
 				}
 			}
 		}
@@ -110,7 +110,7 @@ func FitSphere(pts []vec3.T) (vec3.T, float64, bool) {
 func BodyColliders(rd *ragdoll.Ragdoll, soft []SoftSphere, xf []mh.Affine) []physics.Capsule {
 	caps := rd.Capsules(xf)
 	for _, sp := range soft {
-		p := vec3.T(xf[sp.Bone].Apply(mh.V3(sp.Center)))
+		p := xf[sp.Bone].Apply(sp.Center)
 		caps = append(caps, physics.Capsule{P0: p, P1: p, Radius: sp.Radius})
 	}
 	return caps

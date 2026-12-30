@@ -6,11 +6,13 @@ import (
 	mh "github.com/ahmedtd/gogames/lib/makehuman"
 	"github.com/ahmedtd/gogames/lib/physics"
 	"github.com/ahmedtd/gogames/lib/ragdoll"
+	"github.com/ahmedtd/vmath/mat33"
+	"github.com/ahmedtd/vmath/vec3"
 )
 
 // hairBody is the default body at rest, its joints and skeleton, and its
 // ragdoll and colliders at rest.
-func hairBody(t testing.TB) ([]mh.V3, []mh.V3, *mh.Skeleton, *ragdoll.Ragdoll, []physics.Capsule) {
+func hairBody(t testing.TB) ([]vec3.T, []vec3.T, *mh.Skeleton, *ragdoll.Ragdoll, []physics.Capsule) {
 	a := testAssets(t)
 	rest, err := a.Model.Morph(a.Mods.Targets(mh.Values{}))
 	if err != nil {
@@ -29,7 +31,7 @@ func hairBody(t testing.TB) ([]mh.V3, []mh.V3, *mh.Skeleton, *ragdoll.Ragdoll, [
 func identityPose(n int) []mh.Affine {
 	xf := make([]mh.Affine, n)
 	for i := range xf {
-		xf[i] = mh.Affine{R: mh.Identity3()}
+		xf[i] = mh.Affine{R: mat33.Identity()}
 	}
 	return xf
 }

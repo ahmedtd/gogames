@@ -17,7 +17,7 @@ import (
 	"math"
 	"os"
 
-	mh "github.com/ahmedtd/gogames/lib/makehuman"
+	"github.com/ahmedtd/vmath/vec3"
 )
 
 // Version is the style file's format version.
@@ -99,15 +99,15 @@ const MaxTilt = 80
 
 // Plane is the cut's point and normal (up, into the hair kept) about a
 // head's middle at head; the body faces +z, its left is +x.
-func (c Cut) Plane(head mh.V3) (o, n mh.V3) {
+func (c Cut) Plane(head vec3.T) (o, n vec3.T) {
 	t, r := c.Tilt*math.Pi/180, c.Turn*math.Pi/180
-	return head.Add(mh.V3{0, c.Height, 0}), mh.V3{math.Sin(t) * math.Sin(r), math.Cos(t), math.Sin(t) * math.Cos(r)}
+	return vec3.AddVV(head, vec3.T{0, c.Height, 0}), vec3.T{math.Sin(t) * math.Sin(r), math.Cos(t), math.Sin(t) * math.Cos(r)}
 }
 
 // Above is how far p is above the cut (below it, negative).
-func (c Cut) Above(head, p mh.V3) float64 {
+func (c Cut) Above(head, p vec3.T) float64 {
 	o, n := c.Plane(head)
-	return p.Sub(o).Dot(n)
+	return vec3.IProd(vec3.SubVV(p, o), n)
 }
 
 // Stroke is a painted polyline in UV, Radius wide either side; or, with

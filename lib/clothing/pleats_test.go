@@ -4,7 +4,7 @@ import (
 	"math"
 	"testing"
 
-	mh "github.com/ahmedtd/gogames/lib/makehuman"
+	"github.com/ahmedtd/vmath/vec3"
 )
 
 // Each pleat's profile runs from 0 back to 0 across it, within [0, 1],
@@ -121,7 +121,7 @@ func TestDrapePleats(t *testing.T) {
 		fine := r.FineVerts(rest.X, nil, nil)
 		worst := 0.0
 		for v, g := range m.Grid {
-			worst = max(worst, math.Abs(fine[v].Sub(r.GridPoint(rest.X, g)).Len()-math.Abs(m.Lift[v])))
+			worst = max(worst, math.Abs(vec3.SubVV(fine[v], r.GridPoint(rest.X, g)).Norm()-math.Abs(m.Lift[v])))
 		}
 		if worst > 1e-9 {
 			t.Errorf("%s: a vertex %.3g m from its lift off the cloth", kind, worst)
@@ -154,7 +154,7 @@ func TestDrapePleats(t *testing.T) {
 	rest := dr.RestDrapes(s.Rest, nil)[0]
 	fine := r.FineVerts(rest.X, nil, nil)
 	for _, v := range fine {
-		if !finite(v[0]) || v.Sub(mh.V3{}).Len() > 3 {
+		if !finite(v[0]) || vec3.SubVV(v, vec3.T{}).Norm() > 3 {
 			t.Fatalf("fine vertex at %v", v)
 		}
 	}
@@ -183,7 +183,7 @@ func BenchmarkPleatedFineVerts(b *testing.B) {
 			name = "pleated"
 		}
 		b.Run(name, func(b *testing.B) {
-			var out, n []mh.V3
+			var out, n []vec3.T
 			for b.Loop() {
 				out = r.FineVerts(rest.X, nil, out)
 				n = r.FineNormals(out, n)
@@ -216,11 +216,11 @@ func TestDrapeRestLift(t *testing.T) {
 		r := &dr.Drapes[0]
 		rest := dr.RestDrapes(s.Rest, nil)[0]
 		ds := newDrapeSkin(s, s.Rest)
-		depth := func(fine []mh.V3) (worst float64, inside int) {
+		depth := func(fine []vec3.T) (worst float64, inside int) {
 			worst = math.Inf(1)
 			for _, p := range fine {
 				if q, n, _, _, ok := ds.closest(p, 0.08); ok {
-					d := p.Sub(q).Dot(n)
+					d := vec3.IProd(vec3.SubVV(p, q), n)
 					worst = min(worst, d)
 					if d < 0 {
 						inside++

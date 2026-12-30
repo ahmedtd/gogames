@@ -13,6 +13,8 @@ import (
 
 	"github.com/ahmedtd/gogames/lib/cloth"
 	mh "github.com/ahmedtd/gogames/lib/makehuman"
+	"github.com/ahmedtd/vmath/mat33"
+	"github.com/ahmedtd/vmath/vec3"
 )
 
 const (
@@ -58,8 +60,8 @@ type DrapeHold struct {
 	// steps is how many steps since a start, up to 2: the first gives
 	// the body's place, the second its velocity.
 	steps      int
-	r          mh.M3
-	pos, vel   mh.V3
+	r          mat33.T
+	pos, vel   vec3.T
 	acc, spin  float64
 	turn, jolt float64
 }
@@ -71,25 +73,25 @@ func (h *DrapeHold) Reset() { h.steps = 0 }
 // Step follows the body over dt seconds to where body (the transform of
 // the bone its drapes hang from, such as the pelvis, from the rest pose)
 // puts center (a point on that bone at rest, such as between the hips).
-func (h *DrapeHold) Step(dt float64, body mh.Affine, center mh.V3) {
+func (h *DrapeHold) Step(dt float64, body mh.Affine, center vec3.T) {
 	p := body.Apply(center)
 	if h.steps == 0 || dt <= 0 {
-		h.r, h.pos, h.vel, h.acc, h.spin = body.R, p, mh.V3{}, 0, 0
+		h.r, h.pos, h.vel, h.acc, h.spin = body.R, p, vec3.T{}, 0, 0
 		h.steps = 1
 		h.update(max(dt, 0))
 		return
 	}
 	f := 1 - math.Exp(-dt/holdSmooth)
-	vel := p.Sub(h.pos).Scale(1 / dt)
+	vel := vec3.MulVS(vec3.SubVV(p, h.pos), 1/dt)
 	if h.steps == 1 {
 		// Its velocity, so far unknown, isn't a jolt.
 		h.vel, h.steps = vel, 2
 	}
-	smoothed := h.vel.Add(vel.Sub(h.vel).Scale(f))
-	h.acc = smoothed.Sub(h.vel).Scale(1 / dt).Len()
+	smoothed := vec3.AddVV(h.vel, vec3.MulVS(vec3.SubVV(vel, h.vel), f))
+	h.acc = vec3.MulVS(vec3.SubVV(smoothed, h.vel), 1/dt).Norm()
 	h.vel, h.pos = smoothed, p
 	// The turn since last step: the angle of R R_lastᵀ.
-	d := body.R.Mul(h.r.Transpose())
+	d := mat33.MulMM(body.R, mat33.Transpose(h.r))
 	tr := d[0] + d[4] + d[8]
 	spin := math.Acos(min(1, max(-1, (tr-1)/2))) / dt
 	h.spin += (spin - h.spin) * f
@@ -100,7 +102,7 @@ func (h *DrapeHold) Step(dt float64, body mh.Affine, center mh.V3) {
 // update sets the looseness from the body's state after a step of dt.
 func (h *DrapeHold) update(dt float64) {
 	// The body's up, turned from the rest pose's, against the world's.
-	up := h.r.MulV(mh.V3{0, 1, 0})[1]
+	up := mat33.MulMV(h.r, vec3.T{0, 1, 0})[1]
 	cu, ct := math.Cos(holdUpright*math.Pi/180), math.Cos(holdTurned*math.Pi/180)
 	h.turn = 1 - smooth01((up-ct)/(cu-ct))
 	h.jolt = max(smooth01((h.acc-holdAccel)/(holdAccelFree-holdAccel)),

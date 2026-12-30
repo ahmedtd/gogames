@@ -29,6 +29,8 @@ import (
 	"github.com/ahmedtd/gogames/lib/biomech"
 	"github.com/ahmedtd/gogames/lib/imui"
 	mh "github.com/ahmedtd/gogames/lib/makehuman"
+	"github.com/ahmedtd/vmath/mat33"
+	"github.com/ahmedtd/vmath/vec3"
 	"github.com/gogpu/gogpu/input"
 )
 
@@ -59,7 +61,7 @@ type animState struct {
 	shownFrame    float64
 	shownSol      *biomech.Solution
 	sampled       mh.Pose
-	sampledPlace  mh.V3
+	sampledPlace  vec3.T
 	// undo holds the animation before each edit; editing is set while a
 	// gesture's edits run together into one step.
 	undo, redo []*anim.Animation
@@ -122,8 +124,8 @@ func (v *viewer) openAnimate() {
 // closeAnimate leaves the mode: the pose shown stays, at rest's place.
 func (v *viewer) closeAnimate() {
 	v.anim.playing = false
-	if v.place != (mh.V3{}) {
-		v.place = mh.V3{}
+	if v.place != (vec3.T{}) {
+		v.place = vec3.T{}
 		v.requestMorph()
 	}
 }
@@ -211,13 +213,13 @@ func (v *viewer) stepAnim(dt float64, mouseDown bool) {
 		a.clip = anim.Bind(a.doc, v.model.Skeleton, v.limits)
 	}
 	var pose mh.Pose
-	var place mh.V3
+	var place vec3.T
 	if sol != nil {
 		pose, place = sol.PoseOn(a.clip, a.frame)
 	} else {
 		var root anim.Root
 		pose, root = a.clip.Sample(a.frame)
-		place = mh.V3(root.Pos)
+		place = vec3.T(root.Pos)
 	}
 	a.shownGen, a.shownFrame, a.shownSol = a.gen, a.frame, sol
 	a.sampled, a.sampledPlace = pose, place
@@ -227,7 +229,7 @@ func (v *viewer) stepAnim(dt float64, mouseDown bool) {
 
 // keyPose is the pose and place to key at frame for the groups a key
 // there keys: theirs as keyed, the rest as shown.
-func (v *viewer) keyPose(frame int, groups []string) (mh.Pose, mh.V3) {
+func (v *viewer) keyPose(frame int, groups []string) (mh.Pose, vec3.T) {
 	pose, place := maps2(v.pose), v.place
 	if len(groups) == 0 {
 		return pose, place
@@ -244,7 +246,7 @@ func (v *viewer) keyPose(frame int, groups []string) (mh.Pose, mh.V3) {
 		}
 	}
 	if slices.Contains(groups, anim.GroupRoot) {
-		place = mh.V3(root.Pos)
+		place = vec3.T(root.Pos)
 	}
 	return pose, place
 }
@@ -269,10 +271,10 @@ func (v *viewer) animEdited() {
 		m, ok := v.pose[b]
 		n, ok2 := a.sampled[b]
 		if !ok {
-			m = mh.Identity3()
+			m = mat33.Identity()
 		}
 		if !ok2 {
-			n = mh.Identity3()
+			n = mat33.Identity()
 		}
 		if m != n {
 			add(b)

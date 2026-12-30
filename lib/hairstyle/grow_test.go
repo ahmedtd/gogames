@@ -5,11 +5,12 @@ import (
 	"testing"
 
 	mh "github.com/ahmedtd/gogames/lib/makehuman"
+	"github.com/ahmedtd/vmath/vec3"
 )
 
 // sphere is a head: a sphere of radius r about c, with latitude and
 // longitude as its UVs (u round from behind, v from the bottom up).
-func sphere(c mh.V3, r float64, n int) *Body {
+func sphere(c vec3.T, r float64, n int) *Body {
 	b := &Body{Head: c}
 	for i := 0; i <= n; i++ {
 		v := float64(i) / float64(n)
@@ -17,7 +18,7 @@ func sphere(c mh.V3, r float64, n int) *Body {
 		for j := 0; j <= 2*n; j++ {
 			u := float64(j) / float64(2*n)
 			lon := 2 * math.Pi * u
-			b.Verts = append(b.Verts, c.Add(mh.V3{-math.Cos(lat) * math.Sin(lon), math.Sin(lat), -math.Cos(lat) * math.Cos(lon)}.Scale(r)))
+			b.Verts = append(b.Verts, vec3.AddVV(c, vec3.MulVS(vec3.T{-math.Cos(lat) * math.Sin(lon), math.Sin(lat), -math.Cos(lat) * math.Cos(lon)}, r)))
 			b.UVs = append(b.UVs, [2]float64{u, v})
 		}
 	}
@@ -45,7 +46,7 @@ func capStyle(long float64) *Style {
 }
 
 func TestGrow(t *testing.T) {
-	c, r := mh.V3{0, 1.6, 0}, 0.09
+	c, r := vec3.T{0, 1.6, 0}, 0.09
 	b := sphere(c, r, 40)
 	g, err := Grow(capStyle(0.3), b)
 	if err != nil {
@@ -59,12 +60,12 @@ func TestGrow(t *testing.T) {
 	}
 	for _, gd := range g.Guides {
 		for j := 1; j < gd.N; j++ {
-			if l := g.Rest[gd.First+j].Sub(g.Rest[gd.First+j-1]).Len(); math.Abs(l-gd.Seg) > 1e-9 {
+			if l := vec3.SubVV(g.Rest[gd.First+j], g.Rest[gd.First+j-1]).Norm(); math.Abs(l-gd.Seg) > 1e-9 {
 				t.Fatalf("a segment %v long, want %v", l, gd.Seg)
 			}
 		}
 		for j := range gd.N {
-			if d := g.Rest[gd.First+j].Sub(c).Len(); d < r-1e-3 {
+			if d := vec3.SubVV(g.Rest[gd.First+j], c).Norm(); d < r-1e-3 {
 				t.Fatalf("a guide point %.4f from the middle, inside the sphere of %v", d, r)
 			}
 		}
@@ -81,18 +82,18 @@ func TestGrow(t *testing.T) {
 		if v.UV[1] != 0 || i%2 != 0 {
 			continue
 		}
-		mid := x[i].Add(x[i+1]).Scale(0.5)
-		if d := mid.Sub(c).Len() - r; d < 0 || d > 2*Lift {
+		mid := vec3.MulVS(vec3.AddVV(x[i], x[i+1]), 0.5)
+		if d := vec3.SubVV(mid, c).Norm() - r; d < 0 || d > 2*Lift {
 			t.Fatalf("card root %.4f off the sphere, want about %v", d, Lift)
 		}
-		if w := x[i].Sub(x[i+1]).Len(); math.Abs(w-CardWidth) > 1e-6 {
+		if w := vec3.SubVV(x[i], x[i+1]).Norm(); math.Abs(w-CardWidth) > 1e-6 {
 			t.Fatalf("card root %v wide, want %v", w, CardWidth)
 		}
 	}
 	// Turned and moved with the head, the cards move with it.
-	rot := mh.AxisAngle(mh.V3{1, 0, 0}, 1)
-	xf := mh.Affine{R: rot, T: mh.V3{0.3, 0, 0}}
-	moved := make([]mh.V3, len(g.Rest))
+	rot := mh.AxisAngle(vec3.T{1, 0, 0}, 1)
+	xf := mh.Affine{R: rot, T: vec3.T{0.3, 0, 0}}
+	moved := make([]vec3.T, len(g.Rest))
 	for i, p := range g.Rest {
 		moved[i] = xf.Apply(p)
 	}
@@ -101,7 +102,7 @@ func TestGrow(t *testing.T) {
 	y := g.Place(moved, g.Normals(moved, nil), nil)
 	g.Head = head
 	for i := range x {
-		if d := y[i].Sub(xf.Apply(x[i])).Len(); d > 1e-6 {
+		if d := vec3.SubVV(y[i], xf.Apply(x[i])).Norm(); d > 1e-6 {
 			t.Fatalf("vertex %d %v off where the head took it", i, d)
 		}
 	}
@@ -151,7 +152,7 @@ func TestStrokeOrder(t *testing.T) {
 // TestCut: hair cut by a level plane below the head's middle ends at it,
 // bluntly, guides and cards; tilted, it is longer in front.
 func TestCut(t *testing.T) {
-	c, r := mh.V3{0, 1.6, 0}, 0.09
+	c, r := vec3.T{0, 1.6, 0}, 0.09
 	b := sphere(c, r, 40)
 	s := capStyle(0.3)
 	cut := Cut{Height: -0.12}
@@ -223,7 +224,7 @@ func tieStyle(long, length float64) *Style {
 }
 
 func TestTie(t *testing.T) {
-	c, r := mh.V3{0, 1.6, 0}, 0.09
+	c, r := vec3.T{0, 1.6, 0}, 0.09
 	for _, length := range []float64{0, 0.05} {
 		g, err := Grow(tieStyle(0.45, length), sphere(c, r, 40))
 		if err != nil {
@@ -238,7 +239,7 @@ func TestTie(t *testing.T) {
 			if gd.Tie != 0 || gd.TieAt < 1 || gd.TieAt >= gd.N-1 {
 				t.Fatalf("length %v: a guide tied at point %d of %d (tie %d)", length, gd.TieAt, gd.N, gd.Tie)
 			}
-			worst = max(worst, g.Rest[gd.First+gd.TieAt].Sub(tie.Rest).Len())
+			worst = max(worst, vec3.SubVV(g.Rest[gd.First+gd.TieAt], tie.Rest).Norm())
 			if g.Rest[gd.First+gd.N-1][1] < tie.Rest[1]-0.05 {
 				below++
 			}
@@ -250,7 +251,7 @@ func TestTie(t *testing.T) {
 			t.Errorf("length %v: %d of %d tips hang 5 cm below the ring", length, below, len(g.Guides))
 		}
 		// The ring sits Length below the gather point, off the head.
-		if d := tie.Rest.Sub(c).Len(); d < r {
+		if d := vec3.SubVV(tie.Rest, c).Norm(); d < r {
 			t.Errorf("length %v: the ring %.4f m inside the head", length, r-d)
 		}
 		t.Logf("length %v: ring at %.3f, guides within %.4f m of it, %d of %d tips below", length, tie.Rest, worst, below, len(g.Guides))
@@ -260,7 +261,7 @@ func TestTie(t *testing.T) {
 // TestTieCut cuts a ponytail level below its ring: the tail is cut, and
 // the guides still pass through the ring.
 func TestTieCut(t *testing.T) {
-	c, r := mh.V3{0, 1.6, 0}, 0.09
+	c, r := vec3.T{0, 1.6, 0}, 0.09
 	st := tieStyle(0.45, 0)
 	// 6 cm below the ring, at 1.632; the head is at 1.6.
 	st.Regions[0].Cuts = []Cut{{Height: -0.028}}
@@ -280,7 +281,7 @@ func TestTieCut(t *testing.T) {
 			under++
 			continue
 		}
-		worst = max(worst, g.Rest[gd.First+gd.TieAt].Sub(tie.Rest).Len())
+		worst = max(worst, vec3.SubVV(g.Rest[gd.First+gd.TieAt], tie.Rest).Norm())
 		low = min(low, g.Rest[gd.First+gd.N-1][1])
 	}
 	// Settling again after the cut leaves a few millimetres' slack.

@@ -17,6 +17,7 @@ import (
 	mh "github.com/ahmedtd/gogames/lib/makehuman"
 	"github.com/ahmedtd/gogames/lib/physics"
 	"github.com/ahmedtd/gogames/lib/ragdoll"
+	"github.com/ahmedtd/vmath/mat33"
 	"github.com/ahmedtd/vmath/vec3"
 )
 
@@ -68,9 +69,9 @@ type Figure struct {
 	// proxies' references included), restSkin the skin mesh's vertices
 	// fitted to it, ground the rest body's lowest height and height its
 	// stature.
-	rest, restSkin []mh.V3
+	rest, restSkin []vec3.T
 	ground, height float64
-	joints         []mh.V3
+	joints         []vec3.T
 	limits         mh.Limits
 
 	skin, eyes  *fr.Mesh
@@ -148,7 +149,7 @@ type drape struct {
 	// c is the simulated cloth, or nil for a skin-bound drape.
 	c *cloth.Cloth
 	// x are the particles as drawn; tg their targets.
-	x, tg []mh.V3
+	x, tg []vec3.T
 	// meshes draw the fine mesh, one for each of its materials; parts
 	// the panel's stitches, trims and decorations on it. gpu makes them
 	// from x.
@@ -406,7 +407,7 @@ func (f *Figure) attach(m *fr.Mesh, s *skinned) error {
 func (f *Figure) restPose() []mh.Affine {
 	xf := make([]mh.Affine, len(f.a.Model.Skeleton.Bones))
 	for i := range xf {
-		xf[i] = mh.Affine{R: mh.Identity3()}
+		xf[i] = mh.Affine{R: mat33.Identity()}
 	}
 	return xf
 }
@@ -423,7 +424,7 @@ func (f *Figure) proxyInfluences(p *mh.Proxy) [][]mh.Influence {
 // bake places the part on the garment's rest vertices verts (with
 // normals and influences inf): each point gets its rest place and the
 // blend of the influences of the vertices it is placed on.
-func (p *part) bake(verts, normals []mh.V3, inf [][]mh.Influence, root int) {
+func (p *part) bake(verts, normals []vec3.T, inf [][]mh.Influence, root int) {
 	pos := p.dress.Place(verts, normals)
 	pinf := make([][]mh.Influence, len(pos))
 	for i, q := range p.dress.Points {
@@ -448,7 +449,7 @@ func (p *part) bake(verts, normals []mh.V3, inf [][]mh.Influence, root int) {
 func (f *Figure) Skeleton() *mh.Skeleton { return f.a.Model.Skeleton }
 
 // Joints are the rest pose's joint positions, in the model's frame.
-func (f *Figure) Joints() []mh.V3 { return f.joints }
+func (f *Figure) Joints() []vec3.T { return f.joints }
 
 // Limits are the joints' limits, for posing.
 func (f *Figure) Limits() mh.Limits { return f.limits }
@@ -487,7 +488,7 @@ func (f *Figure) Teleport() { f.jump = true }
 // vertices reach the renderer at Upload.
 func (f *Figure) Step(dt float64, g []mh.Affine, place mh.Affine) {
 	// Into the world: down onto the ground, then to the place.
-	toWorld := mh.Affine{R: mh.Identity3(), T: mh.V3{0, -f.ground, 0}}.Then(place)
+	toWorld := mh.Affine{R: mat33.Identity(), T: vec3.T{0, -f.ground, 0}}.Then(place)
 	xf := make([]mh.Affine, len(g))
 	for i := range g {
 		xf[i] = g[i].Then(toWorld)
@@ -544,7 +545,7 @@ func (f *Figure) stepDrapes(dt float64, xf []mh.Affine) {
 		}
 		c := d.c
 		for k, p := range d.tg {
-			c.Target[k] = vec3.T(p)
+			c.Target[k] = p
 		}
 		d.rig.Normals(c.Target, c.Normal)
 		d.rig.Hold(c, f.hold.Looseness())
@@ -582,10 +583,10 @@ func (f *Figure) stepDrapes(dt float64, xf []mh.Affine) {
 	for _, d := range f.drapes {
 		if d.c != nil {
 			if len(d.x) != len(d.c.X) {
-				d.x = make([]mh.V3, len(d.c.X))
+				d.x = make([]vec3.T, len(d.c.X))
 			}
 			for k, p := range d.c.X {
-				d.x[k] = mh.V3(p)
+				d.x[k] = p
 			}
 		}
 	}

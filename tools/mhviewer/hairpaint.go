@@ -17,7 +17,7 @@ import (
 	fr "github.com/ahmedtd/gogames/lib/figurerender"
 	"github.com/ahmedtd/gogames/lib/hairstyle"
 	"github.com/ahmedtd/gogames/lib/imui"
-	mh "github.com/ahmedtd/gogames/lib/makehuman"
+	"github.com/ahmedtd/vmath/vec3"
 	"github.com/gogpu/gogpu/input"
 )
 
@@ -598,14 +598,16 @@ func (v *viewer) updateCuts() error {
 		xf = v.drapePose()
 	}
 	head := xf[g.strands.HeadBone]
-	place := func(p mh.V3) v3 { return v.renderPos(head.Apply(p)) }
+	place := func(p vec3.T) v3 { return v.renderPos(head.Apply(p)) }
 	var out []byte
 	for _, c := range cuts {
 		o, n := c.Plane(g.strands.G.Head)
 		// Across the plane: u to the side, w front to back.
-		u := mh.V3{0, 0, 1}.Cross(n).Normalize()
-		w := n.Cross(u)
-		at := func(a, b float64) v3 { return place(o.Add(u.Scale(a * cutHalf)).Add(w.Scale(b * cutHalf))) }
+		u := vec3.Normalize(vec3.CProd(vec3.T{0, 0, 1}, n))
+		w := vec3.CProd(n, u)
+		at := func(a, b float64) v3 {
+			return place(vec3.AddVV(vec3.AddVV(o, vec3.MulVS(u, a*cutHalf)), vec3.MulVS(w, b*cutHalf)))
+		}
 		for k := range cutLines + 2 {
 			f := 2*float64(k)/float64(cutLines+1) - 1
 			out = tube(out, at(f, -1), at(f, 1), cutTube)
@@ -617,7 +619,7 @@ func (v *viewer) updateCuts() error {
 		r := ring.Radius + 2*cutTube
 		at := func(k int) v3 {
 			a := 2 * math.Pi * float64(k) / tieSides
-			return place(ring.Rest.Add(mh.V3{r * math.Cos(a), 0, r * math.Sin(a)}))
+			return place(vec3.AddVV(ring.Rest, vec3.T{r * math.Cos(a), 0, r * math.Sin(a)}))
 		}
 		for k := range tieSides {
 			out = tube(out, at(k), at(k+1), 2*cutTube)

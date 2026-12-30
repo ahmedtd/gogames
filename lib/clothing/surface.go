@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	mh "github.com/ahmedtd/gogames/lib/makehuman"
+	"github.com/ahmedtd/vmath/vec3"
 )
 
 // Surface is a skin that garments are fitted to: the hm08 body group, or a
@@ -23,7 +24,7 @@ type Surface struct {
 	Name string
 
 	// Rest holds the vertices fitted to the unmorphed base mesh, in meters.
-	Rest []mh.V3
+	Rest []vec3.T
 
 	// Faces are the skin's polygons, counter-clockwise, and FaceUVs their
 	// UV indices.
@@ -147,7 +148,7 @@ func normalized(ins []mh.Influence) []mh.Influence {
 	return out
 }
 
-func newSurface(name string, rest []mh.V3, faces, faceUVs [][]int32, uvs [][2]float64, infl [][]mh.Influence, p *mh.Proxy) (*Surface, error) {
+func newSurface(name string, rest []vec3.T, faces, faceUVs [][]int32, uvs [][2]float64, infl [][]mh.Influence, p *mh.Proxy) (*Surface, error) {
 	s := &Surface{
 		Name:       name,
 		Rest:       rest,
@@ -346,7 +347,7 @@ func (s *Surface) SeamPartner(a, b int32) (pa, pb int32, ok bool) {
 func (s *Surface) buildMirror() {
 	const cell = 0.01
 	type key [3]int64
-	at := func(p mh.V3) key {
+	at := func(p vec3.T) key {
 		return key{int64(math.Floor(p[0] / cell)), int64(math.Floor(p[1] / cell)), int64(math.Floor(p[2] / cell))}
 	}
 	hash := map[key][]int32{}
@@ -355,14 +356,14 @@ func (s *Surface) buildMirror() {
 	}
 	s.Mirror = make([]int32, len(s.Rest))
 	for i, p := range s.Rest {
-		q := mh.V3{-p[0], p[1], p[2]}
+		q := vec3.T{-p[0], p[1], p[2]}
 		c := at(q)
 		best, bd := int32(-1), mirrorTolerance
 		for dx := int64(-1); dx <= 1; dx++ {
 			for dy := int64(-1); dy <= 1; dy++ {
 				for dz := int64(-1); dz <= 1; dz++ {
 					for _, j := range hash[key{c[0] + dx, c[1] + dy, c[2] + dz}] {
-						if d := s.Rest[j].Sub(q).Len(); d < bd {
+						if d := vec3.SubVV(s.Rest[j], q).Norm(); d < bd {
 							best, bd = j, d
 						}
 					}
@@ -374,7 +375,7 @@ func (s *Surface) buildMirror() {
 }
 
 // Fit places the vertices on base, a morph of the whole base mesh.
-func (s *Surface) Fit(base []mh.V3) []mh.V3 {
+func (s *Surface) Fit(base []vec3.T) []vec3.T {
 	if s.proxy != nil {
 		return s.proxy.Fit(base)
 	}
@@ -400,9 +401,9 @@ func (s *Surface) UVAt(tri int, bary [3]float64) [2]float64 {
 
 // PointAt returns the point at barycentrics bary in triangle tri, for
 // surface vertices verts.
-func (s *Surface) PointAt(verts []mh.V3, tri int, bary [3]float64) mh.V3 {
+func (s *Surface) PointAt(verts []vec3.T, tri int, bary [3]float64) vec3.T {
 	t := s.Tris[tri]
-	return verts[t[0]].Scale(bary[0]).Add(verts[t[1]].Scale(bary[1])).Add(verts[t[2]].Scale(bary[2]))
+	return vec3.AddVV(vec3.AddVV(vec3.MulVS(verts[t[0]], bary[0]), vec3.MulVS(verts[t[1]], bary[1])), vec3.MulVS(verts[t[2]], bary[2]))
 }
 
 // MirrorUV returns the UV point at the reflection across x = 0 of the

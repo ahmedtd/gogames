@@ -12,6 +12,7 @@ import (
 	fr "github.com/ahmedtd/gogames/lib/figurerender"
 	"github.com/ahmedtd/gogames/lib/hairstyle"
 	mh "github.com/ahmedtd/gogames/lib/makehuman"
+	"github.com/ahmedtd/vmath/vec3"
 	"github.com/gogpu/gputypes"
 	"github.com/gogpu/wgpu"
 )
@@ -55,7 +56,7 @@ func garments(names ...string) []string {
 
 // yaw turns about +y by a, then moves to (x, 0, z).
 func yaw(a, x, z float64) mh.Affine {
-	return mh.Affine{R: mh.AxisAngle(mh.V3{0, 1, 0}, a), T: mh.V3{x, 0, z}}
+	return mh.Affine{R: mh.AxisAngle(vec3.T{0, 1, 0}, a), T: vec3.T{x, 0, z}}
 }
 
 // TestFigure places two dressed figures, steps them on their own

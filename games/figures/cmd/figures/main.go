@@ -50,6 +50,7 @@ import (
 	"github.com/ahmedtd/gogames/lib/hairstyle"
 	"github.com/ahmedtd/gogames/lib/humanrig"
 	mh "github.com/ahmedtd/gogames/lib/makehuman"
+	"github.com/ahmedtd/vmath/vec3"
 	"github.com/gogpu/gogpu"
 	"github.com/gogpu/gogpu/gpu/types"
 	"github.com/gogpu/gogpu/input"
@@ -112,7 +113,7 @@ var cast = []struct {
 	x, z                float64
 	heading             float64 // radians about +y; 0 faces +z, the camera
 	move                [2]float64
-	focus               mh.V3
+	focus               vec3.T
 	tint                [4]float32
 }{
 	{
@@ -121,7 +122,7 @@ var cast = []struct {
 		garments: []string{"dirndltop", "pleatedskirt"},
 		hair:     "long", brows: "eyebrow001", lashes: "eyelashes01", melanin: [2]float64{0.3, 0.35}, // blonde
 		x: -1.1, z: -0.5, heading: 0.35,
-		move: [2]float64{-1.6, 2}, focus: mh.V3{-1.2, 1.4, 6},
+		move: [2]float64{-1.6, 2}, focus: vec3.T{-1.2, 1.4, 6},
 		tint: [4]float32{0.95, 0.35, 0.3, 1},
 	},
 	{
@@ -131,7 +132,7 @@ var cast = []struct {
 		garments: []string{"lacedbodice", "skirt"},
 		hair:     "crop", brows: "eyebrow006", lashes: "eyelashes02", melanin: [2]float64{8, 0}, // black
 		x: 1, z: -1, heading: 0,
-		move: [2]float64{-1, -1.2}, focus: mh.V3{0, 1.5, 4},
+		move: [2]float64{-1, -1.2}, focus: vec3.T{0, 1.5, 4},
 		tint: [4]float32{0.95, 0.75, 0.25, 1},
 	},
 	{
@@ -142,7 +143,7 @@ var cast = []struct {
 		garments: []string{"skirt"},
 		hair:     "short", brows: "eyebrow010", lashes: "eyelashes03", melanin: [2]float64{4, 0.2}, // dark brown
 		x: 1.5, z: 1, heading: -0.35,
-		move: [2]float64{1.8, -2}, focus: mh.V3{1.2, 1.3, 4},
+		move: [2]float64{1.8, -2}, focus: vec3.T{1.2, 1.3, 4},
 		tint: [4]float32{0.3, 0.8, 0.85, 1},
 	},
 }
@@ -398,15 +399,15 @@ func (g *game) setup(device *wgpu.Device, queue *wgpu.Queue, format gputypes.Tex
 			}
 		}
 		body := humanrig.Body{Skeleton: f.Skeleton(), Joints: f.Joints(), Ground: f.Ground()}
-		if ac.rig, err = humanrig.New(body, ms, mh.V3{c.x, 0, c.z}, c.heading); err != nil {
+		if ac.rig, err = humanrig.New(body, ms, vec3.T{c.x, 0, c.z}, c.heading); err != nil {
 			return fmt.Errorf("%s: %w", c.name, err)
 		}
-		move, focus := mh.V3{c.move[0], 0, c.move[1]}, c.focus
+		move, focus := vec3.T{c.move[0], 0, c.move[1]}, c.focus
 		if p, ok := entry(g.o.move, i, 2); ok {
-			move = mh.V3{p[0], 0, p[1]}
+			move = vec3.T{p[0], 0, p[1]}
 		}
 		if p, ok := entry(g.o.focus, i, 3); ok {
-			focus = mh.V3{p[0], p[1], p[2]}
+			focus = vec3.T{p[0], p[1], p[2]}
 		}
 		if ac.move, err = newTarget(r, c.name+" move", move, true, moveRadius, c.tint); err != nil {
 			return err
@@ -572,7 +573,7 @@ func (g *game) input(in *input.State, dt float64) {
 	dx, dy := mx-g.lastX, my-g.lastY
 	g.lastX, g.lastY = mx, my
 	c := &g.cam
-	ray := func() (mh.V3, mh.V3) {
+	ray := func() (vec3.T, vec3.T) {
 		return c.ray(float64(mx), float64(my), float64(max(g.viewW, 1)), float64(max(g.viewH, 1)))
 	}
 	if ms.JustPressed(input.MouseButtonLeft) {

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	mh "github.com/ahmedtd/gogames/lib/makehuman"
+	"github.com/ahmedtd/vmath/vec3"
 )
 
 func runFit(c *common) error {
@@ -117,7 +118,7 @@ func fitSubject(c *common, m *mh.Model, subj Subject) error {
 	if err := writeOBJ(filepath.Join(dir, "rest.obj"), m, ft.body.rest, "derivehuman fit of "+subj.Name); err != nil {
 		return err
 	}
-	img := turnaround(ft.body, [][]V3{controlsOnly.rest, ft.body.rest}, 500)
+	img := turnaround(ft.body, [][]vec3.T{controlsOnly.rest, ft.body.rest}, 500)
 	if err := writePNG(filepath.Join(dir, "turnaround.png"), img); err != nil {
 		return err
 	}

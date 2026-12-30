@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	mh "github.com/ahmedtd/gogames/lib/makehuman"
+	"github.com/ahmedtd/vmath/vec3"
 )
 
 // GuidePlane is the plane guide kind, the only one so far.
@@ -45,7 +46,7 @@ func (g Guide) validate() error {
 			return errors.New("non-finite value")
 		}
 	}
-	if mh.V3(g.Normal).Len() < 1e-9 {
+	if vec3.T(g.Normal).Norm() < 1e-9 {
 		return errors.New("zero normal")
 	}
 	if g.Parallel < 0 {
@@ -57,12 +58,12 @@ func (g Guide) validate() error {
 // Bones are a body's rest-pose bones, which guides are held to.
 type Bones struct {
 	Names        []string
-	Heads, Tails []mh.V3
+	Heads, Tails []vec3.T
 }
 
 // SkeletonBones returns the rest-pose bones of skeleton s with joints at
 // joints; only the bones in use, if given.
-func SkeletonBones(s *mh.Skeleton, joints []mh.V3, use []int) *Bones {
+func SkeletonBones(s *mh.Skeleton, joints []vec3.T, use []int) *Bones {
 	if use == nil {
 		for i := range s.Bones {
 			use = append(use, i)
@@ -85,7 +86,7 @@ var guideBones = []string{"clavicle", "foot", "head", "lowerarm", "lowerleg", "n
 
 // BodyBones returns the rest-pose bones guides are held to, of skeleton
 // s with joints at joints.
-func BodyBones(s *mh.Skeleton, joints []mh.V3) *Bones {
+func BodyBones(s *mh.Skeleton, joints []vec3.T) *Bones {
 	var use []int
 	for i, b := range s.Bones {
 		if slices.ContainsFunc(guideBones, func(p string) bool { return strings.HasPrefix(b.Name, p) }) {
@@ -98,20 +99,20 @@ func BodyBones(s *mh.Skeleton, joints []mh.V3) *Bones {
 // Index is the bone named name, or -1.
 func (b *Bones) Index(name string) int { return slices.Index(b.Names, name) }
 
-func (b *Bones) at(i int, t float64) mh.V3 {
-	return b.Heads[i].Add(b.Tails[i].Sub(b.Heads[i]).Scale(t))
+func (b *Bones) at(i int, t float64) vec3.T {
+	return vec3.AddVV(b.Heads[i], vec3.MulVS(vec3.SubVV(b.Tails[i], b.Heads[i]), t))
 }
 
 // Nearest is the bone nearest p, and how far along it p is closest.
-func (b *Bones) Nearest(p mh.V3) (int, float64) {
+func (b *Bones) Nearest(p vec3.T) (int, float64) {
 	best, bt, bd := -1, 0.0, math.Inf(1)
 	for i := range b.Names {
-		d := b.Tails[i].Sub(b.Heads[i])
+		d := vec3.SubVV(b.Tails[i], b.Heads[i])
 		t := 0.0
-		if l := d.Dot(d); l > 0 {
-			t = min(max(p.Sub(b.Heads[i]).Dot(d)/l, 0), 1)
+		if l := vec3.IProd(d, d); l > 0 {
+			t = min(max(vec3.IProd(vec3.SubVV(p, b.Heads[i]), d)/l, 0), 1)
 		}
-		if dd := p.Sub(b.at(i, t)).Len(); dd < bd {
+		if dd := vec3.SubVV(p, b.at(i, t)).Norm(); dd < bd {
 			best, bt, bd = i, t, dd
 		}
 	}
@@ -120,34 +121,34 @@ func (b *Bones) Nearest(p mh.V3) (int, float64) {
 
 // Across returns a guide through p across the nearest bone (facing along
 // it).
-func (b *Bones) Across(p mh.V3) (Guide, bool) {
+func (b *Bones) Across(p vec3.T) (Guide, bool) {
 	i, t := b.Nearest(p)
 	if i < 0 {
 		return Guide{}, false
 	}
-	n := b.Tails[i].Sub(b.Heads[i])
-	if n.Len() < 1e-9 {
+	n := vec3.SubVV(b.Tails[i], b.Heads[i])
+	if n.Norm() < 1e-9 {
 		return Guide{}, false
 	}
-	return Guide{Kind: GuidePlane, Bone: b.Names[i], T: t, Offset: p.Sub(b.at(i, t)), Normal: n.Normalize()}, true
+	return Guide{Kind: GuidePlane, Bone: b.Names[i], T: t, Offset: vec3.SubVV(p, b.at(i, t)), Normal: vec3.Normalize(n)}, true
 }
 
 // Plane returns the guide's centre and unit normal on these bones.
-func (g Guide) Plane(b *Bones) (c, n mh.V3, ok bool) {
+func (g Guide) Plane(b *Bones) (c, n vec3.T, ok bool) {
 	i := b.Index(g.Bone)
 	if i < 0 {
-		return mh.V3{}, mh.V3{}, false
+		return vec3.T{}, vec3.T{}, false
 	}
-	return b.at(i, g.T).Add(g.Offset), mh.V3(g.Normal).Normalize(), true
+	return vec3.AddVV(b.at(i, g.T), g.Offset), vec3.Normalize(vec3.T(g.Normal)), true
 }
 
 // Moved returns the guide with its plane through c facing n, on the same
 // bone.
-func (g Guide) Moved(b *Bones, c, n mh.V3) Guide {
+func (g Guide) Moved(b *Bones, c, n vec3.T) Guide {
 	if i := b.Index(g.Bone); i >= 0 {
-		g.Offset = c.Sub(b.at(i, g.T))
+		g.Offset = vec3.SubVV(c, b.at(i, g.T))
 	}
-	g.Normal = n.Normalize()
+	g.Normal = vec3.Normalize(n)
 	return g
 }
 
@@ -199,17 +200,17 @@ type cutEnd struct {
 	uvKey, vKey [2]int32
 	pt          SurfacePoint
 	uv          [2]float64
-	p           mh.V3
+	p           vec3.T
 }
 
 // CutPlane cuts the skin, with vertices verts, by the plane through c
 // facing n, and returns the cut nearest c (the plane can cut the body in
 // several places: an arm as well as the waist) as curves on the UV map.
-func (s *Surface) CutPlane(verts []mh.V3, c, n mh.V3) []GuideCurve {
-	n = n.Normalize()
+func (s *Surface) CutPlane(verts []vec3.T, c, n vec3.T) []GuideCurve {
+	n = vec3.Normalize(n)
 	d := make([]float64, len(verts))
 	for i, p := range verts {
-		d[i] = p.Sub(c).Dot(n)
+		d[i] = vec3.IProd(vec3.SubVV(p, c), n)
 	}
 	var segs [][2]cutEnd
 	for ti, t := range s.Tris {
@@ -230,7 +231,7 @@ func (s *Surface) CutPlane(verts []mh.V3, c, n mh.V3) []GuideCurve {
 				vKey:  edgeKey(a, b),
 				pt:    SurfacePoint{int32(ti), bary},
 				uv:    lerp2(ua, ub, w),
-				p:     verts[a].Scale(1 - w).Add(verts[b].Scale(w)),
+				p:     vec3.AddVV(vec3.MulVS(verts[a], 1-w), vec3.MulVS(verts[b], w)),
 			})
 		}
 		if len(ends) == 2 {
@@ -267,7 +268,7 @@ func (s *Surface) CutPlane(verts []mh.V3, c, n mh.V3) []GuideCurve {
 	best, bd := -1, math.Inf(1)
 	for i, sg := range segs {
 		for _, e := range sg {
-			if dd := e.p.Sub(c).Len(); dd < bd {
+			if dd := vec3.SubVV(e.p, c).Norm(); dd < bd {
 				best, bd = find(i), dd
 			}
 		}
@@ -300,7 +301,7 @@ func chainCut(segs [][2]cutEnd) []GuideCurve {
 		for {
 			used[i] = true
 			e := segs[i][1-k]
-			cv.Length += e.p.Sub(prev).Len()
+			cv.Length += vec3.SubVV(e.p, prev).Norm()
 			prev = e.p
 			if e.uvKey == start.uvKey {
 				cv.Closed = true

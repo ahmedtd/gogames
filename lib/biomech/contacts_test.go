@@ -7,6 +7,8 @@ import (
 
 	"github.com/ahmedtd/gogames/lib/anim"
 	mh "github.com/ahmedtd/gogames/lib/makehuman"
+	"github.com/ahmedtd/vmath/mat33"
+	"github.com/ahmedtd/vmath/vec3"
 )
 
 // handstand is the body upside down on its palms, arms overhead, the
@@ -18,41 +20,41 @@ func handstand(t *testing.T, m *Model) []mh.Affine {
 		t.Fatal(err)
 	}
 	// Each palm up (to face the floor once the body is turned over).
-	up := mh.V3{0, 1, 0}
+	up := vec3.T{0, 1, 0}
 	for _, h := range []int{m.HandL, m.HandR} {
 		root := m.Parts[h].Root
-		n := m.Solve(pose, mh.V3{})[root].R.MulV(m.palmN[h])
-		if ax := n.Cross(up); ax.Len() > 1e-9 {
-			m.skel.Rotate(m.joints, pose, root, ax, math.Acos(min(max(n.Dot(up), -1), 1)))
+		n := mat33.MulMV(m.Solve(pose, vec3.T{})[root].R, m.palmN[h])
+		if ax := vec3.CProd(n, up); ax.Norm() > 1e-9 {
+			m.skel.Rotate(m.joints, pose, root, ax, math.Acos(min(max(vec3.IProd(n, up), -1), 1)))
 		}
 	}
-	g := m.Solve(pose, mh.V3{})
-	flip := mh.Affine{R: mh.M3{-1, 0, 0, 0, -1, 0, 0, 0, 1}}
+	g := m.Solve(pose, vec3.T{})
+	flip := mh.Affine{R: mat33.T{-1, 0, 0, 0, -1, 0, 0, 0, 1}}
 	for i := range g {
 		g[i] = g[i].Then(flip)
 	}
 	// Tilt it about the palms until its centre of mass is over them, the
 	// palms turned flat on the floor again each time.
-	about := func(r mh.M3, at mh.V3) mh.Affine { return mh.RotateAbout(r, at) }
+	about := func(r mat33.T, at vec3.T) mh.Affine { return mh.RotateAbout(r, at) }
 	for range 6 {
-		low, mid := math.Inf(1), mh.V3{}
+		low, mid := math.Inf(1), vec3.T{}
 		for _, h := range []int{m.HandL, m.HandR} {
 			for _, q := range m.Soles[h] {
 				p := g[m.Parts[h].Root].Apply(q)
 				low = min(low, p[1])
-				mid = mid.Add(p.Scale(1.0 / 8))
+				mid = vec3.AddVV(mid, vec3.MulVS(p, 1.0/8))
 			}
 		}
-		drop := mh.Affine{R: mh.Identity3(), T: mh.V3{0, m.Ground - low, 0}}
-		tilt := about(mh.RotationBetween(m.CenterOfMass(g).Sub(mid), up), mid)
+		drop := mh.Affine{R: mat33.Identity(), T: vec3.T{0, m.Ground - low, 0}}
+		tilt := about(mh.RotationBetween(vec3.SubVV(m.CenterOfMass(g), mid), up), mid)
 		for i := range g {
 			g[i] = g[i].Then(tilt).Then(drop)
 		}
 		for _, h := range []int{m.HandL, m.HandR} {
 			root := m.Parts[h].Root
-			n := g[root].R.MulV(m.palmN[h])
+			n := mat33.MulMV(g[root].R, m.palmN[h])
 			wrist := g[root].Apply(m.joints[m.skel.Bones[root].HeadJoint])
-			g[root] = g[root].Then(about(mh.RotationBetween(n, up.Scale(-1)), wrist))
+			g[root] = g[root].Then(about(mh.RotationBetween(n, vec3.MulVS(up, -1)), wrist))
 		}
 	}
 	return g
@@ -72,7 +74,7 @@ func TestPalms(t *testing.T) {
 			t.Errorf("%s's palm faces %.2f, not in towards the thigh", m.Parts[h.part].Name, n)
 		}
 		for _, q := range m.Soles[h.part] {
-			if d := q.Sub(m.Grips[h.part]).Len(); d > 0.08 {
+			if d := vec3.SubVV(q, m.Grips[h.part]).Norm(); d > 0.08 {
 				t.Errorf("%s's palm point %.3f is %.0f cm from its grip", m.Parts[h.part].Name, q, d*100)
 			}
 		}
@@ -135,20 +137,20 @@ func jump(t *testing.T, m *Model) *anim.Animation {
 	t.Helper()
 	crouch, down := standSpread(t, m, map[string][3]float64{"upperleg01": {100, 0, 0}, "lowerleg01": {95, 0, 0}}, nil)
 	a := anim.New("jump", 60)
-	at := func(f int, motion anim.Motion, pose mh.Pose, off mh.V3) {
+	at := func(f int, motion anim.Motion, pose mh.Pose, off vec3.T) {
 		k := anim.KeyFrom(m.skel, m.lim, f, anim.Groups, pose, off)
 		k.Motion = motion
 		a.Insert(k)
 	}
 	// Off at 18 and down at 34: 16 frames in the air.
 	tAir := 16 / a.Rate
-	at(0, anim.MotionStop, mh.Pose{}, mh.V3{})
+	at(0, anim.MotionStop, mh.Pose{}, vec3.T{})
 	at(10, anim.MotionStop, crouch, down)
-	at(18, anim.MotionPass, mh.Pose{}, mh.V3{})
-	at(26, "", mh.Pose{}, mh.V3{0, -Gravity[1] * tAir * tAir / 8, 0})
-	at(34, anim.MotionPass, mh.Pose{}, mh.V3{})
+	at(18, anim.MotionPass, mh.Pose{}, vec3.T{})
+	at(26, "", mh.Pose{}, vec3.T{0, -Gravity[1] * tAir * tAir / 8, 0})
+	at(34, anim.MotionPass, mh.Pose{}, vec3.T{})
 	at(44, anim.MotionStop, crouch, down)
-	at(59, anim.MotionStop, mh.Pose{}, mh.V3{})
+	at(59, anim.MotionStop, mh.Pose{}, vec3.T{})
 	return a
 }
 

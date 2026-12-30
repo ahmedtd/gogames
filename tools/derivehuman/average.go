@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	mh "github.com/ahmedtd/gogames/lib/makehuman"
+	"github.com/ahmedtd/vmath/vec3"
 )
 
 // StandardResult describes standard-female.obj.
@@ -52,7 +53,7 @@ func runAverage(c *common) error {
 		return err
 	}
 	var res StandardResult
-	var meshes [][]V3
+	var meshes [][]vec3.T
 	var fits []FitResult
 	for _, e := range ents {
 		name := e.Name()
@@ -97,21 +98,21 @@ func runAverage(c *common) error {
 		heights[i] = hi - lo
 		res.Height += heights[i] / float64(len(meshes))
 	}
-	avg := make([]V3, m.BodyVerts)
+	avg := make([]vec3.T, m.BodyVerts)
 	for i, v := range meshes {
 		s := res.Height / heights[i]
 		for j, p := range v {
-			avg[j] = avg[j].Add(p.Scale(s / float64(len(meshes))))
+			avg[j] = vec3.AddVV(avg[j], vec3.MulVS(p, s/float64(len(meshes))))
 		}
 		log.Printf("  %-8s height %.3f", res.Subjects[i], heights[i])
 	}
 	// Make it exactly left-right symmetric.
 	topo := newMeshTopo(m)
-	sym := make([]V3, len(avg))
+	sym := make([]vec3.T, len(avg))
 	for j := range avg {
 		q := avg[topo.mirror[j]]
 		q[0] = -q[0]
-		sym[j] = avg[j].Add(q).Scale(0.5)
+		sym[j] = vec3.MulVS(vec3.AddVV(avg[j], q), 0.5)
 	}
 	avg = sym
 
@@ -149,14 +150,14 @@ func runAverage(c *common) error {
 	if err != nil {
 		return err
 	}
-	full := append([]V3(nil), m.Base.Verts...)
+	full := append([]vec3.T(nil), m.Base.Verts...)
 	copy(full, avg)
 	std := newBodyFromVerts(m, full, nil)
-	scaled := make([]V3, len(def.rest))
+	scaled := make([]vec3.T, len(def.rest))
 	for i, p := range def.rest {
-		scaled[i] = p.Scale(res.Height / def.height)
+		scaled[i] = vec3.MulVS(p, res.Height/def.height)
 	}
-	if err := writePNG(filepath.Join(c.out, "standard-female.png"), turnaround(std, [][]V3{scaled, std.rest}, 500)); err != nil {
+	if err := writePNG(filepath.Join(c.out, "standard-female.png"), turnaround(std, [][]vec3.T{scaled, std.rest}, 500)); err != nil {
 		return err
 	}
 	log.Printf("standard female from %d subjects, height %.3f m", len(res.Subjects), res.Height)

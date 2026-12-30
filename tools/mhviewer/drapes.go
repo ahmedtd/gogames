@@ -14,17 +14,18 @@ package main
 
 import (
 	"fmt"
-	"github.com/ahmedtd/gogames/lib/figure"
-	fr "github.com/ahmedtd/gogames/lib/figurerender"
 	"log"
 	"math"
 
 	"github.com/ahmedtd/gogames/lib/cloth"
 	"github.com/ahmedtd/gogames/lib/clothing"
+	"github.com/ahmedtd/gogames/lib/figure"
+	fr "github.com/ahmedtd/gogames/lib/figurerender"
 	"github.com/ahmedtd/gogames/lib/hairstyle"
 	mh "github.com/ahmedtd/gogames/lib/makehuman"
 	"github.com/ahmedtd/gogames/lib/physics"
 	"github.com/ahmedtd/gogames/lib/ragdoll"
+	"github.com/ahmedtd/vmath/mat33"
 	"github.com/ahmedtd/vmath/vec3"
 )
 
@@ -42,13 +43,13 @@ type drapeSim struct {
 	d       *clothing.Dressing
 	rig     *clothing.DrapeRig
 	rest    *clothing.DrapeRest
-	skin    []mh.V3 // the skin at rest, for fitting the garment
+	skin    []vec3.T // the skin at rest, for fitting the garment
 	rel     *clothing.Relaxation
 	// c is the simulated cloth, or nil for a skin-bound drape.
 	c *cloth.Cloth
 	// x are the particles as drawn; tg their targets this frame.
-	x, tg       []mh.V3
-	fine, fineN []mh.V3
+	x, tg       []vec3.T
+	fine, fineN []vec3.T
 	// meshes draw the fine mesh, one for each of its materials; parts
 	// the panel's stitches, trims and decorations on it.
 	meshes []*fr.Mesh
@@ -143,7 +144,7 @@ func (v *viewer) grownColliders(xf []mh.Affine) hairstyle.Colliders {
 	if s.fitted != s.grown {
 		rest := make([]mh.Affine, len(xf))
 		for i := range rest {
-			rest[i] = mh.Affine{R: mh.Identity3()}
+			rest[i] = mh.Affine{R: mat33.Identity()}
 		}
 		s.grown.FitColliders(figure.HairColliders(s.rd, s.soft, s.head, rest, nil))
 		s.fitted = s.grown
@@ -309,7 +310,7 @@ func (v *viewer) placeDrapes(dt float64) {
 	sk := v.model.Skeleton
 	root := sk.Bone("root")
 	s.hold.Step(dt, xf[root], v.joints[sk.Bones[root].HeadJoint])
-	var verts, normals []mh.V3
+	var verts, normals []vec3.T
 	var last *clothing.Dressing
 	for _, sim := range s.sims {
 		if sim.d != last {
@@ -326,7 +327,7 @@ func (v *viewer) placeDrapes(dt float64) {
 		}
 		c := sim.c
 		for k, p := range sim.tg {
-			c.Target[k] = vec3.T(p)
+			c.Target[k] = p
 		}
 		sim.rig.Normals(c.Target, c.Normal)
 		sim.rig.Hold(c, s.hold.Looseness())
@@ -390,10 +391,10 @@ func (v *viewer) stepDrapesOnce() {
 		}
 		sim.c.Step(ragdollStep, col)
 		if len(sim.x) != len(sim.c.X) {
-			sim.x = make([]mh.V3, len(sim.c.X))
+			sim.x = make([]vec3.T, len(sim.c.X))
 		}
 		for k, p := range sim.c.X {
-			sim.x[k] = mh.V3(p)
+			sim.x[k] = p
 		}
 	}
 	if g := s.grown; g != nil && g.Sim != nil && s.rd != nil {
@@ -481,7 +482,7 @@ func (v *viewer) moveHolds(dt float64) {
 	for i, side := range []string{"L", "R"} {
 		shoulder := v.joints[s.Bones[s.Bone("upperarm01."+side)].HeadJoint]
 		wrist := v.joints[s.Bones[s.Bone("wrist."+side)].HeadJoint]
-		arm := wrist.Sub(shoulder).Len()
+		arm := vec3.SubVV(wrist, shoulder).Norm()
 		to := vec3.T{wristApart * shoulder[0], shoulder[1] + arm + wristClear, shoulder[2]}
 		j := r.holds[i]
 		d := vec3.SubVV(to, j.ParentAnchor)
@@ -506,11 +507,11 @@ const (
 func (v *viewer) flipped(g []mh.Affine) []mh.Affine {
 	s := v.model.Skeleton
 	hip := v.joints[s.Bones[s.Bone("upperleg01.L")].HeadJoint]
-	flip := mh.RotateAbout(mh.AxisAngle(mh.V3{0, 0, 1}, math.Pi), hip)
+	flip := mh.RotateAbout(mh.AxisAngle(vec3.T{0, 0, 1}, math.Pi), hip)
 	// Turned about the hips, the top of the head goes to 2 hip - top:
 	// lift it to 0.3 m off the floor.
 	top := v.ground + v.bodyHeight
-	lift := mh.Affine{R: mh.Identity3(), T: mh.V3{0, v.ground + 0.3 - (2*hip[1] - top), 0}}
+	lift := mh.Affine{R: mat33.Identity(), T: vec3.T{0, v.ground + 0.3 - (2*hip[1] - top), 0}}
 	out := make([]mh.Affine, len(g))
 	for b := range g {
 		out[b] = g[b].Then(flip).Then(lift)

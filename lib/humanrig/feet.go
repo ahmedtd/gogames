@@ -6,6 +6,8 @@ import (
 
 	"github.com/ahmedtd/gogames/lib/figure"
 	mh "github.com/ahmedtd/gogames/lib/makehuman"
+	"github.com/ahmedtd/vmath/mat33"
+	"github.com/ahmedtd/vmath/vec3"
 )
 
 // The feet. The motions say when each foot is planted (their
@@ -23,12 +25,12 @@ type foot struct {
 	leg     mh.Limb
 	ball    int // a bone whose head is the ball of the foot
 	planted bool
-	hold    mh.V3   // where a planted foot's ball is held, on the floor
+	hold    vec3.T  // where a planted foot's ball is held, on the floor
 	holdYaw float64 // and the yaw its ball is held at from the ankle
-	off     mh.V3   // the ball's place from the motion's, on the floor
+	off     vec3.T  // the ball's place from the motion's, on the floor
 	yaw     float64 // the foot's turn from the motion's, about up
 	step    float64 // time into a step, or -1
-	stepOff mh.V3   // off and yaw when the step began
+	stepOff vec3.T  // off and yaw when the step began
 	stepYaw float64
 	lift    float64 // the foot's height above the motion's, stepping
 }
@@ -38,7 +40,7 @@ type foot struct {
 // motions alone put it, on the floor and turned about up.
 type Foot struct {
 	Planted, Stepping bool
-	Off               mh.V3
+	Off               vec3.T
 	Yaw               float64
 }
 
@@ -68,9 +70,9 @@ func (r *Rig) newFeet() error {
 }
 
 // toWorld is model point m in the world.
-func (r *Rig) toWorld(m mh.V3) mh.V3 {
+func (r *Rig) toWorld(m vec3.T) vec3.T {
 	pl := r.Place()
-	return pl.R.MulV(m.Sub(mh.V3{0, r.body.Ground, 0})).Add(pl.T)
+	return vec3.AddVV(mat33.MulMV(pl.R, vec3.SubVV(m, vec3.T{0, r.body.Ground, 0})), pl.T)
 }
 
 // plantedFeet is which feet the motions have planted now: the gait's
@@ -100,38 +102,38 @@ func (r *Rig) plantedFeet() (feet [2]bool, standing bool) {
 
 // plant holds the planted feet on pose, steps them standing, and reaches
 // each leg for its foot.
-func (r *Rig) plant(pose mh.Pose, off mh.V3, dt float64) {
+func (r *Rig) plant(pose mh.Pose, off vec3.T, dt float64) {
 	tn := &r.Tuning
 	if !tn.LockFeet {
 		for i := range r.feet {
 			f := &r.feet[i]
-			f.planted, f.off, f.yaw, f.step, f.lift = false, mh.V3{}, 0, -1, 0
+			f.planted, f.off, f.yaw, f.step, f.lift = false, vec3.T{}, 0, -1, 0
 		}
 		r.stepped = -1
 		return
 	}
 	s, joints := r.body.Skeleton, r.body.Joints
 	g := s.Solve(joints, pose)
-	at := func(b int) mh.V3 { return r.toWorld(g[b].Apply(joints[s.Bones[b].HeadJoint]).Add(off)) }
-	flat := func(v mh.V3) mh.V3 { return mh.V3{v[0], 0, v[2]} }
+	at := func(b int) vec3.T { return r.toWorld(vec3.AddVV(g[b].Apply(joints[s.Bones[b].HeadJoint]), off)) }
+	flat := func(v vec3.T) vec3.T { return vec3.T{v[0], 0, v[2]} }
 	planted, standing := r.plantedFeet()
 
-	var ball, ankle [2]mh.V3
+	var ball, ankle [2]vec3.T
 	var yaw [2]float64
 	// ahead is where a step of foot i lands, from the motion's foot: where
 	// the idle will put it once the body has turned the rest of the way
 	// (at most StepLead), about where the body stands.
 	rest := clamp(wrap(r.want-r.heading), -tn.StepLead, tn.StepLead)
-	turnRest := mh.AxisAngle(mh.V3{0, 1, 0}, rest)
-	ahead := func(i int) (mh.V3, float64) {
-		from := flat(ball[i].Sub(r.pos))
-		return turnRest.MulV(from).Sub(from), rest
+	turnRest := mh.AxisAngle(vec3.T{0, 1, 0}, rest)
+	ahead := func(i int) (vec3.T, float64) {
+		from := flat(vec3.SubVV(ball[i], r.pos))
+		return vec3.SubVV(mat33.MulMV(turnRest, from), from), rest
 	}
 	for i := range r.feet {
 		f := &r.feet[i]
 		ball[i], ankle[i] = at(f.ball), at(f.leg.End)
 		// The yaw of the foot's side, which stays level as it pitches.
-		yaw[i] = yawOf(r.Place().R.MulV(g[f.leg.End].R.MulV(mh.V3{1, 0, 0})))
+		yaw[i] = yawOf(mat33.MulMV(r.Place().R, mat33.MulMV(g[f.leg.End].R, vec3.T{1, 0, 0})))
 		switch {
 		case f.step >= 0:
 			// A step goes on till it lands, whatever the motions say.
@@ -139,7 +141,7 @@ func (r *Rig) plant(pose mh.Pose, off mh.V3, dt float64) {
 			u := min(f.step/tn.StepTime, 1)
 			e := u * u * (3 - 2*u)
 			lead, rest := ahead(i)
-			f.off, f.yaw = f.stepOff.Scale(1-e).Add(lead.Scale(e)), f.stepYaw*(1-e)+rest*e
+			f.off, f.yaw = vec3.AddVV(vec3.MulVS(f.stepOff, 1-e), vec3.MulVS(lead, e)), f.stepYaw*(1-e)+rest*e
 			f.lift = tn.StepHeight * math.Sin(math.Pi*u)
 			if u >= 1 {
 				f.step, f.lift = -1, 0
@@ -148,25 +150,25 @@ func (r *Rig) plant(pose mh.Pose, off mh.V3, dt float64) {
 		case planted[i]:
 			if !f.planted {
 				f.planted = true
-				f.hold = flat(ball[i].Add(f.off))
+				f.hold = flat(vec3.AddVV(ball[i], f.off))
 				f.holdYaw = yaw[i] + f.yaw
 			}
-			f.off = f.hold.Sub(flat(ball[i]))
+			f.off = vec3.SubVV(f.hold, flat(ball[i]))
 			f.yaw = wrap(f.holdYaw - yaw[i])
 			// Past its pivot and its stretch, it slides.
 			if math.Abs(f.yaw) > tn.Pivot {
 				f.yaw = math.Copysign(tn.Pivot, f.yaw)
 				f.holdYaw = yaw[i] + f.yaw
 			}
-			if l := f.off.Len(); l > tn.Slide {
-				f.off = f.off.Scale(tn.Slide / l)
-				f.hold = flat(ball[i]).Add(f.off)
+			if l := f.off.Norm(); l > tn.Slide {
+				f.off = vec3.MulVS(f.off, tn.Slide/l)
+				f.hold = vec3.AddVV(flat(ball[i]), f.off)
 			}
 		default:
 			// In the air it comes to the motion's foot.
 			f.planted = false
 			k := math.Exp(-dt / tn.SwingTime)
-			f.off, f.yaw = f.off.Scale(k), f.yaw*k
+			f.off, f.yaw = vec3.MulVS(f.off, k), f.yaw*k
 		}
 	}
 
@@ -177,13 +179,13 @@ func (r *Rig) plant(pose mh.Pose, off mh.V3, dt float64) {
 		if f == &r.feet[1] {
 			i = 1
 		}
-		far := func(off mh.V3, yaw float64) float64 {
-			return max(f.off.Sub(off).Len()/tn.StepDist, math.Abs(wrap(f.yaw-yaw))/tn.StepTurn)
+		far := func(off vec3.T, yaw float64) float64 {
+			return max(vec3.SubVV(f.off, off).Norm()/tn.StepDist, math.Abs(wrap(f.yaw-yaw))/tn.StepTurn)
 		}
 		// Near where the idle puts it now, or where a step would put it
 		// (having stepped ahead into the turn), it is fine.
 		lead, rest := ahead(i)
-		return min(far(mh.V3{}, 0), far(lead, rest))
+		return min(far(vec3.T{}, 0), far(lead, rest))
 	}
 	if standing && r.feet[0].step < 0 && r.feet[1].step < 0 {
 		i := 0
@@ -202,21 +204,21 @@ func (r *Rig) plant(pose mh.Pose, off mh.V3, dt float64) {
 	// Reach each leg for its foot.
 	for i := range r.feet {
 		f := &r.feet[i]
-		if f.off.Len() < 1e-5 && math.Abs(f.yaw) < 1e-5 && f.lift == 0 {
+		if f.off.Norm() < 1e-5 && math.Abs(f.yaw) < 1e-5 && f.lift == 0 {
 			continue
 		}
-		turn := mh.AxisAngle(mh.V3{0, 1, 0}, f.yaw)
-		to := ball[i].Add(f.off).Add(mh.V3{0, f.lift, 0}).Add(turn.MulV(ankle[i].Sub(ball[i])))
-		footR := turn.Mul(g[f.leg.End].R)
-		s.SolveLimb(joints, pose, nil, f.leg, r.toModel(to).Sub(off), false)
+		turn := mh.AxisAngle(vec3.T{0, 1, 0}, f.yaw)
+		to := vec3.AddVV(vec3.AddVV(vec3.AddVV(ball[i], f.off), vec3.T{0, f.lift, 0}), mat33.MulMV(turn, vec3.SubVV(ankle[i], ball[i])))
+		footR := mat33.MulMM(turn, g[f.leg.End].R)
+		s.SolveLimb(joints, pose, nil, f.leg, vec3.SubVV(r.toModel(to), off), false)
 		g2 := s.Solve(joints, pose)
-		pose[f.leg.End] = g2[s.Bones[f.leg.End].Parent].R.Transpose().Mul(footR)
+		pose[f.leg.End] = mat33.MulMM(mat33.Transpose(g2[s.Bones[f.leg.End].Parent].R), footR)
 		// A held foot the leg can't reach slides to where it reaches.
 		if f.planted {
 			g2 = s.Solve(joints, pose)
-			got := r.toWorld(g2[f.ball].Apply(joints[s.Bones[f.ball].HeadJoint]).Add(off))
-			if d := flat(ball[i].Add(f.off).Sub(got)); d.Len() > 0.002 {
-				f.hold, f.off = f.hold.Sub(d), f.off.Sub(d)
+			got := r.toWorld(vec3.AddVV(g2[f.ball].Apply(joints[s.Bones[f.ball].HeadJoint]), off))
+			if d := flat(vec3.SubVV(vec3.AddVV(ball[i], f.off), got)); d.Norm() > 0.002 {
+				f.hold, f.off = vec3.SubVV(f.hold, d), vec3.SubVV(f.off, d)
 			}
 		}
 	}

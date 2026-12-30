@@ -10,7 +10,7 @@ package clothing
 import (
 	"math"
 
-	mh "github.com/ahmedtd/gogames/lib/makehuman"
+	"github.com/ahmedtd/vmath/vec3"
 )
 
 // panelSlitGap is how far apart, in the panel dresser's UV, a slit's
@@ -32,11 +32,11 @@ func (b *dresser) dressPanel(r *DrapeRig) ([]DressPart, int) {
 	// rectangle, where the fan of a much flared tube would overlap
 	// itself. Its rest shape is the fan.
 	uvs := make([][2]float64, n)
-	flat := make([]mh.V3, n)
+	flat := make([]vec3.T, n)
 	cw, rh := r.Width/float64(r.span()), r.down(1)
 	for v, g := range m.Grid {
 		uvs[v] = [2]float64{g[1] * cw * uvPerMeter, -g[0] * rh * uvPerMeter}
-		flat[v] = mh.V3{m.UVs[v][0], m.UVs[v][1], 0}
+		flat[v] = vec3.T{m.UVs[v][0], m.UVs[v][1], 0}
 		// A slit's sides, a hair apart in the grid, are drawn apart here,
 		// so a point on one side isn't found on the other.
 		if d := g[1] - math.Round(g[1]); d != 0 && math.Abs(math.Abs(d)-drapeSlitSide) < 1e-9 {

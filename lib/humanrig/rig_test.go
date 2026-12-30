@@ -9,6 +9,7 @@ import (
 	"github.com/ahmedtd/gogames/lib/anim"
 	"github.com/ahmedtd/gogames/lib/figure"
 	mh "github.com/ahmedtd/gogames/lib/makehuman"
+	"github.com/ahmedtd/vmath/vec3"
 )
 
 var (
@@ -57,7 +58,7 @@ func testRig(t *testing.T, heading float64) *Rig {
 	if loadErr != nil {
 		t.Skip(loadErr)
 	}
-	r, err := New(body, motions, mh.V3{}, heading)
+	r, err := New(body, motions, vec3.T{}, heading)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,18 +80,18 @@ func degOf(a float64) float64 { return a / deg }
 func TestGaitByFocus(t *testing.T) {
 	for _, c := range []struct {
 		name    string
-		focus   mh.V3
+		focus   vec3.T
 		gait    Gait
 		heading float64 // degrees, where it ends up facing
 	}{
-		{"ahead", mh.V3{0, 1.5, 8}, Walk, 0},
-		{"behind", mh.V3{0, 1.5, -6}, WalkBack, 180},
-		{"left", mh.V3{6, 1.5, 2}, StrafeRight, 90},
-		{"right", mh.V3{-6, 1.5, 2}, StrafeLeft, -90},
+		{"ahead", vec3.T{0, 1.5, 8}, Walk, 0},
+		{"behind", vec3.T{0, 1.5, -6}, WalkBack, 180},
+		{"left", vec3.T{6, 1.5, 2}, StrafeRight, 90},
+		{"right", vec3.T{-6, 1.5, 2}, StrafeLeft, -90},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := testRig(t, 0)
-			r.MoveTo(mh.V3{0, 0, 5})
+			r.MoveTo(vec3.T{0, 0, 5})
 			r.Focus(c.focus)
 			run(r, 3)
 			b := r.Blend()
@@ -116,13 +117,13 @@ func TestGaitByFocus(t *testing.T) {
 // TestArrives: it stops at the target, standing.
 func TestArrives(t *testing.T) {
 	r := testRig(t, 0)
-	r.MoveTo(mh.V3{0.5, 0, 2})
-	r.Focus(mh.V3{0, 1.5, 8})
+	r.MoveTo(vec3.T{0.5, 0, 2})
+	r.Focus(vec3.T{0, 1.5, 8})
 	run(r, 6)
-	if d := r.Position().Sub(mh.V3{0.5, 0, 2}).Len(); d > 0.1 {
+	if d := vec3.SubVV(r.Position(), vec3.T{0.5, 0, 2}).Norm(); d > 0.1 {
 		t.Errorf("%.2f m from the target, at %.2f", d, r.Position())
 	}
-	if s := r.Velocity().Len(); s > 0.02 || r.Moving() {
+	if s := r.Velocity().Norm(); s > 0.02 || r.Moving() {
 		t.Errorf("still going at %.2f m/s", s)
 	}
 	if b := r.Blend(); b.Idle < 0.98 {
@@ -134,9 +135,9 @@ func TestArrives(t *testing.T) {
 // faster than Accel, and the body arcs round rather than stopping dead.
 func TestMomentum(t *testing.T) {
 	r := testRig(t, 0)
-	r.MoveTo(mh.V3{0, 0, 10})
+	r.MoveTo(vec3.T{0, 0, 10})
 	run(r, 3)
-	r.MoveTo(mh.V3{-1, 0, -4})
+	r.MoveTo(vec3.T{-1, 0, -4})
 	r.Unfocus()
 	last := r.Velocity()
 	most := 0.0
@@ -144,7 +145,7 @@ func TestMomentum(t *testing.T) {
 	for range 4 * 60 {
 		r.Step(dt)
 		v := r.Velocity()
-		most = max(most, v.Sub(last).Len()/dt)
+		most = max(most, vec3.SubVV(v, last).Norm()/dt)
 		last = v
 		minX, maxX = min(minX, r.Position()[0]), max(maxX, r.Position()[0])
 	}
@@ -164,7 +165,7 @@ func TestMomentum(t *testing.T) {
 // one too far round turns the body to face it.
 func TestTiers(t *testing.T) {
 	r := testRig(t, 0)
-	r.Focus(mh.V3{3, 1.55, 1.7}) // about 60° to the left
+	r.Focus(vec3.T{3, 1.55, 1.7}) // about 60° to the left
 	run(r, 0.1)
 	a := r.Attention()
 	if !(a.EyeYaw[0] > a.HeadYaw && a.EyeYaw[0] > 20*deg) {
@@ -182,16 +183,16 @@ func TestTiers(t *testing.T) {
 		t.Errorf("turned to %.0f° for a focus within reach", degOf(r.Heading()))
 	}
 
-	r.Focus(mh.V3{-3, 1.5, -3}) // behind, to the right
+	r.Focus(vec3.T{-3, 1.5, -3}) // behind, to the right
 	run(r, 0.2)
 	if math.Abs(r.Heading()) < 5*deg {
 		t.Errorf("not turning for a focus behind")
 	}
 	run(r, 3)
-	if e := degOf(wrap(r.Heading() - yawOf(mh.V3{-3, 0, -3}))); math.Abs(e) > 8 {
+	if e := degOf(wrap(r.Heading() - yawOf(vec3.T{-3, 0, -3}))); math.Abs(e) > 8 {
 		t.Errorf("faces %.0f° off the focus", e)
 	}
-	if p := r.Position(); p.Len() > 1e-9 {
+	if p := r.Position(); p.Norm() > 1e-9 {
 		t.Errorf("moved to %.2f turning", p)
 	}
 	a = r.Attention()

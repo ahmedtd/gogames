@@ -4,26 +4,26 @@ import (
 	"math"
 	"testing"
 
-	mh "github.com/ahmedtd/gogames/lib/makehuman"
+	"github.com/ahmedtd/vmath/vec3"
 )
 
 // TestExertion: standing she stays rested; walking tires her a little,
 // running a lot, and she breathes faster for it; resting, she recovers
 // more slowly than she tired.
 func TestExertion(t *testing.T) {
-	exertAfter := func(pace float64, to mh.V3, secs float64) *Rig {
+	exertAfter := func(pace float64, to vec3.T, secs float64) *Rig {
 		r := testRig(t, 0)
 		r.SetPace(pace)
-		if to.Len() > 0 {
+		if to.Norm() > 0 {
 			r.MoveTo(to)
 		}
-		r.Focus(mh.V3{0, 1.5, 200})
+		r.Focus(vec3.T{0, 1.5, 200})
 		run(r, secs)
 		return r
 	}
-	idle := exertAfter(0, mh.V3{}, 20).Breath()
-	walk := exertAfter(0, mh.V3{0, 0, 40}, 20).Breath()
-	r := exertAfter(math.Inf(1), mh.V3{0, 0, 80}, 20)
+	idle := exertAfter(0, vec3.T{}, 20).Breath()
+	walk := exertAfter(0, vec3.T{0, 0, 40}, 20).Breath()
+	r := exertAfter(math.Inf(1), vec3.T{0, 0, 80}, 20)
 	ran := r.Breath()
 	t.Logf("exertion: idle %.2f, walking %.2f, running %.2f", idle.Exertion, walk.Exertion, ran.Exertion)
 	if idle.Exertion > 0.05 {
@@ -68,7 +68,7 @@ func TestBreathMoves(t *testing.T) {
 			for k, r := range rs {
 				pose, off := r.Step(dt)
 				g := s.Solve(joints, pose)
-				y[k] = g[sh].Apply(joints[s.Bones[sh].HeadJoint]).Add(off)[1]
+				y[k] = vec3.AddVV(g[sh].Apply(joints[s.Bones[sh].HeadJoint]), off)[1]
 				if k == 0 {
 					if q, ok := pose[r.breath.jaw]; ok {
 						jaw = max(jaw, math.Acos(clamp((q[0]+q[4]+q[8]-1)/2, -1, 1)))

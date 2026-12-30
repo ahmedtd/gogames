@@ -13,8 +13,8 @@ import (
 
 type fixture struct {
 	model  *mh.Model
-	rest   []mh.V3
-	joints []mh.V3
+	rest   []vec3.T
+	joints []vec3.T
 	lim    mh.Limits
 	ground float64
 }
@@ -67,7 +67,7 @@ func TestFit(t *testing.T) {
 		total += p.Body.Mass()
 		// The part's root bone starts within (or at the edge of) its
 		// capsule or its parent's.
-		head := vec3.T(f.joints[f.model.Skeleton.Bones[p.Root].HeadJoint])
+		head := f.joints[f.model.Skeleton.Bones[p.Root].HeadJoint]
 		dist := func(b *physics.Body) float64 {
 			return (physics.Capsule{P0: head, P1: head}).Distance(b.WorldCapsule())
 		}
@@ -100,8 +100,8 @@ func TestSpawnKeepsPose(t *testing.T) {
 	r.Spawn(physics.NewWorld(), g)
 	got := r.Transforms()
 	for b := range g {
-		p := mh.V3(f.joints[s.Bones[b].TailJoint])
-		if d := g[b].Apply(p).Sub(got[b].Apply(p)).Len(); d > 1e-9 {
+		p := f.joints[s.Bones[b].TailJoint]
+		if d := vec3.SubVV(g[b].Apply(p), got[b].Apply(p)).Norm(); d > 1e-9 {
 			t.Errorf("%s moved %v m on spawning", s.Bones[b].Name, d)
 		}
 	}

@@ -6,9 +6,11 @@ import (
 	"testing"
 
 	mh "github.com/ahmedtd/gogames/lib/makehuman"
+	"github.com/ahmedtd/vmath/mat33"
+	"github.com/ahmedtd/vmath/vec3"
 )
 
-func load(t *testing.T) (*mh.Model, []mh.V3) {
+func load(t *testing.T) (*mh.Model, []vec3.T) {
 	t.Helper()
 	dir := os.Getenv("MAKEHUMAN_DATA")
 	if dir == "" {
@@ -32,7 +34,7 @@ func load(t *testing.T) (*mh.Model, []mh.V3) {
 }
 
 // moved returns the rest-pose transforms moved rigidly by a.
-func moved(s *mh.Skeleton, joints []mh.V3, a mh.Affine) []mh.Affine {
+func moved(s *mh.Skeleton, joints []vec3.T, a mh.Affine) []mh.Affine {
 	g := s.Solve(joints, mh.Pose{})
 	for i := range g {
 		g[i] = g[i].Then(a)
@@ -42,12 +44,12 @@ func moved(s *mh.Skeleton, joints []mh.V3, a mh.Affine) []mh.Affine {
 
 // swing returns how far (radians) jiggle bone b turned in g from the
 // animated transform a.
-func swing(s *mh.Skeleton, joints []mh.V3, g []mh.Affine, a mh.Affine, b int) float64 {
+func swing(s *mh.Skeleton, joints []vec3.T, g []mh.Affine, a mh.Affine, b int) float64 {
 	sb := s.Bones[b]
 	h, tl := joints[sb.HeadJoint], joints[sb.TailJoint]
-	want := a.Apply(tl).Sub(a.Apply(h)).Normalize()
-	got := g[b].Apply(tl).Sub(g[b].Apply(h)).Normalize()
-	return math.Acos(min(1, want.Dot(got)))
+	want := vec3.Normalize(vec3.SubVV(a.Apply(tl), a.Apply(h)))
+	got := vec3.Normalize(vec3.SubVV(g[b].Apply(tl), g[b].Apply(h)))
+	return math.Acos(min(1, vec3.IProd(want, got)))
 }
 
 func TestSteadyMotionStays(t *testing.T) {
@@ -61,7 +63,7 @@ func TestSteadyMotionStays(t *testing.T) {
 	// rides along.
 	breast := s.Bone("breast.L")
 	for i := range 420 {
-		a := mh.Affine{R: mh.Identity3(), T: mh.V3{0, 0, 1.4 * float64(i) / 60}}
+		a := mh.Affine{R: mat33.Identity(), T: vec3.T{0, 0, 1.4 * float64(i) / 60}}
 		g := moved(s, joints, a)
 		sim.Step(g, 1.0/60)
 		if i >= 360 {
@@ -85,13 +87,13 @@ func TestStopSwings(t *testing.T) {
 		if i < 60 {
 			x += 3.0 / 60
 		}
-		a := mh.Affine{R: mh.Identity3(), T: mh.V3{0, 0, x}}
+		a := mh.Affine{R: mat33.Identity(), T: vec3.T{0, 0, x}}
 		g := moved(s, joints, a)
 		sim.Step(g, 1.0/60)
 		if i >= 60 {
 			// Forward (+z) of the animated tail is positive.
 			tail := s.Bones[b].TailJoint
-			swings = append(swings, g[b].Apply(joints[tail]).Sub(a.Apply(joints[tail]))[2])
+			swings = append(swings, vec3.SubVV(g[b].Apply(joints[tail]), a.Apply(joints[tail]))[2])
 		}
 	}
 	peak, crossings := 0.0, 0
@@ -128,7 +130,7 @@ func TestLyingSags(t *testing.T) {
 	bones := Bones(s, mh.DefaultFemale())
 	sim := New(s, joints, bones)
 	// Lie on the back: turn the body -90 degrees about x, face up.
-	a := mh.RotateAbout(mh.AxisAngle(mh.V3{1, 0, 0}, -math.Pi/2), mh.V3{})
+	a := mh.RotateAbout(mh.AxisAngle(vec3.T{1, 0, 0}, -math.Pi/2), vec3.T{})
 	var g []mh.Affine
 	for range 300 {
 		g = moved(s, joints, a)
@@ -143,8 +145,8 @@ func TestLyingSags(t *testing.T) {
 	}
 	// The breasts sag toward the body's sides: apart.
 	tl, tr := s.Bones[s.Bone("breast.L")].TailJoint, s.Bones[s.Bone("breast.R")].TailJoint
-	apart := g[s.Bone("breast.L")].Apply(joints[tl]).Sub(g[s.Bone("breast.R")].Apply(joints[tr]))[0]
-	rest := joints[tl].Sub(joints[tr])[0]
+	apart := vec3.SubVV(g[s.Bone("breast.L")].Apply(joints[tl]), g[s.Bone("breast.R")].Apply(joints[tr]))[0]
+	rest := vec3.SubVV(joints[tl], joints[tr])[0]
 	if apart <= rest {
 		t.Errorf("lying down, the nipples are %.3f m apart, %.3f standing", apart, rest)
 	}

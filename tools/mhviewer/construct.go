@@ -5,15 +5,16 @@ package main
 
 import (
 	"fmt"
-	fr "github.com/ahmedtd/gogames/lib/figurerender"
 	"math"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/ahmedtd/gogames/lib/clothing"
+	fr "github.com/ahmedtd/gogames/lib/figurerender"
 	"github.com/ahmedtd/gogames/lib/imui"
 	mh "github.com/ahmedtd/gogames/lib/makehuman"
+	"github.com/ahmedtd/vmath/vec3"
 	"github.com/gogpu/gogpu/input"
 )
 
@@ -258,13 +259,13 @@ func (v *viewer) editorKeys(kb *input.KeyboardState) {
 		if kb.JustPressed(input.KeyLeft) {
 			a = -a
 		}
-		e.tiltGuides(mh.V3{1, 0, 0}, a)
+		e.tiltGuides(vec3.T{1, 0, 0}, a)
 	case e.tool == toolGuide && (kb.JustPressed(input.KeyPageUp) || kb.JustPressed(input.KeyPageDown)):
 		a := guideTilt
 		if kb.JustPressed(input.KeyPageDown) {
 			a = -a
 		}
-		e.tiltGuides(mh.V3{0, 0, 1}, a)
+		e.tiltGuides(vec3.T{0, 0, 1}, a)
 	case kb.JustPressed(input.KeyL):
 		e.setTool(toolSlit)
 	case kb.JustPressed(input.KeyTab) && e.panel != nil:

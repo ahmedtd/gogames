@@ -10,6 +10,7 @@ import (
 	mh "github.com/ahmedtd/gogames/lib/makehuman"
 	"github.com/ahmedtd/gogames/lib/physics"
 	"github.com/ahmedtd/gogames/lib/ragdoll"
+	"github.com/ahmedtd/vmath/mat33"
 	"github.com/ahmedtd/vmath/quat"
 	"github.com/ahmedtd/vmath/vec3"
 )
@@ -56,7 +57,7 @@ const (
 // joints and lim its rest skin, joint positions and limits, as m was
 // made from), standing in pose g (bone transforms, Skeleton.Solve's) on a
 // floor at height ground, in a world of its own.
-func NewPowered(m *biomech.Model, verts, joints []mh.V3, lim mh.Limits, ground float64, g []mh.Affine) (*Powered, error) {
+func NewPowered(m *biomech.Model, verts, joints []vec3.T, lim mh.Limits, ground float64, g []mh.Affine) (*Powered, error) {
 	s := m.Skeleton()
 	rd, err := ragdoll.New(s, verts, joints, lim, ragdoll.Options{Mass: m.Mass})
 	if err != nil {
@@ -106,9 +107,9 @@ func (p *Powered) flatFeet() {
 	for _, f := range []int{p.m.FootL, p.m.FootR} {
 		b := p.rd.Parts[f].Body
 		sole := p.m.Soles[f]
-		up := mh.V3{0, soleRadius, 0}
-		center := mh.V3(b.Pos) // at rest, before Spawn
-		b.Capsule = &physics.Capsule{P0: vec3.T(sole[0].Add(up).Sub(center)), P1: vec3.T(sole[1].Add(up).Sub(center)), Radius: soleRadius}
+		up := vec3.T{0, soleRadius, 0}
+		center := b.Pos // at rest, before Spawn
+		b.Capsule = &physics.Capsule{P0: vec3.SubVV(vec3.AddVV(sole[0], up), center), P1: vec3.SubVV(vec3.AddVV(sole[1], up), center), Radius: soleRadius}
 	}
 }
 
@@ -129,7 +130,7 @@ type muscles struct {
 }
 
 func (u *muscles) MaxTorque(axis vec3.T) float64 {
-	r := u.p.m.EffortAxes(u.joint, mh.V3(axis), u.p.g, u.p.strength[u.joint])
+	r := u.p.m.EffortAxes(u.joint, axis, u.p.g, u.p.strength[u.joint])
 	e := math.Sqrt(r[0]*r[0] + r[1]*r[1] + r[2]*r[2])
 	if e < 1e-12 {
 		return math.Inf(1) // held by ligament and bone, not muscle
@@ -146,7 +147,7 @@ func (p *Powered) targets(g []mh.Affine) []quat.T {
 			continue
 		}
 		parent := p.rd.Parts[part.Parent].Root
-		out[i] = fromM3(g[parent].R.Transpose().Mul(g[part.Root].R))
+		out[i] = fromM3(mat33.MulMM(mat33.Transpose(g[parent].R), g[part.Root].R))
 	}
 	return out
 }

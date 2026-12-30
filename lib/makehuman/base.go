@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/ahmedtd/vmath/vec3"
 )
 
 // assetScale converts MakeHuman asset units (decimeters) to meters.
@@ -18,7 +20,7 @@ const BodyGroup = "body"
 // Base is the hm08 base mesh: every vertex (skin, helper geometry and the
 // small cubes that locate skeleton joints) and its quads, by group.
 type Base struct {
-	Verts []V3
+	Verts []vec3.T
 	UVs   [][2]float64
 	// Quads hold vertex indices; QuadUVs the matching UV indices.
 	Quads   [][4]int32
@@ -53,7 +55,7 @@ func LoadBase(dataDir string) (*Base, error) {
 			if err != nil {
 				return nil, fmt.Errorf("%s:%d: %w", path, line, err)
 			}
-			b.Verts = append(b.Verts, v.Scale(assetScale))
+			b.Verts = append(b.Verts, vec3.MulVS(v, assetScale))
 		case "vt":
 			if len(fs) < 3 {
 				return nil, fmt.Errorf("%s:%d: short vt", path, line)
@@ -108,8 +110,8 @@ func LoadBase(dataDir string) (*Base, error) {
 	return b, nil
 }
 
-func parseV3(fs []string) (V3, error) {
-	var v V3
+func parseV3(fs []string) (vec3.T, error) {
+	var v vec3.T
 	if len(fs) < 3 {
 		return v, fmt.Errorf("short vector")
 	}

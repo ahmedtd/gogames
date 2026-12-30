@@ -1,8 +1,6 @@
 package main
 
 import (
-	"github.com/ahmedtd/gogames/lib/figure"
-	"github.com/ahmedtd/gogames/lib/hairstyle"
 	"io/fs"
 	"maps"
 	"math"
@@ -12,7 +10,10 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/ahmedtd/gogames/lib/figure"
+	"github.com/ahmedtd/gogames/lib/hairstyle"
 	mh "github.com/ahmedtd/gogames/lib/makehuman"
+	"github.com/ahmedtd/vmath/vec3"
 )
 
 // morphResult is one morphed body, ready to upload.
@@ -37,7 +38,7 @@ type morphResult struct {
 	garmentsVersion int
 	// posed holds every skin's vertices as drawn, less ground, for
 	// picking on the body.
-	posed  [][]mh.V3
+	posed  [][]vec3.T
 	height float64
 	// centerZ is the middle of the body's front-to-back extent in
 	// centerBins slices of its height, bottom to top: the camera pivots
@@ -45,14 +46,14 @@ type morphResult struct {
 	centerZ []float64
 	// joints are the rest-pose joint positions, and ground the height
 	// subtracted from every vertex: the bones are drawn from these.
-	joints []mh.V3
+	joints []vec3.T
 	ground float64
 	// rest is the rest-pose body (the base mesh's body vertices), for
 	// fitting the ragdoll.
-	rest []mh.V3
+	rest []vec3.T
 	// restSkins holds every skin's vertices in the rest pose (not less
 	// ground), for cutting guides; restGen counts body shapes.
-	restSkins [][]mh.V3
+	restSkins [][]vec3.T
 	restGen   int
 	targets   int
 	err       error
@@ -173,14 +174,14 @@ func (m *morpher) run() {
 	// The morphed rest body is kept: a pose change only re-skins it.
 	var (
 		lastW        map[string]float64
-		rest, joints []mh.V3
+		rest, joints []vec3.T
 		lo, hi       float64
 		centerZ      []float64
 		targets      int
 		skel         = m.model.Skeleton
-		posed        = make([]mh.V3, 0)
+		posed        = make([]vec3.T, 0)
 		restGen      int // counts body shapes, for the garments' relaxation
-		restSkins    [][]mh.V3
+		restSkins    [][]vec3.T
 		// strands are the grown style for the choice and body shape
 		// strandsKey says.
 		strands    *figure.Strands
@@ -207,7 +208,7 @@ func (m *morpher) run() {
 			}
 			centerZ = depthCenters(rest[:m.model.BodyVerts], lo, hi)
 			joints = skel.JointPositions(rest)
-			restSkins = [][]mh.V3{rest[:m.model.BodyVerts]}
+			restSkins = [][]vec3.T{rest[:m.model.BodyVerts]}
 			for _, p := range m.skins {
 				restSkins = append(restSkins, p.Fit(rest))
 			}
@@ -222,7 +223,7 @@ func (m *morpher) run() {
 		r.rest = rest[:m.model.BodyVerts]
 		r.restSkins, r.restGen = restSkins, restGen
 		verts := rest
-		fit := func(p *mh.Proxy) []mh.V3 { return p.Fit(rest) }
+		fit := func(p *mh.Proxy) []vec3.T { return p.Fit(rest) }
 		var xf []mh.Affine // nil: the rest pose
 		if req.g != nil || len(req.pose) > 0 {
 			g := req.g
@@ -234,14 +235,14 @@ func (m *morpher) run() {
 			posed = slices.Grow(posed[:0], m.model.BodyVerts)[:m.model.BodyVerts]
 			skel.Skin(rest, m.model.BodyVerts, g, posed, nil)
 			verts = posed
-			fit = func(p *mh.Proxy) []mh.V3 { return p.FitPosed(rest, skel, g) }
+			fit = func(p *mh.Proxy) []vec3.T { return p.FitPosed(rest, skel, g) }
 		}
 		// Every skin stands on the rest body's ground, so switching skins
 		// or lifting a foot doesn't make the body jump.
-		drawn := func(vs []mh.V3) []mh.V3 {
-			out := make([]mh.V3, len(vs))
+		drawn := func(vs []vec3.T) []vec3.T {
+			out := make([]vec3.T, len(vs))
 			for i, p := range vs {
-				out[i] = mh.V3{p[0], p[1] - lo, p[2]}
+				out[i] = vec3.T{p[0], p[1] - lo, p[2]}
 			}
 			return out
 		}
@@ -295,7 +296,7 @@ func (m *morpher) run() {
 
 const centerBins = 64
 
-func depthCenters(skin []mh.V3, lo, hi float64) []float64 {
+func depthCenters(skin []vec3.T, lo, hi float64) []float64 {
 	zlo, zhi := make([]float64, centerBins), make([]float64, centerBins)
 	for i := range zlo {
 		zlo[i], zhi[i] = math.Inf(1), math.Inf(-1)

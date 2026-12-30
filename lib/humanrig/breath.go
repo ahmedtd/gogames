@@ -5,6 +5,8 @@ import (
 	"math"
 
 	mh "github.com/ahmedtd/gogames/lib/makehuman"
+	"github.com/ahmedtd/vmath/mat33"
+	"github.com/ahmedtd/vmath/vec3"
 )
 
 // Breathing. How hard she has been working is her exertion, from 0 at
@@ -93,12 +95,12 @@ func (r *Rig) exertion(pose mh.Pose, dt float64) {
 			p, ok0 := b.last[i]
 			q, ok1 := pose[i]
 			if !ok0 {
-				p = mh.Identity3()
+				p = mat33.Identity()
 			}
 			if !ok1 {
-				q = mh.Identity3()
+				q = mat33.Identity()
 			}
-			d := p.Transpose().Mul(q)
+			d := mat33.MulMM(mat33.Transpose(p), q)
 			sum += math.Acos(clamp((d[0]+d[4]+d[8]-1)/2, -1, 1))
 		}
 		speed := sum / float64(len(b.active)) / dt
@@ -141,8 +143,8 @@ func (r *Rig) breathe(pose mh.Pose, dt float64) {
 
 	s, joints := r.body.Skeleton, r.body.Joints
 	g := s.Solve(joints, pose)
-	side := func(bone int) mh.V3 { return g[s.Bones[bone].Parent].R.MulV(mh.V3{1, 0, 0}) }
-	fwd := func(bone int) mh.V3 { return g[s.Bones[bone].Parent].R.MulV(mh.V3{0, 0, 1}) }
+	side := func(bone int) vec3.T { return mat33.MulMV(g[s.Bones[bone].Parent].R, vec3.T{1, 0, 0}) }
+	fwd := func(bone int) vec3.T { return mat33.MulMV(g[s.Bones[bone].Parent].R, vec3.T{0, 0, 1}) }
 	// The chest arches back (up is about the left-to-right the other
 	// way), and the breasts ride out with it.
 	for _, c := range b.chest {

@@ -9,6 +9,7 @@ import (
 	mh "github.com/ahmedtd/gogames/lib/makehuman"
 	"github.com/ahmedtd/vmath/mat33"
 	"github.com/ahmedtd/vmath/quat"
+	"github.com/ahmedtd/vmath/vec3"
 )
 
 // Motion is an animation as one body moves through it (a bake, bound to
@@ -19,18 +20,18 @@ type Motion struct {
 	Loops bool
 	// Travel is how far a loop goes in a round: At carries the place on
 	// by it each round.
-	Travel mh.V3
+	Travel vec3.T
 	// Feet are, by frame, whether each foot (left, right) is planted, as
 	// the animation's contacts say (SetContacts); nil, it is not known.
 	Feet  [2][]bool
 	bones []int
 	turns [][]quat.T // by frame, then by bones
-	place []mh.V3
+	place []vec3.T
 }
 
 // MotionOf binds bake b to skeleton s.
 func MotionOf(s *mh.Skeleton, b *anim.Bake) (*Motion, error) {
-	m := &Motion{Name: b.Name, Rate: b.Rate, Loops: b.Loops, Travel: mh.V3(b.Travel)}
+	m := &Motion{Name: b.Name, Rate: b.Rate, Loops: b.Loops, Travel: vec3.T(b.Travel)}
 	for _, n := range b.Bones {
 		i := s.Bone(n)
 		if i < 0 {
@@ -44,7 +45,7 @@ func MotionOf(s *mh.Skeleton, b *anim.Bake) (*Motion, error) {
 			ts[i] = quat.Normalize(quat.T(q))
 		}
 		m.turns = append(m.turns, ts)
-		m.place = append(m.place, mh.V3(f.Place))
+		m.place = append(m.place, vec3.T(f.Place))
 	}
 	return m, nil
 }
@@ -90,18 +91,18 @@ func (m *Motion) Seconds() float64 {
 // in: between frames, each bone's turn and the offset blend; a loop
 // wraps round, gone on by its travel each round, and otherwise the ends
 // hold.
-func (m *Motion) At(t float64) (mh.Pose, mh.V3) {
+func (m *Motion) At(t float64) (mh.Pose, vec3.T) {
 	n := len(m.turns)
 	f := t * m.Rate
 	var i0, i1 int
 	var u float64
-	var on, last mh.V3 // the travel of the rounds before, and to i1's
+	var on, last vec3.T // the travel of the rounds before, and to i1's
 	if m.Loops {
 		rounds := math.Floor(f / float64(n))
 		f -= rounds * float64(n)
 		i0 = min(int(math.Floor(f)), n-1)
 		i1, u = (i0+1)%n, f-float64(i0)
-		on = m.Travel.Scale(rounds)
+		on = vec3.MulVS(m.Travel, rounds)
 		if i1 == 0 {
 			last = m.Travel
 		}
@@ -114,13 +115,13 @@ func (m *Motion) At(t float64) (mh.Pose, mh.V3) {
 	for k, b := range m.bones {
 		pose[b] = toM3(nlerp(m.turns[i0][k], m.turns[i1][k], u))
 	}
-	a, c := m.place[i0], m.place[i1].Add(last)
-	return pose, on.Add(a.Add(c.Sub(a).Scale(u)))
+	a, c := m.place[i0], vec3.AddVV(m.place[i1], last)
+	return pose, vec3.AddVV(on, vec3.AddVV(a, vec3.MulVS(vec3.SubVV(c, a), u)))
 }
 
 // BlendPoses is a blended a fraction w of the way to b, with each
 // one's offset: a bone posed in only one turns from rest in the other.
-func BlendPoses(a mh.Pose, ap mh.V3, b mh.Pose, bp mh.V3, w float64) (mh.Pose, mh.V3) {
+func BlendPoses(a mh.Pose, ap vec3.T, b mh.Pose, bp vec3.T, w float64) (mh.Pose, vec3.T) {
 	out := make(mh.Pose, max(len(a), len(b)))
 	id := quat.Identity()
 	of := func(p mh.Pose, bone int) quat.T {
@@ -137,7 +138,7 @@ func BlendPoses(a mh.Pose, ap mh.V3, b mh.Pose, bp mh.V3, w float64) (mh.Pose, m
 			out[bone] = toM3(nlerp(id, of(b, bone), w))
 		}
 	}
-	return out, ap.Add(bp.Sub(ap).Scale(w))
+	return out, vec3.AddVV(ap, vec3.MulVS(vec3.SubVV(bp, ap), w))
 }
 
 // nlerp blends quaternion a a fraction u of the way to b, the short way
@@ -149,8 +150,8 @@ func nlerp(a, b quat.T, u float64) quat.T {
 	return quat.Normalize(quat.T{a[0] + u*(b[0]-a[0]), a[1] + u*(b[1]-a[1]), a[2] + u*(b[2]-a[2]), a[3] + u*(b[3]-a[3])})
 }
 
-func toM3(q quat.T) mh.M3   { return mh.M3(quat.Mat33(q)) }
-func fromM3(r mh.M3) quat.T { return quat.FromMat33(mat33.T(r)) }
+func toM3(q quat.T) mat33.T   { return quat.Mat33(q) }
+func fromM3(r mat33.T) quat.T { return quat.FromMat33(r) }
 
 // Player plays motions one after another, fading each into the next.
 // The ground a loop travels is kept: a motion played after it starts
@@ -161,20 +162,20 @@ type Player struct {
 	fade, fadeFor float64
 	// base is the place the playing motion starts from, and prevBase the
 	// last's.
-	base, prevBase mh.V3
+	base, prevBase vec3.T
 }
 
 // Play starts m from its start, the motion playing until now fading out
 // over fade seconds; m starts from where that one's rounds took the
 // body.
 func (p *Player) Play(m *Motion, fade float64) {
-	on := mh.V3{}
+	on := vec3.T{}
 	if c := p.cur; c != nil && c.Loops {
 		// Done at a round's end: the round ended is in, to a frame.
-		on = c.Travel.Scale(math.Floor(p.t/c.Seconds() + 0.5/float64(len(c.turns))))
+		on = vec3.MulVS(c.Travel, math.Floor(p.t/c.Seconds()+0.5/float64(len(c.turns))))
 	}
 	p.cut(fade)
-	p.base = p.base.Add(on)
+	p.base = vec3.AddVV(p.base, on)
 	p.cur, p.t = m, 0
 }
 
@@ -197,7 +198,7 @@ func (p *Player) Swap(m *Motion, fade float64) {
 
 // Place is where the playing motion starts from: the ground the loops
 // played before it travelled.
-func (p *Player) Place() mh.V3 { return p.base }
+func (p *Player) Place() vec3.T { return p.base }
 
 // Motion is the motion playing, and Time how far into it.
 func (p *Player) Motion() *Motion { return p.cur }
@@ -221,18 +222,18 @@ func (p *Player) Step(dt float64) {
 
 // Pose is the pose and offset now: the motion playing's, faded in from
 // the last's. Nothing playing is the rest pose.
-func (p *Player) Pose() (mh.Pose, mh.V3) {
+func (p *Player) Pose() (mh.Pose, vec3.T) {
 	if p.cur == nil {
-		return mh.Pose{}, mh.V3{}
+		return mh.Pose{}, vec3.T{}
 	}
 	pose, place := p.cur.At(p.t)
-	place = place.Add(p.base)
+	place = vec3.AddVV(place, p.base)
 	if p.prev == nil {
 		return pose, place
 	}
 	pp, ppl := p.prev.At(p.prevT)
 	w := p.fade / p.fadeFor
-	return BlendPoses(pp, ppl.Add(p.prevBase), pose, place, w*w*(3-2*w))
+	return BlendPoses(pp, vec3.AddVV(ppl, p.prevBase), pose, place, w*w*(3-2*w))
 }
 
 // Mechanism is the figure's body as lib/biomech's model, for solving
@@ -295,10 +296,10 @@ func SameBody(mods *mh.Modifiers, a, b mh.Values) bool {
 
 // Posed is the bone transforms of a pose with the body offset by place
 // (a motion's), for Step.
-func (f *Figure) Posed(pose mh.Pose, place mh.V3) []mh.Affine {
+func (f *Figure) Posed(pose mh.Pose, place vec3.T) []mh.Affine {
 	g := f.Solve(pose)
 	for i := range g {
-		g[i].T = g[i].T.Add(place)
+		g[i].T = vec3.AddVV(g[i].T, place)
 	}
 	return g
 }

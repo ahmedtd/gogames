@@ -7,6 +7,7 @@ import (
 
 	fr "github.com/ahmedtd/gogames/lib/figurerender"
 	mh "github.com/ahmedtd/gogames/lib/makehuman"
+	"github.com/ahmedtd/vmath/vec3"
 )
 
 // Topology says how to turn a mesh's vertex positions into GPU vertices.
@@ -69,27 +70,27 @@ func UVTopology(faces, faceUVs [][]int32, uvs [][2]float64) *Topology {
 
 // Pack shifts positions down by ground, computes smooth area-weighted
 // normals, and interleaves position, normal and UV as float32.
-func (t *Topology) Pack(verts []mh.V3, ground float64) []byte {
+func (t *Topology) Pack(verts []vec3.T, ground float64) []byte {
 	return t.PackInto(nil, verts, ground)
 }
 
 // PackInto is Pack, reusing out's storage.
-func (t *Topology) PackInto(out []byte, verts []mh.V3, ground float64) []byte {
-	normals := make([]mh.V3, len(verts))
+func (t *Topology) PackInto(out []byte, verts []vec3.T, ground float64) []byte {
+	normals := make([]vec3.T, len(verts))
 	for _, f := range t.Polys {
 		// Newell's method: the area vector of a polygon, planar or not.
-		var n mh.V3
+		var n vec3.T
 		for k, i := range f {
 			a, b := verts[i], verts[f[(k+1)%len(f)]]
-			n = n.Add(a.Cross(b))
+			n = vec3.AddVV(n, vec3.CProd(a, b))
 		}
 		for _, i := range f {
-			normals[i] = normals[i].Add(n)
+			normals[i] = vec3.AddVV(normals[i], n)
 		}
 	}
 	out = slices.Grow(out[:0], len(t.Src)*fr.VertexStride)
 	for gi, i := range t.Src {
-		v, n := verts[i], normals[i].Normalize()
+		v, n := verts[i], vec3.Normalize(normals[i])
 		out = putFloats(out, v[0], v[1]-ground, v[2], n[0], n[1], n[2], float64(t.UVs[gi][0]), float64(t.UVs[gi][1]))
 	}
 	return out

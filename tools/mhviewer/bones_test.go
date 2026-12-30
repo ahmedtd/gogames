@@ -6,6 +6,8 @@ import (
 
 	fr "github.com/ahmedtd/gogames/lib/figurerender"
 	mh "github.com/ahmedtd/gogames/lib/makehuman"
+	"github.com/ahmedtd/vmath/mat33"
+	"github.com/ahmedtd/vmath/vec3"
 )
 
 // handleViewer is poseViewer with a camera on the body and its limbs.
@@ -40,7 +42,7 @@ func TestLimbHandles(t *testing.T) {
 	l := v.limbs["arm.L"]
 	hand := l.End
 	// A bent wrist, to keep.
-	bent := mh.AxisAngle(mh.V3{0, 0, 1}, 0.5)
+	bent := mh.AxisAngle(vec3.T{0, 0, 1}, 0.5)
 	v.pose[hand] = bent
 	x, y := onScreen(t, v, vp, hand)
 	if got := v.pickHandle(x, y, vp); got == nil || got.End != hand {
@@ -72,7 +74,7 @@ func TestLimbHandles(t *testing.T) {
 
 	// The hand's bone, away from the handle, turns the hand alone.
 	heads, tails := s.BoneEnds(v.joints, v.solve(v.pose))
-	mid := v.renderPos(heads[hand].Add(tails[hand].Sub(heads[hand]).Scale(0.9)))
+	mid := v.renderPos(vec3.AddVV(heads[hand], vec3.MulVS(vec3.SubVV(tails[hand], heads[hand]), 0.9)))
 	// Zoom in so the 3 cm bone reaches out of its handle.
 	v.cam.dist = 0.6
 	v.cam.targetX, v.cam.targetY, v.cam.targetZ = mid[0], mid[1], mid[2]
@@ -104,7 +106,7 @@ func TestLimbHandles(t *testing.T) {
 }
 
 // turnBetween is the angle (rad) of the rotation from a to b.
-func turnBetween(a, b mh.M3) float64 {
-	r := a.Transpose().Mul(b)
+func turnBetween(a, b mat33.T) float64 {
+	r := mat33.MulMM(mat33.Transpose(a), b)
 	return math.Acos(min(max((r[0]+r[4]+r[8]-1)/2, -1), 1))
 }

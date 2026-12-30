@@ -5,11 +5,11 @@ import (
 	"testing"
 
 	fr "github.com/ahmedtd/gogames/lib/figurerender"
-	mh "github.com/ahmedtd/gogames/lib/makehuman"
+	"github.com/ahmedtd/vmath/vec3"
 )
 
 // testTarget is a target without meshes, its handles marked present.
-func testTarget(p mh.V3, floor bool) *target {
+func testTarget(p vec3.T, floor bool) *target {
 	t := &target{floor: floor, radius: 0.1}
 	for a := range 3 {
 		if !(floor && a == 1) {
@@ -27,7 +27,7 @@ func TestPickDrag(t *testing.T) {
 	c := camera{yaw: 0, pitch: 0.3, dist: 5, target: [3]float64{0, 1, 0}, fovY: 0.62}
 	const w, h = 800, 600
 	// Where on screen a world point is.
-	screen := func(p mh.V3) (float64, float64) {
+	screen := func(p vec3.T) (float64, float64) {
 		m := c.view()
 		vp := m.ViewProj(float64(w) / h)
 		var q [4]float64
@@ -36,8 +36,8 @@ func TestPickDrag(t *testing.T) {
 		}
 		return (q[0]/q[3] + 1) / 2 * w, (1 - q[1]/q[3]) / 2 * h
 	}
-	move := testTarget(mh.V3{0.5, 0, 0}, true)
-	focus := testTarget(mh.V3{-1, 1.5, 0}, false)
+	move := testTarget(vec3.T{0.5, 0, 0}, true)
+	focus := testTarget(vec3.T{-1, 1.5, 0}, false)
 	ts := []*target{move, focus}
 
 	x, y := screen(move.centre())
@@ -50,14 +50,14 @@ func TestPickDrag(t *testing.T) {
 		t.Errorf("the ball dragged right and down went to %.2f", p)
 	}
 
-	tip := focus.centre().Add(mh.V3{0, 0.25, 0})
+	tip := vec3.AddVV(focus.centre(), vec3.T{0, 0.25, 0})
 	x, y = screen(tip)
 	if g, ok = pickAt(ts, &c, x, y, w, h); !ok || g.t != focus || g.axis != 1 {
 		t.Fatalf("picked %+v, %v: want the focus's up handle", g, ok)
 	}
 	from := focus.p
 	dragAt(&g, &c, x+40, y-60, w, h)
-	if d := focus.p.Sub(from); d[1] <= 0.1 || math.Abs(d[0]) > 1e-9 || math.Abs(d[2]) > 1e-9 {
+	if d := vec3.SubVV(focus.p, from); d[1] <= 0.1 || math.Abs(d[0]) > 1e-9 || math.Abs(d[2]) > 1e-9 {
 		t.Errorf("dragged up its handle, moved by %.3f", d)
 	}
 

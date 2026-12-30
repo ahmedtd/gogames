@@ -10,7 +10,7 @@ import (
 
 	"github.com/ahmedtd/gogames/lib/anim"
 	"github.com/ahmedtd/gogames/lib/imui"
-	mh "github.com/ahmedtd/gogames/lib/makehuman"
+	"github.com/ahmedtd/vmath/mat33"
 )
 
 // animViewer is a viewer of the female body in the Animate mode, without
@@ -443,16 +443,16 @@ func carryAnim() *anim.Animation {
 }
 
 // samePose reports whether two poses agree to within tol.
-func samePose(a, b map[int]mh.M3, tol float64) bool {
-	for _, p := range [2]map[int]mh.M3{a, b} {
+func samePose(a, b map[int]mat33.T, tol float64) bool {
+	for _, p := range [2]map[int]mat33.T{a, b} {
 		for k := range p {
 			x, ok1 := a[k]
 			y, ok2 := b[k]
 			if !ok1 {
-				x = mh.Identity3()
+				x = mat33.Identity()
 			}
 			if !ok2 {
-				y = mh.Identity3()
+				y = mat33.Identity()
 			}
 			for i := range x {
 				if math.Abs(x[i]-y[i]) > tol {

@@ -8,6 +8,8 @@ import (
 	"github.com/ahmedtd/gogames/lib/clothing"
 	"github.com/ahmedtd/gogames/lib/hairstyle"
 	mh "github.com/ahmedtd/gogames/lib/makehuman"
+	"github.com/ahmedtd/vmath/mat33"
+	"github.com/ahmedtd/vmath/vec3"
 )
 
 // TestHeadSpheres: the head's spheres lie inside the skin and fill the
@@ -25,11 +27,11 @@ func TestHeadSpheres(t *testing.T) {
 	}
 	head := sk.Bone("head")
 	hb := sk.Bones[head]
-	mid := joints[hb.HeadJoint].Add(joints[hb.TailJoint]).Scale(0.5)
-	gap := func(p mh.V3) float64 {
+	mid := vec3.MulVS(vec3.AddVV(joints[hb.HeadJoint], joints[hb.TailJoint]), 0.5)
+	gap := func(p vec3.T) float64 {
 		g := math.Inf(1)
 		for _, s := range sps {
-			g = min(g, p.Sub(mh.V3(s.Center)).Len()-s.Radius)
+			g = min(g, vec3.SubVV(p, s.Center).Norm()-s.Radius)
 		}
 		return g
 	}
@@ -56,9 +58,9 @@ func TestHeadSpheres(t *testing.T) {
 	for i, c := range rd.Capsules(identityPose(len(sk.Bones))) {
 		if rd.Parts[i].Name == "head" {
 			top := joints[hb.TailJoint]
-			ab := mh.V3(c.P1).Sub(mh.V3(c.P0))
-			tt := min(max(top.Sub(mh.V3(c.P0)).Dot(ab)/ab.Dot(ab), 0), 1)
-			capGap = top.Sub(mh.V3(c.P0).Add(ab.Scale(tt))).Len() - c.Radius
+			ab := vec3.SubVV(c.P1, c.P0)
+			tt := min(max(vec3.IProd(vec3.SubVV(top, c.P0), ab)/vec3.IProd(ab, ab), 0), 1)
+			capGap = vec3.SubVV(top, vec3.AddVV(c.P0, vec3.MulVS(ab, tt))).Norm() - c.Radius
 		}
 	}
 	t.Logf("scalp: %d vertices, %d within 1 cm of a sphere, %d poking through; the head capsule's top %.3f m from the crown", scalp, near, inside, capGap)
@@ -90,7 +92,7 @@ func TestStyleHang(t *testing.T) {
 	root := sk.Bone("root")
 	top := joints[sk.Bones[sk.Bone("head")].TailJoint]
 	hip := joints[sk.Bones[sk.Bone("upperleg01.L")].HeadJoint]
-	flip := mh.RotateAbout(mh.AxisAngle(mh.V3{0, 0, 1}, math.Pi), hip)
+	flip := mh.RotateAbout(mh.AxisAngle(vec3.T{0, 0, 1}, math.Pi), hip)
 	upside := identityPose(len(sk.Bones))
 	for i := range upside {
 		upside[i] = flip
@@ -109,13 +111,13 @@ func TestStyleHang(t *testing.T) {
 			s.Simulated()
 			last = 0
 			for i, p := range s.Sim.X {
-				d := p.Sub(s.Sim.Target[i]).Len()
+				d := vec3.SubVV(p, s.Sim.Target[i]).Norm()
 				far, last = max(far, d), max(last, d)
 			}
 			for _, sp := range head {
-				c := xf[sp.Bone].Apply(mh.V3(sp.Center))
+				c := xf[sp.Bone].Apply(sp.Center)
 				for _, p := range s.Sim.X {
-					inside = max(inside, sp.Radius-p.Sub(c).Len())
+					inside = max(inside, sp.Radius-vec3.SubVV(p, c).Norm())
 				}
 			}
 		}
@@ -135,8 +137,8 @@ func TestStyleHang(t *testing.T) {
 	nodAt := joints[sk.Bones[neck].HeadJoint]
 	hop := func(frame int) []mh.Affine {
 		tt := float64(frame) * DrapeStep
-		up := mh.Affine{R: mh.Identity3(), T: mh.V3{0, 0.15 * math.Abs(math.Sin(2*math.Pi*tt)), 0}}
-		nod := mh.RotateAbout(mh.AxisAngle(mh.V3{1, 0, 0}, 0.35*math.Sin(4*math.Pi*tt)), nodAt)
+		up := mh.Affine{R: mat33.Identity(), T: vec3.T{0, 0.15 * math.Abs(math.Sin(2*math.Pi*tt)), 0}}
+		nod := mh.RotateAbout(mh.AxisAngle(vec3.T{1, 0, 0}, 0.35*math.Sin(4*math.Pi*tt)), nodAt)
 		xf := identityPose(len(sk.Bones))
 		for b := range xf {
 			xf[b] = up

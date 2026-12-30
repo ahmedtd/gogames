@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	mh "github.com/ahmedtd/gogames/lib/makehuman"
+	"github.com/ahmedtd/vmath/vec3"
 )
 
 // FemaleSkin is the default skin garments are fitted to.
@@ -217,7 +218,7 @@ func TestSurfaceMirror(t *testing.T) {
 				t.Fatalf("mirror of %v (%v) is off the skin", uv, muv)
 			}
 			q := s.PointAt(s.Rest, mt, mb)
-			worst = max(worst, q.Sub(mh.V3{-p[0], p[1], p[2]}).Len())
+			worst = max(worst, vec3.SubVV(q, vec3.T{-p[0], p[1], p[2]}).Norm())
 			back, ok := s.MirrorUV(muv)
 			if !ok || math.Hypot(back[0]-uv[0], back[1]-uv[1]) > 1e-3 {
 				t.Errorf("mirroring %v twice gave %v", uv, back)
@@ -262,7 +263,7 @@ func nearFold(s *Surface, ti int) bool {
 	third := [3]float64{1. / 3, 1. / 3, 1. / 3}
 	p := s.PointAt(s.Rest, ti, third)
 	for _, f := range s.Folds {
-		if s.PointAt(s.Rest, int(f), third).Sub(p).Len() < foldRadius {
+		if vec3.SubVV(s.PointAt(s.Rest, int(f), third), p).Norm() < foldRadius {
 			return true
 		}
 	}

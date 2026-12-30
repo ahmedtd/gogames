@@ -6,11 +6,12 @@ package main
 
 import (
 	"encoding/binary"
-	fr "github.com/ahmedtd/gogames/lib/figurerender"
 	"math"
 
 	"github.com/ahmedtd/gogames/lib/clothing"
+	fr "github.com/ahmedtd/gogames/lib/figurerender"
 	mh "github.com/ahmedtd/gogames/lib/makehuman"
+	"github.com/ahmedtd/vmath/vec3"
 )
 
 const (
@@ -101,25 +102,25 @@ func (v *viewer) updateGuides() error {
 		if !ok || b < 0 || xf == nil {
 			continue
 		}
-		ref := mh.V3{0, 1, 0}
+		ref := vec3.T{0, 1, 0}
 		if math.Abs(n[1]) > 0.9 {
-			ref = mh.V3{1, 0, 0}
+			ref = vec3.T{1, 0, 0}
 		}
-		u := n.Cross(ref).Normalize()
-		w := n.Cross(u)
-		place := func(p mh.V3) v3 { return v.renderPos(xf[b].Apply(p)) }
+		u := vec3.Normalize(vec3.CProd(n, ref))
+		w := vec3.CProd(n, u)
+		place := func(p vec3.T) v3 { return v.renderPos(xf[b].Apply(p)) }
 		var corner [4]v3
 		for k := range corner {
 			su, sw := float64(k&1*2-1), float64(k>>1*2-1)
 			if k == 3 || k == 2 {
 				su = -su // round the square: (-,-) (+,-) (+,+) (-,+)
 			}
-			corner[k] = place(c.Add(u.Scale(su * guideFrame)).Add(w.Scale(sw * guideFrame)))
+			corner[k] = place(vec3.AddVV(vec3.AddVV(c, vec3.MulVS(u, su*guideFrame)), vec3.MulVS(w, sw*guideFrame)))
 		}
 		for k := range corner {
 			*out = tube(*out, corner[k], corner[(k+1)%4], guideFrameTube)
 		}
-		*out = tube(*out, place(c), place(c.Add(n.Scale(guideArrow))), guideFrameTube*1.5)
+		*out = tube(*out, place(c), place(vec3.AddVV(c, vec3.MulVS(n, guideArrow))), guideFrameTube*1.5)
 	}
 	for _, m := range []struct {
 		mesh *fr.Mesh
@@ -139,7 +140,7 @@ func (v *viewer) updateGuides() error {
 // guideKey is what the 3D guides were last built for.
 type guideKey struct {
 	gen     int
-	posed   *mh.V3
+	posed   *vec3.T
 	skin    int
 	ragdoll bool
 }

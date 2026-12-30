@@ -4,6 +4,8 @@ import (
 	"image"
 	"image/color"
 	"math"
+
+	"github.com/ahmedtd/vmath/vec3"
 )
 
 // raster is a rendered view of a mesh: the triangle covering each pixel
@@ -21,7 +23,7 @@ func newRaster(w, h int) *raster {
 }
 
 // render rasterizes tris of the positions pos through camera v.
-func (r *raster) render(pos []V3, tris [][3]int32, v *view) {
+func (r *raster) render(pos []vec3.T, tris [][3]int32, v *view) {
 	if cap(r.PX) < len(pos) {
 		r.PX, r.PY = make([]float64, len(pos)), make([]float64, len(pos))
 	}
@@ -82,7 +84,7 @@ func (r *raster) mask() []uint8 {
 
 // shade draws the rendered mesh with headlight Lambert shading over bg (or
 // a flat background if bg is nil), tinted per triangle by tint (may be nil).
-func (r *raster) shade(pos []V3, tris [][3]int32, v *view, bg *image.NRGBA, tint func(tri int) color.NRGBA) *image.NRGBA {
+func (r *raster) shade(pos []vec3.T, tris [][3]int32, v *view, bg *image.NRGBA, tint func(tri int) color.NRGBA) *image.NRGBA {
 	img := image.NewNRGBA(image.Rect(0, 0, r.W, r.H))
 	if bg != nil {
 		copy(img.Pix, bg.Pix)
@@ -96,10 +98,10 @@ func (r *raster) shade(pos []V3, tris [][3]int32, v *view, bg *image.NRGBA, tint
 			continue
 		}
 		tr := tris[t]
-		n := pos[tr[1]].Sub(pos[tr[0]]).Cross(pos[tr[2]].Sub(pos[tr[0]])).Normalize()
-		c := pos[tr[0]].Add(pos[tr[1]]).Add(pos[tr[2]]).Scale(1.0 / 3)
-		toCam := v.axis.Sub(c).Normalize()
-		l := math.Abs(n.Dot(toCam))
+		n := vec3.Normalize(vec3.CProd(vec3.SubVV(pos[tr[1]], pos[tr[0]]), vec3.SubVV(pos[tr[2]], pos[tr[0]])))
+		c := vec3.MulVS(vec3.AddVV(vec3.AddVV(pos[tr[0]], pos[tr[1]]), pos[tr[2]]), 1.0/3)
+		toCam := vec3.Normalize(vec3.SubVV(v.axis, c))
+		l := math.Abs(vec3.IProd(n, toCam))
 		s := 0.25 + 0.75*l
 		base := color.NRGBA{215, 190, 175, 255}
 		if tint != nil {

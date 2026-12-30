@@ -3,7 +3,7 @@ package hairstyle
 import (
 	"math"
 
-	mh "github.com/ahmedtd/gogames/lib/makehuman"
+	"github.com/ahmedtd/vmath/vec3"
 )
 
 // Hair's volume (docs/hairstyles.md, volume): each guide stands for the
@@ -42,27 +42,27 @@ const (
 // and its overflow, counting what of the node is inside the body as full
 // (a node with no hair has none, so only those with hair ask the body).
 type volGrid struct {
-	origin mh.V3
+	origin vec3.T
 	dims   [3]int
 	hair   []float64
 	over   []float64
 	// grad is the overflow's gradient at each node holding hair (per
 	// cell); any says some node overflows.
-	grad []mh.V3
+	grad []vec3.T
 	any  bool
 	// off are a cell's corners' offsets from its low corner's index.
 	off [8]int
 	// solidAt is the signed distance from p to the body's surface
 	// (negative inside, +Inf for far).
-	solidAt func(p mh.V3) float64
+	solidAt func(p vec3.T) float64
 	// framed, if set, is told when a build has placed the grid, before
 	// it asks solidAt.
 	framed func()
 }
 
 // build spreads the points' room vol (m³) into a new grid round them.
-func (g *volGrid) build(x []mh.V3, vol []float64) {
-	lo, hi := mh.V3{math.Inf(1), math.Inf(1), math.Inf(1)}, mh.V3{math.Inf(-1), math.Inf(-1), math.Inf(-1)}
+func (g *volGrid) build(x []vec3.T, vol []float64) {
+	lo, hi := vec3.T{math.Inf(1), math.Inf(1), math.Inf(1)}, vec3.T{math.Inf(-1), math.Inf(-1), math.Inf(-1)}
 	for i, p := range x {
 		if vol[i] > 0 {
 			for k := range 3 {
@@ -80,7 +80,7 @@ func (g *volGrid) build(x []mh.V3, vol []float64) {
 		}
 	}
 	if cap(g.hair) < n {
-		g.hair, g.over, g.grad = make([]float64, n), make([]float64, n), make([]mh.V3, n)
+		g.hair, g.over, g.grad = make([]float64, n), make([]float64, n), make([]vec3.T, n)
 	}
 	g.hair, g.over, g.grad = g.hair[:n], g.over[:n], g.grad[:n]
 	g.any = false
@@ -117,7 +117,7 @@ func (g *volGrid) build(x []mh.V3, vol []float64) {
 				if h := g.hair[i]; h > 0 {
 					solid := 0.0
 					if g.solidAt != nil {
-						p := g.origin.Add(mh.V3{float64(x), float64(y), float64(z)}.Scale(volCell))
+						p := vec3.AddVV(g.origin, vec3.MulVS(vec3.T{float64(x), float64(y), float64(z)}, volCell))
 						solid = min(max(0.5-g.solidAt(p)/volCell, 0), 1)
 					}
 					g.over[i] = max(h+solid-1, 0)
@@ -139,7 +139,7 @@ func (g *volGrid) build(x []mh.V3, vol []float64) {
 			for x := range g.dims[0] {
 				if g.hair[i] > 0 && x > 0 && y > 0 && z > 0 && x+1 < g.dims[0] && y+1 < g.dims[1] && z+1 < g.dims[2] {
 					o := g.over
-					g.grad[i] = mh.V3{o[i+1] - o[i-1], o[i+sy] - o[i-sy], o[i+sz] - o[i-sz]}.Scale(0.5)
+					g.grad[i] = vec3.MulVS(vec3.T{o[i+1] - o[i-1], o[i+sy] - o[i-sy], o[i+sz] - o[i-sz]}, 0.5)
 				}
 				i++
 			}
@@ -149,7 +149,7 @@ func (g *volGrid) build(x []mh.V3, vol []float64) {
 
 // cell is p's cell, by its low corner's index, and its corners'
 // trilinear weights (in off's order), if the cell is in the grid.
-func (g *volGrid) cell(p mh.V3) (int, [8]float64, bool) {
+func (g *volGrid) cell(p vec3.T) (int, [8]float64, bool) {
 	var c [3]int
 	var f [3]float64
 	for k := range 3 {
@@ -176,24 +176,24 @@ func (g *volGrid) index(x, y, z int) int { return (z*g.dims[1]+y)*g.dims[0] + x 
 
 // push is how far a point at p is pushed: down the overflow's gradient,
 // at the nodes round it blended trilinearly.
-func (g *volGrid) push(p mh.V3) mh.V3 {
+func (g *volGrid) push(p vec3.T) vec3.T {
 	if !g.any {
-		return mh.V3{}
+		return vec3.T{}
 	}
 	at, w, ok := g.cell(p)
 	if !ok {
-		return mh.V3{}
+		return vec3.T{}
 	}
-	var grad mh.V3
+	var grad vec3.T
 	for k, o := range g.off {
 		gk := &g.grad[at+o]
 		grad[0] += gk[0] * w[k]
 		grad[1] += gk[1] * w[k]
 		grad[2] += gk[2] * w[k]
 	}
-	d := grad.Scale(-volPush * volCell)
-	if l, m := d.Len(), volMaxMove*volCell; l > m {
-		d = d.Scale(m / l)
+	d := vec3.MulVS(grad, -volPush*volCell)
+	if l, m := d.Norm(), volMaxMove*volCell; l > m {
+		d = vec3.MulVS(d, m/l)
 	}
 	return d
 }
@@ -227,13 +227,13 @@ func abs(x int) int {
 
 // unpushed is velocity v less its part against push d: hair pushed out
 // of crowded hair stops moving into it, as at a collider.
-func unpushed(v, d mh.V3) mh.V3 {
-	l2 := d.Dot(d)
+func unpushed(v, d vec3.T) vec3.T {
+	l2 := vec3.IProd(d, d)
 	if l2 == 0 {
 		return v
 	}
-	if a := v.Dot(d); a < 0 {
-		return v.Sub(d.Scale(a / l2))
+	if a := vec3.IProd(v, d); a < 0 {
+		return vec3.SubVV(v, vec3.MulVS(d, a/l2))
 	}
 	return v
 }

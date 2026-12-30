@@ -5,23 +5,25 @@ import (
 
 	fr "github.com/ahmedtd/gogames/lib/figurerender"
 	mh "github.com/ahmedtd/gogames/lib/makehuman"
+	"github.com/ahmedtd/vmath/mat33"
+	"github.com/ahmedtd/vmath/vec3"
 )
 
 // skinned is a mesh baked at rest, posed by linear blend skinning alone:
 // each position's rest place and normal, and its bone influences.
 type skinned struct {
 	topo   *Topology // GPU vertices over the positions; nil to pose only
-	pos    []mh.V3
-	normal []mh.V3
+	pos    []vec3.T
+	normal []vec3.T
 	inf    [][]mh.Influence
 
 	// The last pose's positions and normals.
-	posed, posedN []mh.V3
+	posed, posedN []vec3.T
 }
 
 // newSkinned bakes positions pos with influences inf; the normals are
 // topo's at rest (as Pack computes them), or normals if given.
-func newSkinned(topo *Topology, pos, normals []mh.V3, inf [][]mh.Influence) *skinned {
+func newSkinned(topo *Topology, pos, normals []vec3.T, inf [][]mh.Influence) *skinned {
 	if normals == nil {
 		normals = topo.normals(pos)
 	}
@@ -32,7 +34,7 @@ func newSkinned(topo *Topology, pos, normals []mh.V3, inf [][]mh.Influence) *ski
 // normal turns with the blended linear part.
 func (s *skinned) pose(xf []mh.Affine) {
 	if len(s.posed) != len(s.pos) {
-		s.posed, s.posedN = make([]mh.V3, len(s.pos)), make([]mh.V3, len(s.pos))
+		s.posed, s.posedN = make([]vec3.T, len(s.pos)), make([]vec3.T, len(s.pos))
 	}
 	for i, p := range s.pos {
 		var t mh.Affine
@@ -41,10 +43,10 @@ func (s *skinned) pose(xf []mh.Affine) {
 			for j := range t.R {
 				t.R[j] += b.R[j] * w
 			}
-			t.T = t.T.Add(b.T.Scale(w))
+			t.T = vec3.AddVV(t.T, vec3.MulVS(b.T, w))
 		}
 		s.posed[i] = t.Apply(p)
-		s.posedN[i] = t.R.MulV(s.normal[i]).Normalize()
+		s.posedN[i] = vec3.Normalize(mat33.MulMV(t.R, s.normal[i]))
 	}
 }
 
@@ -72,20 +74,20 @@ func (s *skinned) gpuInfluences() []fr.Influence {
 
 // normals are smooth area-weighted normals of the polygons at verts
 // (Newell's method: the area vector of a polygon, planar or not).
-func (t *Topology) normals(verts []mh.V3) []mh.V3 {
-	normals := make([]mh.V3, len(verts))
+func (t *Topology) normals(verts []vec3.T) []vec3.T {
+	normals := make([]vec3.T, len(verts))
 	for _, f := range t.Polys {
-		var n mh.V3
+		var n vec3.T
 		for k, i := range f {
 			a, b := verts[i], verts[f[(k+1)%len(f)]]
-			n = n.Add(a.Cross(b))
+			n = vec3.AddVV(n, vec3.CProd(a, b))
 		}
 		for _, i := range f {
-			normals[i] = normals[i].Add(n)
+			normals[i] = vec3.AddVV(normals[i], n)
 		}
 	}
 	for i := range normals {
-		normals[i] = normals[i].Normalize()
+		normals[i] = vec3.Normalize(normals[i])
 	}
 	return normals
 }

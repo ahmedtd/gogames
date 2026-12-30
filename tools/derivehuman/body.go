@@ -4,6 +4,8 @@ import (
 	"math"
 
 	mh "github.com/ahmedtd/gogames/lib/makehuman"
+	"github.com/ahmedtd/vmath/mat33"
+	"github.com/ahmedtd/vmath/vec3"
 )
 
 // Pose is the small set of joint angles the photos need, relative to the
@@ -28,8 +30,8 @@ type body struct {
 	m *mh.Model
 	// rest is every base vertex (skin, helpers and joint cubes), grounded so
 	// the soles touch y = 0, with any free-form offsets applied to the skin.
-	rest   []V3
-	joints []V3
+	rest   []vec3.T
+	joints []vec3.T
 	tris   [][3]int32
 	nBody  int
 	height float64
@@ -51,9 +53,9 @@ func newBody(m *mh.Model, targets map[string]float64) (*body, error) {
 // newBodyFromVerts builds a body from morphed vertices plus optional
 // per-skin-vertex offsets. Joints are located before the offsets, so the
 // offsets move the skin and not the skeleton.
-func newBodyFromVerts(m *mh.Model, verts []V3, offsets []V3) *body {
+func newBodyFromVerts(m *mh.Model, verts []vec3.T, offsets []vec3.T) *body {
 	b := &body{m: m, nBody: m.BodyVerts, tris: m.Triangles()}
-	b.rest = append([]V3(nil), verts...)
+	b.rest = append([]vec3.T(nil), verts...)
 	lo, hi := math.Inf(1), math.Inf(-1)
 	for _, p := range b.rest[:b.nBody] {
 		lo, hi = min(lo, p[1]), max(hi, p[1])
@@ -63,7 +65,7 @@ func newBodyFromVerts(m *mh.Model, verts []V3, offsets []V3) *body {
 	}
 	b.joints = m.Skeleton.JointPositions(b.rest)
 	for i, d := range offsets {
-		b.rest[i] = b.rest[i].Add(d)
+		b.rest[i] = vec3.AddVV(b.rest[i], d)
 	}
 	b.height = hi - lo
 	s := m.Skeleton
@@ -74,12 +76,12 @@ func newBodyFromVerts(m *mh.Model, verts []V3, offsets []V3) *body {
 }
 
 func (b *body) skeletonPose(p Pose) mh.Pose {
-	z, x := V3{0, 0, 1}, V3{1, 0, 0}
+	z, x := vec3.T{0, 0, 1}, vec3.T{1, 0, 0}
 	pose := mh.Pose{}
 	// The left arm is at +X: raising it turns +X toward +Y, a positive
 	// rotation about +Z. Mirror for the right.
-	pose[b.bones.armL] = mh.AxisAngle(x, -p.FlexL).Mul(mh.AxisAngle(z, p.ArmL))
-	pose[b.bones.armR] = mh.AxisAngle(x, -p.FlexR).Mul(mh.AxisAngle(z, -p.ArmR))
+	pose[b.bones.armL] = mat33.MulMM(mh.AxisAngle(x, -p.FlexL), mh.AxisAngle(z, p.ArmL))
+	pose[b.bones.armR] = mat33.MulMM(mh.AxisAngle(x, -p.FlexR), mh.AxisAngle(z, -p.ArmR))
 	if p.ElbowL != 0 {
 		pose[b.bones.foreL] = mh.AxisAngle(x, -p.ElbowL)
 	}
@@ -92,15 +94,15 @@ func (b *body) skeletonPose(p Pose) mh.Pose {
 }
 
 // pose returns the posed skin vertices.
-func (b *body) pose(p Pose) []V3 {
-	out := make([]V3, b.nBody)
+func (b *body) pose(p Pose) []vec3.T {
+	out := make([]vec3.T, b.nBody)
 	b.poseInto(p, out, nil)
 	return out
 }
 
 // poseInto writes posed skin vertices to out and, if lin is not nil, each
 // vertex's blended rotation.
-func (b *body) poseInto(p Pose, out []V3, lin []mh.M3) {
+func (b *body) poseInto(p Pose, out []vec3.T, lin []mat33.T) {
 	g := b.m.Skeleton.Solve(b.joints, b.skeletonPose(p))
 	b.m.Skeleton.Skin(b.rest, b.nBody, g, out, lin)
 }
@@ -111,6 +113,6 @@ func (b *body) armAngle() float64 {
 	s := b.m.Skeleton
 	sh := b.joints[s.Bones[b.bones.armL].HeadJoint]
 	wr := b.joints[s.Bones[s.Bone("wrist.L")].HeadJoint]
-	d := wr.Sub(sh)
+	d := vec3.SubVV(wr, sh)
 	return math.Atan2(-d[1], d[0])
 }

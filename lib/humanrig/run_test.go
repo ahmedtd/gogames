@@ -4,7 +4,7 @@ import (
 	"math"
 	"testing"
 
-	mh "github.com/ahmedtd/gogames/lib/makehuman"
+	"github.com/ahmedtd/vmath/vec3"
 )
 
 // TestRuns: at full pace she runs, at the run's speed, the walk blended
@@ -16,11 +16,11 @@ func TestRuns(t *testing.T) {
 		r := testRig(t, 0)
 		r.Tuning.LockFeet = lock
 		r.SetPace(math.Inf(1))
-		r.MoveTo(mh.V3{0, 0, 12})
-		r.Focus(mh.V3{0, 1.5, 30})
+		r.MoveTo(vec3.T{0, 0, 12})
+		r.Focus(vec3.T{0, 1.5, 30})
 		var top, run float64
 		slid[k], _ = slide(r, 9, func(float64) {
-			top, run = max(top, r.Velocity().Len()), max(run, r.Blend().Run)
+			top, run = max(top, r.Velocity().Norm()), max(run, r.Blend().Run)
 		})
 		if !lock {
 			continue
@@ -31,7 +31,7 @@ func TestRuns(t *testing.T) {
 		if run < 0.99 {
 			t.Errorf("the walk ran at most %.2f, want all the way", run)
 		}
-		if d := r.Position().Sub(mh.V3{0, 0, 12}).Len(); r.Moving() || d > r.Tuning.Arrive {
+		if d := vec3.SubVV(r.Position(), vec3.T{0, 0, 12}).Norm(); r.Moving() || d > r.Tuning.Arrive {
 			t.Errorf("ended %.2f m from the target (moving %v)", d, r.Moving())
 		}
 		if b := r.Blend(); b.Idle < 0.99 || b.Run > 0 {
@@ -50,21 +50,21 @@ func TestPace(t *testing.T) {
 	for _, c := range []struct {
 		name  string
 		pace  float64
-		focus mh.V3
+		focus vec3.T
 		gait  Gait
 	}{
-		{"slow", 0.6, mh.V3{0, 1.5, 30}, Walk},
-		{"strafe", math.Inf(1), mh.V3{-100, 1.5, 12}, StrafeLeft},
-		{"back", math.Inf(1), mh.V3{0, 1.5, -10}, WalkBack},
+		{"slow", 0.6, vec3.T{0, 1.5, 30}, Walk},
+		{"strafe", math.Inf(1), vec3.T{-100, 1.5, 12}, StrafeLeft},
+		{"back", math.Inf(1), vec3.T{0, 1.5, -10}, WalkBack},
 	} {
 		r := testRig(t, 0)
 		r.SetPace(c.pace)
-		r.MoveTo(mh.V3{0, 0, 12})
+		r.MoveTo(vec3.T{0, 0, 12})
 		r.Focus(c.focus)
 		var top, run float64
 		for range int(4 / dt) {
 			r.Step(dt)
-			top, run = max(top, r.Velocity().Len()), max(run, r.Blend().Run)
+			top, run = max(top, r.Velocity().Norm()), max(run, r.Blend().Run)
 		}
 		want := min(c.pace, r.speed(c.gait))
 		if g := r.Blend().Gait; g != c.gait {

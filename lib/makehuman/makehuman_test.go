@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+
+	"github.com/ahmedtd/vmath/vec3"
 )
 
 // testDataDir finds the vendored assets (third_party/makehuman/data), or
@@ -70,10 +72,10 @@ func TestSkinIdentity(t *testing.T) {
 	verts := m.Base.Verts
 	joints := s.JointPositions(verts)
 	g := s.Solve(joints, Pose{})
-	out := make([]V3, m.BodyVerts)
+	out := make([]vec3.T, m.BodyVerts)
 	s.Skin(verts, m.BodyVerts, g, out, nil)
 	for i := range out {
-		if out[i].Sub(verts[i]).Len() > 1e-9 {
+		if vec3.SubVV(out[i], verts[i]).Norm() > 1e-9 {
 			t.Fatalf("vertex %d moved under the identity pose", i)
 		}
 	}
@@ -82,11 +84,11 @@ func TestSkinIdentity(t *testing.T) {
 	if arm < 0 {
 		t.Fatal("no upperarm01.L")
 	}
-	g = s.Solve(joints, Pose{arm: AxisAngle(V3{0, 0, 1}, 0.5)})
+	g = s.Solve(joints, Pose{arm: AxisAngle(vec3.T{0, 0, 1}, 0.5)})
 	s.Skin(verts, m.BodyVerts, g, out, nil)
 	var moved int
 	for i := range out {
-		if out[i].Sub(verts[i]).Len() > 1e-3 {
+		if vec3.SubVV(out[i], verts[i]).Norm() > 1e-3 {
 			moved++
 		}
 	}
@@ -167,23 +169,23 @@ func TestEyes(t *testing.T) {
 		}
 
 		fit := p.Fit(m.Base.Verts)
-		var shift V3
+		var shift vec3.T
 		for i, v := range fit {
-			shift = shift.Add(p.Verts[i].Sub(v))
+			shift = vec3.AddVV(shift, vec3.SubVV(p.Verts[i], v))
 		}
-		shift = shift.Scale(1 / float64(len(fit)))
+		shift = vec3.MulVS(shift, 1/float64(len(fit)))
 		var worst float64
 		for i, v := range fit {
-			worst = max(worst, v.Add(shift).Sub(p.Verts[i]).Len())
+			worst = max(worst, vec3.SubVV(vec3.AddVV(v, shift), p.Verts[i]).Norm())
 		}
 		t.Logf("%s: %d verts, %d faces; OBJ frame shift %.1f mm, worst residual %.2f mm",
-			variant, len(fit), len(p.Faces), shift.Len()*1000, worst*1000)
+			variant, len(fit), len(p.Faces), shift.Norm()*1000, worst*1000)
 		if worst > 8e-3 {
 			t.Errorf("%s: fit misses the authored mesh by %.1f mm", variant, worst*1000)
 		}
 
 		// Helper vertices for both eyes are 14598..14741.
-		lo, hi := V3{1e9, 1e9, 1e9}, V3{-1e9, -1e9, -1e9}
+		lo, hi := vec3.T{1e9, 1e9, 1e9}, vec3.T{-1e9, -1e9, -1e9}
 		for _, v := range morphed[14598:14742] {
 			for k := range 3 {
 				lo[k], hi[k] = min(lo[k], v[k]), max(hi[k], v[k])
@@ -227,20 +229,20 @@ func TestProxyMeshes(t *testing.T) {
 			t.Fatal(err)
 		}
 		fit := p.Fit(authored)
-		var shift V3
+		var shift vec3.T
 		for i, v := range fit {
-			shift = shift.Add(p.Verts[i].Sub(v))
+			shift = vec3.AddVV(shift, vec3.SubVV(p.Verts[i], v))
 		}
-		shift = shift.Scale(1 / float64(len(fit)))
+		shift = vec3.MulVS(shift, 1/float64(len(fit)))
 		var worst, mean float64
 		for i, v := range fit {
-			d := v.Add(shift).Sub(p.Verts[i]).Len()
+			d := vec3.SubVV(vec3.AddVV(v, shift), p.Verts[i]).Norm()
 			worst = max(worst, d)
 			mean += d
 		}
 		mean /= float64(len(fit))
 		t.Logf("%s: %d verts, %d faces; shift %.1f mm, residual mean %.2f mm, worst %.2f mm",
-			name, len(fit), len(p.Faces), shift.Len()*1000, mean*1000, worst*1000)
+			name, len(fit), len(p.Faces), shift.Norm()*1000, mean*1000, worst*1000)
 		if mean > 8e-3 {
 			t.Errorf("%s: fit misses the authored mesh by %.1f mm on average", name, mean*1000)
 		}
@@ -273,7 +275,7 @@ func TestLimbIK(t *testing.T) {
 	}
 	s := m.Skeleton
 	joints := s.JointPositions(verts)
-	head := func(pose Pose, b int) V3 {
+	head := func(pose Pose, b int) vec3.T {
 		return s.Solve(joints, pose)[b].Apply(joints[s.Bones[b].HeadJoint])
 	}
 	for name, l := range s.Limbs() {
@@ -284,11 +286,11 @@ func TestLimbIK(t *testing.T) {
 		shoulder, end := head(pose, l.Upper), head(pose, l.End)
 		footR := s.Solve(joints, pose)[l.End].R
 		// Reachable: pull the end in towards the shoulder and sideways.
-		target := shoulder.Add(end.Sub(shoulder).Scale(0.6)).Add(V3{0, 0, 0.1})
+		target := vec3.AddVV(vec3.AddVV(shoulder, vec3.MulVS(vec3.SubVV(end, shoulder), 0.6)), vec3.T{0, 0, 0.1})
 		for range 3 { // re-solving from the solved pose must stay put
 			s.SolveLimb(joints, pose, nil, l, target, true)
 		}
-		if d := head(pose, l.End).Sub(target).Len(); d > 1e-3 {
+		if d := vec3.SubVV(head(pose, l.End), target).Norm(); d > 1e-3 {
 			t.Errorf("%s: end %.4f m from a reachable target", name, d)
 		}
 		g := s.Solve(joints, pose)
@@ -299,10 +301,10 @@ func TestLimbIK(t *testing.T) {
 			}
 		}
 		// Out of reach: the limb points straight at it.
-		far := shoulder.Add(V3{0, 0, 5})
+		far := vec3.AddVV(shoulder, vec3.T{0, 0, 5})
 		s.SolveLimb(joints, pose, nil, l, far, false)
-		dir := head(pose, l.End).Sub(shoulder).Normalize()
-		if dir.Dot(V3{0, 0, 1}) < 0.999 {
+		dir := vec3.Normalize(vec3.SubVV(head(pose, l.End), shoulder))
+		if vec3.IProd(dir, vec3.T{0, 0, 1}) < 0.999 {
 			t.Errorf("%s: unreachable target: limb points %v", name, dir)
 		}
 	}
@@ -334,7 +336,7 @@ func TestJointLimits(t *testing.T) {
 			t.Errorf("%s: angles (%.3f %.3f %.3f) came back (%.3f %.3f %.3f)", s.Bones[b].Name, a, bb, tw, ga, gb, gt)
 		}
 		// Clamping a wild rotation lands inside the limit.
-		ca, cb, ct := l.Angles(l.Clamp(AxisAngle(V3{1, 2, 3}, 2.5)))
+		ca, cb, ct := l.Angles(l.Clamp(AxisAngle(vec3.T{1, 2, 3}, 2.5)))
 		if ca < l.RangeA[0]-1e-9 || ca > l.RangeA[1]+1e-9 || ct < l.Twist[0]-1e-9 || ct > l.Twist[1]+1e-9 ||
 			(l.Kind == Ball && (cb < l.RangeB[0]-1e-9 || cb > l.RangeB[1]+1e-9)) {
 			t.Errorf("%s: clamped to (%.3f %.3f %.3f), outside the limit", s.Bones[b].Name, ca, cb, ct)
@@ -345,12 +347,12 @@ func TestJointLimits(t *testing.T) {
 	}
 
 	// Positive angles do what the table says, on both sides.
-	moved := func(bone string, a, b float64, probe string) V3 {
+	moved := func(bone string, a, b float64, probe string) vec3.T {
 		bi, pi := s.Bone(bone), s.Bone(probe)
 		pose := Pose{}
 		before := s.Solve(joints, pose)[pi].Apply(joints[s.Bones[pi].HeadJoint])
 		lim.SetAngles(pose, bi, a, b, 0)
-		return s.Solve(joints, pose)[pi].Apply(joints[s.Bones[pi].HeadJoint]).Sub(before)
+		return vec3.SubVV(s.Solve(joints, pose)[pi].Apply(joints[s.Bones[pi].HeadJoint]), before)
 	}
 	for _, side := range []string{".L", ".R"} {
 		out := 1.0 // the side's outward x direction
@@ -362,17 +364,17 @@ func TestJointLimits(t *testing.T) {
 			bone  string
 			a, b  float64
 			probe string
-			dir   V3
+			dir   vec3.T
 		}{
-			{"hip flexion brings the knee forward", "upperleg01", 40, 0, "lowerleg01", V3{0, 0, 1}},
-			{"hip adduction swings the knee inward", "upperleg01", 0, 20, "lowerleg01", V3{-out, 0, 0}},
-			{"knee flexion takes the ankle back", "lowerleg01", 60, 0, "foot", V3{0, 0, -1}},
-			{"shoulder abduction raises the elbow", "upperarm01", 40, 0, "lowerarm01", V3{0, 1, 0}},
-			{"shoulder flexion brings the elbow forward", "upperarm01", 0, 40, "lowerarm01", V3{0, 0, 1}},
+			{"hip flexion brings the knee forward", "upperleg01", 40, 0, "lowerleg01", vec3.T{0, 0, 1}},
+			{"hip adduction swings the knee inward", "upperleg01", 0, 20, "lowerleg01", vec3.T{-out, 0, 0}},
+			{"knee flexion takes the ankle back", "lowerleg01", 60, 0, "foot", vec3.T{0, 0, -1}},
+			{"shoulder abduction raises the elbow", "upperarm01", 40, 0, "lowerarm01", vec3.T{0, 1, 0}},
+			{"shoulder flexion brings the elbow forward", "upperarm01", 0, 40, "lowerarm01", vec3.T{0, 0, 1}},
 		}
 		for _, c := range checks {
 			d := moved(c.bone+side, c.a, c.b, c.probe+side)
-			if d.Len() < 1e-3 || d.Normalize().Dot(c.dir) < 0.5 {
+			if d.Norm() < 1e-3 || vec3.IProd(vec3.Normalize(d), c.dir) < 0.5 {
 				t.Errorf("%s%s: %s: moved %v", c.bone, side, c.what, d)
 			}
 		}
@@ -383,7 +385,7 @@ func TestJointLimits(t *testing.T) {
 		sh, wr, el := s.Bone("upperarm01"+side), s.Bone("wrist"+side), s.Bone("lowerarm01"+side)
 		reach := func(pose Pose) float64 {
 			g := s.Solve(joints, pose)
-			return g[wr].Apply(joints[s.Bones[wr].HeadJoint]).Sub(g[sh].Apply(joints[s.Bones[sh].HeadJoint])).Len()
+			return vec3.SubVV(g[wr].Apply(joints[s.Bones[wr].HeadJoint]), g[sh].Apply(joints[s.Bones[sh].HeadJoint])).Norm()
 		}
 		pose := Pose{}
 		r0 := reach(pose)
@@ -397,11 +399,11 @@ func TestJointLimits(t *testing.T) {
 	// elbow backwards.
 	for name, l := range s.Limbs() {
 		pose := Pose{}
-		head := func(b int) V3 { return s.Solve(joints, pose)[b].Apply(joints[s.Bones[b].HeadJoint]) }
+		head := func(b int) vec3.T { return s.Solve(joints, pose)[b].Apply(joints[s.Bones[b].HeadJoint]) }
 		a, e := head(l.Upper), head(l.End)
-		target := a.Add(e.Sub(a).Scale(0.7)).Add(V3{0, 0, 0.12})
+		target := vec3.AddVV(vec3.AddVV(a, vec3.MulVS(vec3.SubVV(e, a), 0.7)), vec3.T{0, 0, 0.12})
 		s.SolveLimb(joints, pose, lim, l, target, true)
-		if d := head(l.End).Sub(target).Len(); d > 2e-3 {
+		if d := vec3.SubVV(head(l.End), target).Norm(); d > 2e-3 {
 			t.Errorf("%s: hinged IK ends %.4f m from the target", name, d)
 		}
 		if bend, _, _ := lim[l.Lower].Angles(pose[l.Lower]); bend < lim[l.Lower].RangeA[0]-1e-9 {
@@ -470,17 +472,17 @@ func TestGlutes(t *testing.T) {
 	// flex both hips and bend the spine, and compare with the plain rig.
 	pose := Pose{}
 	for _, name := range []string{"upperleg01.L", "upperleg01.R", "spine05", "pelvis.L"} {
-		pose[s.Bone(name)] = AxisAngle(V3{1, 0.2, 0.1}.Normalize(), -1.2)
+		pose[s.Bone(name)] = AxisAngle(vec3.Normalize(vec3.T{1, 0.2, 0.1}), -1.2)
 	}
 	plainPose := Pose{}
 	for b, r := range pose {
 		plainPose[plain.Bone(s.Bones[b].Name)] = r
 	}
-	got, want := make([]V3, m.BodyVerts), make([]V3, m.BodyVerts)
+	got, want := make([]vec3.T, m.BodyVerts), make([]vec3.T, m.BodyVerts)
 	s.Skin(verts, m.BodyVerts, s.Solve(joints, pose), got, nil)
 	plain.Skin(verts, m.BodyVerts, plain.Solve(plain.JointPositions(verts), plainPose), want, nil)
 	for i := range got {
-		if d := got[i].Sub(want[i]).Len(); d > 1e-12 {
+		if d := vec3.SubVV(got[i], want[i]).Norm(); d > 1e-12 {
 			t.Fatalf("vertex %d moved %g m", i, d)
 		}
 	}

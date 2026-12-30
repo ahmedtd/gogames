@@ -5,7 +5,6 @@ import (
 
 	"github.com/ahmedtd/gogames/lib/clothing"
 	fr "github.com/ahmedtd/gogames/lib/figurerender"
-	mh "github.com/ahmedtd/gogames/lib/makehuman"
 	"github.com/ahmedtd/vmath/vec3"
 )
 
@@ -178,7 +177,7 @@ func newGPUDrape(r *fr.Renderer, d *drape) (*gpuDrape, error) {
 
 // write sends the drape's particles, x, and their normals if the blend
 // needs them.
-func (g *gpuDrape) write(r *fr.Renderer, rig *clothing.DrapeRig, x []mh.V3) error {
+func (g *gpuDrape) write(r *fr.Renderer, rig *clothing.DrapeRig, x []vec3.T) error {
 	g.buf = g.buf[:0]
 	for _, p := range x {
 		g.buf = append(g.buf, math.Float32bits(float32(p[0])), math.Float32bits(float32(p[1])), math.Float32bits(float32(p[2])))
@@ -186,7 +185,7 @@ func (g *gpuDrape) write(r *fr.Renderer, rig *clothing.DrapeRig, x []mh.V3) erro
 	if g.needNormal {
 		xs := make([]vec3.T, len(x))
 		for k, p := range x {
-			xs[k] = vec3.T(p)
+			xs[k] = p
 		}
 		for _, n := range rig.Normals(xs, nil) {
 			g.buf = append(g.buf, math.Float32bits(float32(n[0])), math.Float32bits(float32(n[1])), math.Float32bits(float32(n[2])))

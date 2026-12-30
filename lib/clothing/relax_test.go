@@ -8,17 +8,18 @@ import (
 	"testing"
 
 	mh "github.com/ahmedtd/gogames/lib/makehuman"
+	"github.com/ahmedtd/vmath/vec3"
 )
 
 var (
 	femaleOnce sync.Once
-	femaleBody []mh.V3
+	femaleBody []vec3.T
 	femaleErr  error
 )
 
 // femalePreset returns the base mesh morphed to the viewer's female
 // preset, so the breasts have a cleft between them.
-func femalePreset(t *testing.T) []mh.V3 {
+func femalePreset(t *testing.T) []vec3.T {
 	t.Helper()
 	m, _ := testSurfaces(t)
 	femaleOnce.Do(func() {
@@ -87,17 +88,17 @@ func testRelaxCleavage(t *testing.T, mat string) {
 	free := 0
 	var cleft float64 // the largest lift near the front centre
 	for v := range x {
-		if r.Offsets[v] == (mh.V3{}) {
+		if r.Offsets[v] == (vec3.T{}) {
 			continue
 		}
 		free++
 		q, n, ok := obs.closest(x[v])
-		if ok && x[v].Sub(q).Dot(n) < -1e-4 {
-			t.Errorf("vertex %d is %.1f mm inside the skin", v, -1000*x[v].Sub(q).Dot(n))
+		if ok && vec3.IProd(vec3.SubVV(x[v], q), n) < -1e-4 {
+			t.Errorf("vertex %d is %.1f mm inside the skin", v, -1000*vec3.IProd(vec3.SubVV(x[v], q), n))
 		}
 		uv := vertUV[v]
 		if math.Abs(uv[0]-chestUV[0]) < 0.006 {
-			cleft = max(cleft, r.Offsets[v].Len())
+			cleft = max(cleft, r.Offsets[v].Norm())
 		}
 	}
 	if free > r.Free {
@@ -107,9 +108,9 @@ func testRelaxCleavage(t *testing.T, mat string) {
 		if !g.TriRelax[ti] {
 			continue
 		}
-		c := x[tr[0]].Add(x[tr[1]]).Add(x[tr[2]]).Scale(1.0 / 3)
-		if q, n, ok := obs.closest(c); ok && c.Sub(q).Dot(n) < -5e-4 {
-			t.Errorf("face %d dips %.1f mm into the skin", ti, -1000*c.Sub(q).Dot(n))
+		c := vec3.MulVS(vec3.AddVV(vec3.AddVV(x[tr[0]], x[tr[1]]), x[tr[2]]), 1.0/3)
+		if q, n, ok := obs.closest(c); ok && vec3.IProd(vec3.SubVV(c, q), n) < -5e-4 {
+			t.Errorf("face %d dips %.1f mm into the skin", ti, -1000*vec3.IProd(vec3.SubVV(c, q), n))
 		}
 	}
 	t.Logf("%d free vertices, max lift %.1f mm, at the cleft %.1f mm", r.Free, 1000*r.MaxLift, 1000*cleft)
@@ -150,7 +151,7 @@ func TestObstacleNormalsOutward(t *testing.T) {
 		t.Fatal("no belly")
 	}
 	p := s.PointAt(skin, ti, b)
-	obs := newObstacle(s, skin, []mh.V3{p}, []bool{true}, 0.05)
+	obs := newObstacle(s, skin, []vec3.T{p}, []bool{true}, 0.05)
 	_, n, ok := obs.closest(p)
 	if !ok || n[2] < 0.7 {
 		t.Errorf("belly normal %v, want facing +z (forwards)", n)
@@ -158,20 +159,20 @@ func TestObstacleNormalsOutward(t *testing.T) {
 }
 
 func TestClosestOnTriangle(t *testing.T) {
-	a, b, c := mh.V3{0, 0, 0}, mh.V3{1, 0, 0}, mh.V3{0, 1, 0}
-	for _, tc := range []struct{ p, want mh.V3 }{
-		{mh.V3{0.2, 0.2, 1}, mh.V3{0.2, 0.2, 0}},
-		{mh.V3{-1, -1, 0}, a},
-		{mh.V3{2, -0.5, 0}, b},
-		{mh.V3{1, 1, 0}, mh.V3{0.5, 0.5, 0}},
-		{mh.V3{0.5, -1, 3}, mh.V3{0.5, 0, 0}},
+	a, b, c := vec3.T{0, 0, 0}, vec3.T{1, 0, 0}, vec3.T{0, 1, 0}
+	for _, tc := range []struct{ p, want vec3.T }{
+		{vec3.T{0.2, 0.2, 1}, vec3.T{0.2, 0.2, 0}},
+		{vec3.T{-1, -1, 0}, a},
+		{vec3.T{2, -0.5, 0}, b},
+		{vec3.T{1, 1, 0}, vec3.T{0.5, 0.5, 0}},
+		{vec3.T{0.5, -1, 3}, vec3.T{0.5, 0, 0}},
 	} {
 		got, bary := closestOnTriangle(tc.p, a, b, c)
-		if got.Sub(tc.want).Len() > 1e-12 {
+		if vec3.SubVV(got, tc.want).Norm() > 1e-12 {
 			t.Errorf("%v: got %v, want %v", tc.p, got, tc.want)
 		}
-		back := a.Scale(bary[0]).Add(b.Scale(bary[1])).Add(c.Scale(bary[2]))
-		if back.Sub(got).Len() > 1e-12 {
+		back := vec3.AddVV(vec3.AddVV(vec3.MulVS(a, bary[0]), vec3.MulVS(b, bary[1])), vec3.MulVS(c, bary[2]))
+		if vec3.SubVV(back, got).Norm() > 1e-12 {
 			t.Errorf("%v: barycentrics %v give %v", tc.p, bary, back)
 		}
 	}
@@ -214,7 +215,7 @@ func slitStrip(s *Surface) *Pattern {
 }
 
 // meshSlice is where the mesh crosses the plane y = y0, as (x, z) points.
-func meshSlice(verts []mh.V3, tris [][3]int32, y0 float64) [][2]float64 {
+func meshSlice(verts []vec3.T, tris [][3]int32, y0 float64) [][2]float64 {
 	var out [][2]float64
 	for _, tr := range tris {
 		for k := range 3 {

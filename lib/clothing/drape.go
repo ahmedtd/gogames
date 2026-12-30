@@ -269,7 +269,7 @@ type DrapeMesh struct {
 // DrapeRest is a rig hung on one body in the rest pose.
 type DrapeRest struct {
 	// X are the particles at rest; Influences their bone weights.
-	X          []mh.V3
+	X          []vec3.T
 	Influences [][]mh.Influence
 	// Lift is how far each fine vertex is lifted, beyond the mesh's own
 	// (DrapeMesh.Lift), to clear the skin at rest by drapeFineClear:
@@ -285,7 +285,7 @@ type DrapeRest struct {
 // run along one UV line.
 type drapePoint struct {
 	uv   [2]float64
-	pos  mh.V3
+	pos  vec3.T
 	tri  int
 	seg  int
 	part int
@@ -424,10 +424,10 @@ func (b *dresser) drapeRuns(segs []DrapeSeg) []drapeRun {
 			for j := i + 1; j < len(parts); j++ {
 				p, q := parts[i], parts[j]
 				for k, d := range [4]float64{
-					p[len(p)-1].pos.Sub(q[0].pos).Len(),        // p then q
-					p[len(p)-1].pos.Sub(q[len(q)-1].pos).Len(), // p then q reversed
-					p[0].pos.Sub(q[0].pos).Len(),               // p reversed then q
-					p[0].pos.Sub(q[len(q)-1].pos).Len(),        // q then p
+					vec3.SubVV(p[len(p)-1].pos, q[0].pos).Norm(),        // p then q
+					vec3.SubVV(p[len(p)-1].pos, q[len(q)-1].pos).Norm(), // p then q reversed
+					vec3.SubVV(p[0].pos, q[0].pos).Norm(),               // p reversed then q
+					vec3.SubVV(p[0].pos, q[len(q)-1].pos).Norm(),        // q then p
 				} {
 					if d < best {
 						best, bi, bj, bk = d, i, j, k
@@ -453,7 +453,7 @@ func (b *dresser) drapeRuns(segs []DrapeSeg) []drapeRun {
 	var runs []drapeRun
 	for _, p := range parts {
 		run := drapeRun{pts: p}
-		ends := p[0].pos.Sub(p[len(p)-1].pos).Len()
+		ends := vec3.SubVV(p[0].pos, p[len(p)-1].pos).Norm()
 		if ends < drapeJoin && arcLength(p) > 4*drapeJoin {
 			run.closed = true
 			if ends < 1e-9 {
@@ -484,7 +484,7 @@ func (b *dresser) drapeTri(s DrapeSeg, uv [2]float64) (int, bool) {
 func arcLength(p []drapePoint) float64 {
 	s := 0.0
 	for i := 1; i < len(p); i++ {
-		s += p[i].pos.Sub(p[i-1].pos).Len()
+		s += vec3.SubVV(p[i].pos, p[i-1].pos).Norm()
 	}
 	return s
 }
@@ -495,11 +495,11 @@ func (b *dresser) drapeRig(di uint16, set Drape, spec MaterialSpec, segs []Drape
 	// Arc length along the run, round to its start if closed.
 	arc := make([]float64, len(pts)+1)
 	for i := 1; i < len(pts); i++ {
-		arc[i] = arc[i-1] + pts[i].pos.Sub(pts[i-1].pos).Len()
+		arc[i] = arc[i-1] + vec3.SubVV(pts[i].pos, pts[i-1].pos).Norm()
 	}
 	total := arc[len(pts)-1]
 	if closed {
-		total += pts[0].pos.Sub(pts[len(pts)-1].pos).Len()
+		total += vec3.SubVV(pts[0].pos, pts[len(pts)-1].pos).Norm()
 	}
 	arc[len(pts)] = total
 	if total < 2*set.Spacing {
@@ -568,8 +568,8 @@ func (b *dresser) drapeRig(di uint16, set Drape, spec MaterialSpec, segs []Drape
 		if closed {
 			lo, hi = (j+r.Cols-1)%r.Cols, (j+1)%r.Cols
 		}
-		across := top[hi].Sub(top[lo])
-		facing += mh.V3{0, -1, 0}.Cross(across).Dot(topN[j])
+		across := vec3.SubVV(top[hi], top[lo])
+		facing += vec3.IProd(vec3.CProd(vec3.T{0, -1, 0}, across), topN[j])
 	}
 	if facing < 0 {
 		if closed {
@@ -615,11 +615,11 @@ func (b *dresser) drapeRig(di uint16, set Drape, spec MaterialSpec, segs []Drape
 // backCentre is the run point nearest the body's back centre: behind
 // the run's middle (the body faces +z), nearest its centre line.
 func backCentre(pts []drapePoint) int {
-	var c mh.V3
+	var c vec3.T
 	for _, p := range pts {
-		c = c.Add(p.pos)
+		c = vec3.AddVV(c, p.pos)
 	}
-	c = c.Scale(1 / float64(len(pts)))
+	c = vec3.MulVS(c, 1/float64(len(pts)))
 	best, bd := 0, math.Inf(1)
 	for i, p := range pts {
 		if p.pos[2] >= c[2] {
@@ -790,14 +790,14 @@ func (r *DrapeRig) panelDist(a, c int32) float64 {
 
 // placeNormals are the lift normals of points on the garment, from its
 // vertex normals.
-func placeNormals(pts []Point, normals []mh.V3) []mh.V3 {
-	out := make([]mh.V3, len(pts))
+func placeNormals(pts []Point, normals []vec3.T) []vec3.T {
+	out := make([]vec3.T, len(pts))
 	for i, q := range pts {
-		var n mh.V3
+		var n vec3.T
 		for k, v := range q.V {
-			n = n.Add(normals[v].Scale(q.W[k]))
+			n = vec3.AddVV(n, vec3.MulVS(normals[v], q.W[k]))
 		}
-		out[i] = n.Normalize()
+		out[i] = vec3.Normalize(n)
 	}
 	return out
 }
@@ -1001,9 +1001,9 @@ func taps(k, n int, wrap bool) [2]struct {
 // Below a slit's top, a point rides on its own side's columns only, as
 // on an open grid's edge, so the slit can open: the slit's column
 // itself is the left side's particle or the right side's twin.
-func (r *DrapeRig) GridPoint(x []mh.V3, at [2]float64) mh.V3 {
-	var p mh.V3
-	r.gridTaps(at, func(k int, w float64) { p = p.Add(x[k].Scale(w)) })
+func (r *DrapeRig) GridPoint(x []vec3.T, at [2]float64) vec3.T {
+	var p vec3.T
+	r.gridTaps(at, func(k int, w float64) { p = vec3.AddVV(p, vec3.MulVS(x[k], w)) })
 	return p
 }
 
@@ -1056,9 +1056,9 @@ func (r *DrapeRig) gridTaps(at [2]float64, tap func(k int, w float64)) {
 // nil), each vertex moved by its Lift, and rest's (if not nil: the rest
 // x is from), along the cloth's normal there: the particles' normals,
 // blended as their places are.
-func (r *DrapeRig) FineVerts(x []mh.V3, rest *DrapeRest, out []mh.V3) []mh.V3 {
+func (r *DrapeRig) FineVerts(x []vec3.T, rest *DrapeRest, out []vec3.T) []vec3.T {
 	if out == nil {
-		out = make([]mh.V3, len(r.Fine.Grid))
+		out = make([]vec3.T, len(r.Fine.Grid))
 	}
 	if r.fineTaps == nil {
 		r.cacheTaps()
@@ -1072,7 +1072,7 @@ func (r *DrapeRig) FineVerts(x []mh.V3, rest *DrapeRest, out []mh.V3) []mh.V3 {
 	if lift != nil || extra != nil {
 		xs := make([]vec3.T, len(x))
 		for k, p := range x {
-			xs[k] = vec3.T(p)
+			xs[k] = p
 		}
 		pn = r.Normals(xs, nil)
 	}
@@ -1102,7 +1102,7 @@ func (r *DrapeRig) FineVerts(x []mh.V3, rest *DrapeRest, out []mh.V3) []mh.V3 {
 				px, py, pz = px+nx*f, py+ny*f, pz+nz*f
 			}
 		}
-		out[i] = mh.V3{px, py, pz}
+		out[i] = vec3.T{px, py, pz}
 	}
 	return out
 }
@@ -1119,9 +1119,9 @@ func (r *DrapeRig) FineTaps() (start, k []int32, w []float64) {
 
 // FineNormals are the fine mesh's vertex normals at verts, into out
 // (made if nil); a closed rig's seam is smooth.
-func (r *DrapeRig) FineNormals(verts, out []mh.V3) []mh.V3 {
+func (r *DrapeRig) FineNormals(verts, out []vec3.T) []vec3.T {
 	if out == nil {
-		out = make([]mh.V3, len(verts))
+		out = make([]vec3.T, len(verts))
 	}
 	clear(out)
 	for _, t := range r.Fine.Faces {
@@ -1135,7 +1135,7 @@ func (r *DrapeRig) FineNormals(verts, out []mh.V3) []mh.V3 {
 		}
 	}
 	for _, e := range r.Fine.Seam {
-		s := out[e[0]].Add(out[e[1]])
+		s := vec3.AddVV(out[e[0]], out[e[1]])
 		out[e[0]], out[e[1]] = s, s
 	}
 	for i := range out {
@@ -1149,7 +1149,7 @@ func (r *DrapeRig) FineNormals(verts, out []mh.V3) []mh.V3 {
 
 // Top places the rig's attach points on the garment vertices verts, with
 // normals from Dressing.Normals, and gives their normals.
-func (r *DrapeRig) Top(verts, normals []mh.V3) (pos, n []mh.V3) {
+func (r *DrapeRig) Top(verts, normals []vec3.T) (pos, n []vec3.T) {
 	return (&DressPart{Points: r.Attach}).Place(verts, normals), placeNormals(r.Attach, normals)
 }
 
@@ -1160,12 +1160,12 @@ func (r *DrapeRig) Top(verts, normals []mh.V3) (pos, n []mh.V3) {
 // or x's where those are longer: the body's shape is cut into the
 // cloth, as darts and ease would, where the panel is too narrow to clear
 // it (hips wider than the waist).
-func (r *DrapeRig) NewCloth(x []mh.V3) *cloth.Cloth {
+func (r *DrapeRig) NewCloth(x []vec3.T) *cloth.Cloth {
 	rows := make([][]vec3.T, r.Rows)
 	for i := range rows {
 		rows[i] = make([]vec3.T, r.Cols)
 		for j := range r.Cols {
-			rows[i][j] = vec3.T(x[i*r.Cols+j])
+			rows[i][j] = x[i*r.Cols+j]
 		}
 	}
 	c := cloth.Grid(rows, r.Closed, r.Cloth)
@@ -1197,12 +1197,12 @@ func (r *DrapeRig) NewCloth(x []mh.V3) *cloth.Cloth {
 // splitCloth adds the slits' twins to c, at x's (or their originals'
 // places): the constraints right of a slit's column move to the twins,
 // and those along it are doubled, as are its tethers.
-func (r *DrapeRig) splitCloth(c *cloth.Cloth, x []mh.V3) {
+func (r *DrapeRig) splitCloth(c *cloth.Cloth, x []vec3.T) {
 	n := r.Rows * r.Cols
 	for m, k := range r.Twins {
 		p := c.X[k]
 		if len(x) > n+m {
-			p = vec3.T(x[n+m])
+			p = x[n+m]
 		}
 		c.X = append(c.X, p)
 		c.V = append(c.V, vec3.T{})
@@ -1255,26 +1255,26 @@ func (r *DrapeRig) splitCloth(c *cloth.Cloth, x []mh.V3) {
 // the fitted rows stay where the cone put them. Each
 // particle is skinned as its attach point is, blending to the skin's
 // weights the closer it lies to the skin.
-func (r *DrapeRig) Rest(s *Surface, skin, top, topN []mh.V3) *DrapeRest {
+func (r *DrapeRig) Rest(s *Surface, skin, top, topN []vec3.T) *DrapeRest {
 	ds := newDrapeSkin(s, skin)
 	// out moves p clearance off the skin within reach of it, and says
 	// which way.
-	out := func(p mh.V3, clearance, reach float64) (mh.V3, mh.V3, bool) {
+	out := func(p vec3.T, clearance, reach float64) (vec3.T, vec3.T, bool) {
 		q, n, _, _, ok := ds.closest(p, reach)
 		if !ok {
 			return p, n, false
 		}
-		if d := p.Sub(q).Dot(n); d < clearance {
-			return p.Add(n.Scale(clearance - d)), n, true
+		if d := vec3.IProd(vec3.SubVV(p, q), n); d < clearance {
+			return vec3.AddVV(p, vec3.MulVS(n, clearance-d)), n, true
 		}
 		return p, n, false
 	}
 	fit := r.Fitted()
-	x := r.initial(top, topN, func(p mh.V3, row int) mh.V3 {
+	x := r.initial(top, topN, func(p vec3.T, row int) vec3.T {
 		if row < fit {
 			// Fitted: on the skin at its clearance, in hollows too.
 			if q, n, _, _, ok := ds.closest(p, drapeDeep); ok {
-				return q.Add(n.Scale(r.Clearance(row)))
+				return vec3.AddVV(q, vec3.MulVS(n, r.Clearance(row)))
 			}
 		}
 		for range 3 {
@@ -1296,18 +1296,18 @@ func (r *DrapeRig) Rest(s *Surface, skin, top, topN []mh.V3) *DrapeRest {
 				continue
 			}
 			clearance := r.Clearance(r.grid(k) / r.Cols)
-			p, n, moved := out(mh.V3(c.X[k]), clearance, clearance+drapeCell)
+			p, n, moved := out(c.X[k], clearance, clearance+drapeCell)
 			if moved {
-				c.X[k] = vec3.T(p)
-				if vn := mh.V3(c.V[k]).Dot(n); vn < 0 {
-					c.V[k] = vec3.T(mh.V3(c.V[k]).Sub(n.Scale(vn)))
+				c.X[k] = p
+				if vn := vec3.IProd(c.V[k], n); vn < 0 {
+					c.V[k] = vec3.SubVV(c.V[k], vec3.MulVS(n, vn))
 				}
 			}
 		}
 	}
-	rest := &DrapeRest{X: make([]mh.V3, len(c.X))}
+	rest := &DrapeRest{X: make([]vec3.T, len(c.X))}
 	for k, p := range c.X {
-		rest.X[k] = mh.V3(p)
+		rest.X[k] = p
 	}
 	n := r.Rows * r.Cols
 	rest.Influences = r.bind(s, ds, rest.X[:n])
@@ -1323,7 +1323,7 @@ func (r *DrapeRig) Rest(s *Surface, skin, top, topN []mh.V3) *DrapeRest {
 func (r *DrapeRig) restLift(rest *DrapeRest, ds *drapeSkin) []float64 {
 	xs := make([]vec3.T, len(rest.X))
 	for k, p := range rest.X {
-		xs[k] = vec3.T(p)
+		xs[k] = p
 	}
 	pn := r.Normals(xs, nil)
 	lift := make([]float64, len(r.Fine.Grid))
@@ -1341,18 +1341,18 @@ func (r *DrapeRig) restLift(rest *DrapeRest, ds *drapeSkin) []float64 {
 			if !ok {
 				continue
 			}
-			d := drapeFineClear - p.Sub(q).Dot(n)
+			d := drapeFineClear - vec3.IProd(vec3.SubVV(p, q), n)
 			if d <= 0 {
 				continue
 			}
 			// Along the lift's direction: the particles' normals, blended
 			// as the vertex's taps are.
-			var dir mh.V3
+			var dir vec3.T
 			for j := t.start[i]; j < t.start[i+1]; j++ {
-				dir = dir.Add(mh.V3(pn[t.k[j]]).Scale(t.w[j]))
+				dir = vec3.AddVV(dir, vec3.MulVS(pn[t.k[j]], t.w[j]))
 			}
-			dir = dir.Normalize()
-			c := dir.Dot(n)
+			dir = vec3.Normalize(dir)
+			c := vec3.IProd(dir, n)
 			if c < 0.3 {
 				continue
 			}
@@ -1373,16 +1373,16 @@ func (r *DrapeRig) restLift(rest *DrapeRest, ds *drapeSkin) []float64 {
 // it); each column is as long as the panel's, so a hem too wide for its
 // length starts flat out, and folds. clear moves each point, row by
 // row, out of the body, so the columns follow its shape down.
-func (r *DrapeRig) initial(top, topN []mh.V3, clear func(p mh.V3, row int) mh.V3) []mh.V3 {
-	x := make([]mh.V3, r.Rows*r.Cols)
+func (r *DrapeRig) initial(top, topN []vec3.T, clear func(p vec3.T, row int) vec3.T) []vec3.T {
+	x := make([]vec3.T, r.Rows*r.Cols)
 	copy(x, top)
 	fit := r.Fitted()
-	horiz := func(v mh.V3) mh.V3 {
+	horiz := func(v vec3.T) vec3.T {
 		v[1] = 0
-		if l := v.Len(); l > 1e-9 {
-			return v.Scale(1 / l)
+		if l := v.Norm(); l > 1e-9 {
+			return vec3.MulVS(v, 1/l)
 		}
-		return mh.V3{}
+		return vec3.T{}
 	}
 	dv := r.down(1)
 	for j := range r.Cols {
@@ -1390,10 +1390,10 @@ func (r *DrapeRig) initial(top, topN []mh.V3, clear func(p mh.V3, row int) mh.V3
 		if r.Closed {
 			lo, hi = (j+r.Cols-1)%r.Cols, (j+1)%r.Cols
 		}
-		along := horiz(top[hi].Sub(top[lo]))
+		along := horiz(vec3.SubVV(top[hi], top[lo]))
 		out := horiz(topN[j])
-		if out == (mh.V3{}) {
-			out = mh.V3{0, -1, 0}.Cross(along)
+		if out == (vec3.T{}) {
+			out = vec3.CProd(vec3.T{0, -1, 0}, along)
 		}
 		p, off := top[j], 0.0
 		for i := 1; i < r.Rows; i++ {
@@ -1409,11 +1409,11 @@ func (r *DrapeRig) initial(top, topN []mh.V3, clear func(p mh.V3, row int) mh.V3
 			want *= r.fitRamp(i)
 			d := min(max(want-off, -0.9*dv), 0.9*dv)
 			off += d
-			q := clear(p.Add(dir.Scale(d)).Add(mh.V3{0, -math.Sqrt(dv*dv - d*d), 0}), i)
+			q := clear(vec3.AddVV(vec3.AddVV(p, vec3.MulVS(dir, d)), vec3.T{0, -math.Sqrt(dv*dv - d*d), 0}), i)
 			// Keep the column's length (the fitted rows are pinned
 			// where they hug the body).
-			if l := q.Sub(p).Len(); l > 0 && i >= fit {
-				q = p.Add(q.Sub(p).Scale(dv / l))
+			if l := vec3.SubVV(q, p).Norm(); l > 0 && i >= fit {
+				q = vec3.AddVV(p, vec3.MulVS(vec3.SubVV(q, p), dv/l))
 			}
 			p = q
 			x[i*r.Cols+j] = p
@@ -1426,7 +1426,7 @@ func (r *DrapeRig) initial(top, topN []mh.V3, clear func(p mh.V3, row int) mh.V3
 // blending to the skin's weights at the skin nearest it as it lies
 // closer than drapeBindFade past its row's clearance, then smoothed over
 // the grid.
-func (r *DrapeRig) bind(s *Surface, ds *drapeSkin, x []mh.V3) [][]mh.Influence {
+func (r *DrapeRig) bind(s *Surface, ds *drapeSkin, x []vec3.T) [][]mh.Influence {
 	n := len(x)
 	acc := make([]map[int32]float64, n)
 	for k := range n {
@@ -1437,7 +1437,7 @@ func (r *DrapeRig) bind(s *Surface, ds *drapeSkin, x []mh.V3) [][]mh.Influence {
 		if k >= r.Cols {
 			clearance := r.Clearance(k / r.Cols)
 			if q, _, tri, bary, ok := ds.closest(x[k], clearance+drapeBindFade); ok {
-				ws = min(max(1-(x[k].Sub(q).Len()-clearance)/drapeBindFade, 0), 1)
+				ws = min(max(1-(vec3.SubVV(x[k], q).Norm()-clearance)/drapeBindFade, 0), 1)
 				skinW = map[int32]float64{}
 				for c, v := range s.Tris[tri] {
 					for _, in := range s.Influences[v] {
@@ -1506,18 +1506,18 @@ func (r *DrapeRig) bind(s *Surface, ds *drapeSkin, x []mh.V3) [][]mh.Influence {
 // transforms xf, into out (made if nil): the top row at the attach
 // points as placed on the posed garment (Top), the rest by their bone
 // weights from their rest places.
-func (r *DrapeRig) Targets(rest *DrapeRest, xf []mh.Affine, top, out []mh.V3) []mh.V3 {
+func (r *DrapeRig) Targets(rest *DrapeRest, xf []mh.Affine, top, out []vec3.T) []vec3.T {
 	if out == nil {
-		out = make([]mh.V3, len(rest.X))
+		out = make([]vec3.T, len(rest.X))
 	}
 	for k, p := range rest.X {
 		if k < r.Cols {
 			out[k] = top[k]
 			continue
 		}
-		var q mh.V3
+		var q vec3.T
 		for _, in := range rest.Influences[k] {
-			q = q.Add(xf[in.Bone].Apply(p).Scale(in.Weight))
+			q = vec3.AddVV(q, vec3.MulVS(xf[in.Bone].Apply(p), in.Weight))
 		}
 		out[k] = q
 	}
@@ -1527,7 +1527,7 @@ func (r *DrapeRig) Targets(rest *DrapeRest, xf []mh.Affine, top, out []mh.V3) []
 // RestDrapes hangs each of the dressing's drapes on the body at rest:
 // skin are its surface's vertices (Surface.Fit), rel the garment's
 // relaxation or nil.
-func (d *Dressing) RestDrapes(skin []mh.V3, rel *Relaxation) []*DrapeRest {
+func (d *Dressing) RestDrapes(skin []vec3.T, rel *Relaxation) []*DrapeRest {
 	if len(d.Drapes) == 0 {
 		return nil
 	}
@@ -1547,25 +1547,25 @@ func (d *Dressing) RestDrapes(skin []mh.V3, rel *Relaxation) []*DrapeRest {
 // then the closest point on its triangles.
 type drapeSkin struct {
 	s       *Surface
-	skin    []mh.V3
-	normals []mh.V3
+	skin    []vec3.T
+	normals []vec3.T
 	grid    map[[3]int32][]int32 // cell -> vertices
 }
 
 // drapeCell is drapeSkin's cell size: the reach of most queries.
 const drapeCell = 0.03
 
-func newDrapeSkin(s *Surface, skin []mh.V3) *drapeSkin {
-	ds := &drapeSkin{s: s, skin: skin, normals: make([]mh.V3, len(skin)), grid: map[[3]int32][]int32{}}
+func newDrapeSkin(s *Surface, skin []vec3.T) *drapeSkin {
+	ds := &drapeSkin{s: s, skin: skin, normals: make([]vec3.T, len(skin)), grid: map[[3]int32][]int32{}}
 	for _, t := range s.Tris {
 		a, b, c := skin[t[0]], skin[t[1]], skin[t[2]]
-		fn := b.Sub(a).Cross(c.Sub(a))
+		fn := vec3.CProd(vec3.SubVV(b, a), vec3.SubVV(c, a))
 		for _, v := range t {
-			ds.normals[v] = ds.normals[v].Add(fn)
+			ds.normals[v] = vec3.AddVV(ds.normals[v], fn)
 		}
 	}
 	for v, p := range skin {
-		ds.normals[v] = ds.normals[v].Normalize()
+		ds.normals[v] = vec3.Normalize(ds.normals[v])
 		if len(s.vertTris[v]) > 0 {
 			k := ds.cellOf(p)
 			ds.grid[k] = append(ds.grid[k], int32(v))
@@ -1574,14 +1574,14 @@ func newDrapeSkin(s *Surface, skin []mh.V3) *drapeSkin {
 	return ds
 }
 
-func (ds *drapeSkin) cellOf(p mh.V3) [3]int32 {
+func (ds *drapeSkin) cellOf(p vec3.T) [3]int32 {
 	return [3]int32{int32(math.Floor(p[0] / drapeCell)), int32(math.Floor(p[1] / drapeCell)), int32(math.Floor(p[2] / drapeCell))}
 }
 
 // closest returns the skin point nearest p, if its nearest skin vertex
 // is within reach: the point, the smooth normal there, its triangle and
 // barycentrics.
-func (ds *drapeSkin) closest(p mh.V3, reach float64) (q, n mh.V3, tri int32, bary [3]float64, ok bool) {
+func (ds *drapeSkin) closest(p vec3.T, reach float64) (q, n vec3.T, tri int32, bary [3]float64, ok bool) {
 	c := ds.cellOf(p)
 	rc := int32(math.Ceil(reach / drapeCell))
 	best, bv := reach*reach, int32(-1)
@@ -1589,8 +1589,8 @@ func (ds *drapeSkin) closest(p mh.V3, reach float64) (q, n mh.V3, tri int32, bar
 		for j := c[1] - rc; j <= c[1]+rc; j++ {
 			for k := c[2] - rc; k <= c[2]+rc; k++ {
 				for _, v := range ds.grid[[3]int32{i, j, k}] {
-					if d := ds.skin[v].Sub(p); d.Dot(d) < best {
-						best, bv = d.Dot(d), v
+					if d := vec3.SubVV(ds.skin[v], p); vec3.IProd(d, d) < best {
+						best, bv = vec3.IProd(d, d), v
 					}
 				}
 			}
@@ -1603,11 +1603,11 @@ func (ds *drapeSkin) closest(p mh.V3, reach float64) (q, n mh.V3, tri int32, bar
 	for _, ti := range ds.s.vertTris[bv] {
 		t := ds.s.Tris[ti]
 		cp, bc := closestOnTriangle(p, ds.skin[t[0]], ds.skin[t[1]], ds.skin[t[2]])
-		if d := cp.Sub(p).Dot(cp.Sub(p)); d < best {
+		if d := vec3.IProd(vec3.SubVV(cp, p), vec3.SubVV(cp, p)); d < best {
 			best, q, tri, bary = d, cp, ti, bc
 		}
 	}
 	t := ds.s.Tris[tri]
-	n = ds.normals[t[0]].Scale(bary[0]).Add(ds.normals[t[1]].Scale(bary[1])).Add(ds.normals[t[2]].Scale(bary[2])).Normalize()
+	n = vec3.Normalize(vec3.AddVV(vec3.AddVV(vec3.MulVS(ds.normals[t[0]], bary[0]), vec3.MulVS(ds.normals[t[1]], bary[1])), vec3.MulVS(ds.normals[t[2]], bary[2])))
 	return q, n, tri, bary, true
 }

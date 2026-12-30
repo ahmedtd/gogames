@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 
 	mh "github.com/ahmedtd/gogames/lib/makehuman"
+	"github.com/ahmedtd/vmath/vec3"
 )
 
 // runPreview renders the default female template from the front, side and
@@ -23,14 +24,14 @@ func runPreview(c *common) error {
 	}
 	tpose := b.pose(Pose{ArmL: rad(40), ArmR: rad(40)})
 	log.Printf("rest arm angle %.1f deg below horizontal", deg(b.armAngle()))
-	img := turnaround(b, [][]V3{b.rest, tpose}, 400)
+	img := turnaround(b, [][]vec3.T{b.rest, tpose}, 400)
 	log.Printf("height %.3f m, %d verts, %d tris", b.height, len(b.rest), len(b.tris))
 	return writePNG(filepath.Join(c.out, "preview.png"), img)
 }
 
 // turnaround renders each vertex set at yaws 0, 45, 90, 180 in a grid,
 // one row per set.
-func turnaround(b *body, sets [][]V3, h int) *image.NRGBA {
+func turnaround(b *body, sets [][]vec3.T, h int) *image.NRGBA {
 	yaws := []float64{0, 45, 90, 180}
 	w := h * 3 / 4
 	sheet := image.NewNRGBA(image.Rect(0, 0, w*len(yaws), h*len(sets)))

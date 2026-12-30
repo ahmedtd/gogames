@@ -9,6 +9,8 @@ import (
 
 	"github.com/ahmedtd/gogames/lib/anim"
 	mh "github.com/ahmedtd/gogames/lib/makehuman"
+	"github.com/ahmedtd/vmath/mat33"
+	"github.com/ahmedtd/vmath/vec3"
 )
 
 // The stock walking-around animations (docs/animation.md, "The
@@ -28,22 +30,22 @@ type poser struct {
 	sides  [2]string
 	limbs  map[string]mh.Limb
 	rest   []mh.Affine
-	down   mh.V3 // the rest feet onto the floor
+	down   vec3.T // the rest feet onto the floor
 	spine  []int
-	center mh.V3 // the root's head, the body's turns' centre
+	center vec3.T // the root's head, the body's turns' centre
 }
 
 func newPoser(t *testing.T, m *Model) *poser {
 	t.Helper()
 	q := &poser{t: t, m: m, s: m.skel, root: m.Parts[0].Root, feet: [2]int{m.FootL, m.FootR}, sides: [2]string{".L", ".R"}, limbs: m.skel.Limbs()}
-	q.rest = m.Solve(mh.Pose{}, mh.V3{})
+	q.rest = m.Solve(mh.Pose{}, vec3.T{})
 	restLow := math.Inf(1)
 	for _, f := range q.feet {
 		for _, p := range m.Soles[f] {
 			restLow = min(restLow, q.rest[m.Parts[f].Root].Apply(p)[1])
 		}
 	}
-	q.down = mh.V3{0, m.Ground - restLow, 0}
+	q.down = vec3.T{0, m.Ground - restLow, 0}
 	q.spine = []int{q.bone("spine05"), q.bone("spine04"), q.bone("spine03"), q.bone("spine02"), q.bone("spine01")}
 	q.center = m.joints[q.s.Bones[q.root].HeadJoint]
 	return q
@@ -59,11 +61,11 @@ func (q *poser) bone(n string) int {
 
 // sole is a point of foot's sole posed by g: 0 the heel, 1 the toes'
 // tips, 2 the ball (between its sides), 3 the middle.
-func (q *poser) sole(g []mh.Affine, foot, i int) mh.V3 {
+func (q *poser) sole(g []mh.Affine, foot, i int) vec3.T {
 	pts := q.m.Soles[foot]
 	switch i {
 	case 2:
-		return g[q.m.Parts[foot].Root].Apply(pts[2].Add(pts[3]).Scale(0.5))
+		return g[q.m.Parts[foot].Root].Apply(vec3.MulVS(vec3.AddVV(pts[2], pts[3]), 0.5))
 	case 3:
 		return g[q.m.Parts[foot].Root].Apply(soleMiddle(pts))
 	}
@@ -74,34 +76,34 @@ func (q *poser) sole(g []mh.Affine, foot, i int) mh.V3 {
 // about its sole's middle, moved by at (from where it stands at rest, on
 // the floor), and turned down (or up, negative) by pitch degrees about a
 // point of its sole (sole's).
-func (q *poser) foot(foot, pivot int, yaw, pitch float64, at mh.V3) mh.Affine {
+func (q *poser) foot(foot, pivot int, yaw, pitch float64, at vec3.T) mh.Affine {
 	p := q.sole(q.rest, foot, pivot)
 	if yaw == 0 {
-		to := p.Add(q.down).Add(at)
-		return mh.RotateAbout(mh.AxisAngle(mh.V3{1, 0, 0}, pitch*deg), p).Then(mh.Affine{R: mh.Identity3(), T: to.Sub(p)})
+		to := vec3.AddVV(vec3.AddVV(p, q.down), at)
+		return mh.RotateAbout(mh.AxisAngle(vec3.T{1, 0, 0}, pitch*deg), p).Then(mh.Affine{R: mat33.Identity(), T: vec3.SubVV(to, p)})
 	}
-	y := mh.AxisAngle(mh.V3{0, 1, 0}, yaw*deg)
-	F := mh.RotateAbout(y, q.sole(q.rest, foot, 3)).Then(mh.Affine{R: mh.Identity3(), T: q.down.Add(at)})
-	return F.Then(mh.RotateAbout(mh.AxisAngle(y.MulV(mh.V3{1, 0, 0}), pitch*deg), F.Apply(p)))
+	y := mh.AxisAngle(vec3.T{0, 1, 0}, yaw*deg)
+	F := mh.RotateAbout(y, q.sole(q.rest, foot, 3)).Then(mh.Affine{R: mat33.Identity(), T: vec3.AddVV(q.down, at)})
+	return F.Then(mh.RotateAbout(mh.AxisAngle(mat33.MulMV(y, vec3.T{1, 0, 0}), pitch*deg), F.Apply(p)))
 }
 
 // reach poses side's leg (0 left) so its foot is at F, the body moved
 // by off after the bones; it returns how far (m) the ankle is from
 // where F puts it.
-func (q *poser) reach(p mh.Pose, side int, F mh.Affine, off mh.V3) float64 {
+func (q *poser) reach(p mh.Pose, side int, F mh.Affine, off vec3.T) float64 {
 	foot := q.feet[side]
 	l := q.limbs["leg"+q.sides[side]]
 	q.m.lim.SetAngles(p, l.Lower, 10, 0, 0) // bent forward, to start
 	fb := q.m.Parts[foot].Root
-	ankle := F.Apply(q.m.joints[q.s.Bones[fb].HeadJoint]).Sub(off)
+	ankle := vec3.SubVV(F.Apply(q.m.joints[q.s.Bones[fb].HeadJoint]), off)
 	for range 3 {
 		q.s.SolveLimb(q.m.joints, p, q.m.lim, l, ankle, false)
-		g := q.m.Solve(p, mh.V3{})
-		p[fb] = g[q.s.Bones[fb].Parent].R.Transpose().Mul(F.R)
+		g := q.m.Solve(p, vec3.T{})
+		p[fb] = mat33.MulMM(mat33.Transpose(g[q.s.Bones[fb].Parent].R), F.R)
 		q.m.lim.Clamp(p, fb)
 	}
-	g := q.m.Solve(p, mh.V3{})
-	return g[fb].Apply(q.m.joints[q.s.Bones[fb].HeadJoint]).Sub(ankle).Len()
+	g := q.m.Solve(p, vec3.T{})
+	return vec3.SubVV(g[fb].Apply(q.m.joints[q.s.Bones[fb].HeadJoint]), ankle).Norm()
 }
 
 // arm hangs side's arm: out from the side and forward (degrees, the
@@ -136,10 +138,10 @@ func (q *poser) chest(p mh.Pose, tilt, yaw, flex float64) {
 	}
 	shoulders := func(bend, twist float64) (tl, yw float64) {
 		set(bend, twist)
-		g := q.m.Solve(p, mh.V3{})
+		g := q.m.Solve(p, vec3.T{})
 		l := g[q.bone("upperarm01.L")].Apply(q.m.joints[q.s.Bones[q.bone("upperarm01.L")].HeadJoint])
 		r := g[q.bone("upperarm01.R")].Apply(q.m.joints[q.s.Bones[q.bone("upperarm01.R")].HeadJoint])
-		d := l.Sub(r)
+		d := vec3.SubVV(l, r)
 		return math.Atan2(d[1], d[0]) / deg, math.Atan2(-d[2], d[0]) / deg
 	}
 	bend, twist := 0.0, 0.0
@@ -160,7 +162,7 @@ func (q *poser) look(p mh.Pose, yaw, pitch float64) {
 	}
 	facing := func(tw float64) float64 {
 		set(tw)
-		f := q.m.Solve(p, mh.V3{})[head].R.MulV(mh.V3{0, 0, 1})
+		f := mat33.MulMV(q.m.Solve(p, vec3.T{})[head].R, vec3.T{0, 0, 1})
 		return math.Remainder(math.Atan2(f[0], f[2])/deg-yaw, 360)
 	}
 	set(bisect(facing, [2]float64{-58, 58}))
@@ -168,14 +170,14 @@ func (q *poser) look(p mh.Pose, yaw, pitch float64) {
 
 // turned is a pose and offset made facing ahead, turned yaw degrees to
 // the left about the body's centre: the whole body, by its root.
-func (q *poser) turned(p mh.Pose, off mh.V3, yaw float64) mh.V3 {
-	r := mh.AxisAngle(mh.V3{0, 1, 0}, yaw*deg)
+func (q *poser) turned(p mh.Pose, off vec3.T, yaw float64) vec3.T {
+	r := mh.AxisAngle(vec3.T{0, 1, 0}, yaw*deg)
 	if b, ok := p[q.root]; ok {
-		p[q.root] = r.Mul(b)
+		p[q.root] = mat33.MulMM(r, b)
 	} else {
 		p[q.root] = r
 	}
-	return r.MulV(off)
+	return mat33.MulMV(r, off)
 }
 
 // gait is a cycle of steps, walking or running, forwards, backwards or
@@ -363,25 +365,25 @@ func (gt *gait) make(t *testing.T, m *Model) *anim.Animation {
 	t.Helper()
 	q := newPoser(t, m)
 	rel := (gt.dir - gt.hips) * deg
-	u := mh.V3{math.Sin(rel), 0, math.Cos(rel)} // along the stride
+	u := vec3.T{math.Sin(rel), 0, math.Cos(rel)} // along the stride
 	// across it, to the body's left (going backwards, the stride's
 	// right): the feet's inset and the pelvis's sway are to the side
-	v := mh.V3{math.Cos(rel), 0, -math.Sin(rel)}
+	v := vec3.T{math.Cos(rel), 0, -math.Sin(rel)}
 	if v[0] < 0 {
-		v = v.Scale(-1)
+		v = vec3.MulVS(v, -1)
 	}
 	// Planted, the feet keep their rest places across the stride, not
 	// along it (where they would make one step long and the next short).
-	var across [2]mh.V3
+	var across [2]vec3.T
 	if rel != 0 {
-		mid := q.sole(q.rest, q.feet[0], 3).Add(q.sole(q.rest, q.feet[1], 3)).Scale(0.5)
+		mid := vec3.MulVS(vec3.AddVV(q.sole(q.rest, q.feet[0], 3), q.sole(q.rest, q.feet[1], 3)), 0.5)
 		for side, f := range q.feet {
-			across[side] = u.Scale(-q.sole(q.rest, f, 3).Sub(mid).Dot(u))
+			across[side] = vec3.MulVS(u, -vec3.IProd(vec3.SubVV(q.sole(q.rest, f, 3), mid), u))
 		}
 	}
 	footYaw := gt.feetYaw - gt.hips
 
-	pose := func(k int) (mh.Pose, mh.V3) {
+	pose := func(k int) (mh.Pose, vec3.T) {
 		p := mh.Pose{}
 		ph := float64(k) / 8 * 2 * math.Pi
 		// The pelvis: over the left foot at its over, the right's a
@@ -389,7 +391,7 @@ func (gt *gait) make(t *testing.T, m *Model) *anim.Animation {
 		// left leg strikes (heading turns it to its left), dropping on
 		// the swinging side most just after each strike, and leaning
 		// forward.
-		off := v.Scale(gt.sway * math.Cos(ph-math.Pi/2)).Add(mh.V3{0, gt.height[k%4], 0}).Add(u.Scale(gt.travel * float64(k-gt.over) / 8))
+		off := vec3.AddVV(vec3.AddVV(vec3.MulVS(v, gt.sway*math.Cos(ph-math.Pi/2)), vec3.T{0, gt.height[k%4], 0}), vec3.MulVS(u, gt.travel*float64(k-gt.over)/8))
 		heading := -gt.turn * math.Cos(ph)
 		roll := -gt.drop * math.Cos(ph-0.2*2*math.Pi)
 		p[q.root] = anim.Root{Heading: heading, Pitch: gt.lean, Roll: roll}.Rotation()
@@ -408,8 +410,8 @@ func (gt *gait) make(t *testing.T, m *Model) *anim.Animation {
 		for side, foot := range q.feet {
 			k2 := (k + 4*side) % 8
 			w := gt.feet[k2]
-			at := v.Scale(-gt.inset * float64(1-2*side)).Add(u.Scale(gt.travel * float64(k-k2) / 8)).Add(across[side])
-			at = at.Add(mh.V3{0, w.up, 0}).Add(u.Scale(w.along * gt.travel))
+			at := vec3.AddVV(vec3.AddVV(vec3.MulVS(v, -gt.inset*float64(1-2*side)), vec3.MulVS(u, gt.travel*float64(k-k2)/8)), across[side])
+			at = vec3.AddVV(vec3.AddVV(at, vec3.T{0, w.up, 0}), vec3.MulVS(u, w.along*gt.travel))
 			q.reach(p, side, q.foot(foot, w.pivot, footYaw, w.pitch, at), off)
 		}
 		if gt.hips != 0 {
@@ -424,7 +426,7 @@ func (gt *gait) make(t *testing.T, m *Model) *anim.Animation {
 	n := gt.frames
 	a := anim.New(gt.name, n)
 	a.Loops = true
-	tr := mh.AxisAngle(mh.V3{0, 1, 0}, gt.hips*deg).MulV(u.Scale(gt.travel))
+	tr := mat33.MulMV(mh.AxisAngle(vec3.T{0, 1, 0}, gt.hips*deg), vec3.MulVS(u, gt.travel))
 	a.Travel = [3]float64{round4(tr[0]), round4(tr[1]), round4(tr[2])}
 	for k := range 8 {
 		p, off := pose(k)
@@ -537,7 +539,7 @@ func (id *idle) make(t *testing.T, m *Model) *anim.Animation {
 	q := newPoser(t, m)
 	spineMid := []int{q.bone("spine03"), q.bone("spine02")}
 	clavicles := []int{q.bone("clavicle.L"), q.bone("clavicle.R")}
-	pose := func(f float64) (mh.Pose, mh.V3) {
+	pose := func(f float64) (mh.Pose, vec3.T) {
 		w, b := id.weight(f), id.breath(f)
 		yaw, pitch := id.look(f)
 		p := mh.Pose{}
@@ -561,8 +563,8 @@ func (id *idle) make(t *testing.T, m *Model) *anim.Animation {
 		q.look(p, yaw, pitch)
 		// The feet planted, turned out; the pelvis as high as the legs
 		// reach them, the knees just soft.
-		F := [2]mh.Affine{q.foot(q.feet[0], 3, id.toeOut, 0, mh.V3{}), q.foot(q.feet[1], 3, -id.toeOut, 0, mh.V3{})}
-		at := func(h float64) mh.V3 { return mh.V3{id.shift * w, h, 0} }
+		F := [2]mh.Affine{q.foot(q.feet[0], 3, id.toeOut, 0, vec3.T{}), q.foot(q.feet[1], 3, -id.toeOut, 0, vec3.T{})}
+		at := func(h float64) vec3.T { return vec3.T{id.shift * w, h, 0} }
 		miss := func(h float64) float64 {
 			return max(q.reach(p, 0, F[0], at(h)), q.reach(p, 1, F[1], at(h))) - 0.001
 		}
@@ -659,19 +661,19 @@ func TestSolveStrafe(t *testing.T) {
 				t.Errorf("flights %+v in a walk", s.Flights)
 			}
 			q := newPoser(t, woman)
-			yawOf := func(r mh.M3, fwd mh.V3) float64 { f := r.MulV(fwd); return math.Atan2(f[0], f[2]) / deg }
-			restFoot := q.sole(q.rest, q.feet[0], 1).Sub(q.sole(q.rest, q.feet[0], 0))
+			yawOf := func(r mat33.T, fwd vec3.T) float64 { f := mat33.MulMV(r, fwd); return math.Atan2(f[0], f[2]) / deg }
+			restFoot := vec3.SubVV(q.sole(q.rest, q.feet[0], 1), q.sole(q.rest, q.feet[0], 0))
 			for f := range a.Frames {
 				pose, off := s.Pose(float64(f))
 				g := woman.Solve(pose, off)
-				if y := yawOf(g[q.root].R, mh.V3{0, 0, 1}); math.Abs(y-30*side) > 6 {
+				if y := yawOf(g[q.root].R, vec3.T{0, 0, 1}); math.Abs(y-30*side) > 6 {
 					t.Errorf("frame %d: the hips turned %.0f°", f, y)
 				}
-				if y := yawOf(g[q.bone("head")].R, mh.V3{0, 0, 1}); math.Abs(y) > 6 {
+				if y := yawOf(g[q.bone("head")].R, vec3.T{0, 0, 1}); math.Abs(y) > 6 {
 					t.Errorf("frame %d: the head turned %.0f° from ahead", f, y)
 				}
 				if f == a.Frames/4 { // the left foot flat, its weight on it
-					d := g[woman.Parts[woman.FootL].Root].R.MulV(restFoot)
+					d := mat33.MulMV(g[woman.Parts[woman.FootL].Root].R, restFoot)
 					if y := math.Atan2(d[0], d[2])/deg - math.Atan2(restFoot[0], restFoot[2])/deg; math.Abs(y-45*side) > 6 {
 						t.Errorf("frame %d: the left foot turned %.0f°", f, y)
 					}
@@ -707,7 +709,7 @@ func TestSolveIdles(t *testing.T) {
 			}
 			if id.name == "idle-look" {
 				pose, off := s.Pose(50)
-				f := woman.Solve(pose, off)[woman.skel.Bone("head")].R.MulV(mh.V3{0, 0, 1})
+				f := mat33.MulMV(woman.Solve(pose, off)[woman.skel.Bone("head")].R, vec3.T{0, 0, 1})
 				if y := math.Atan2(f[0], f[2]) / deg; y < 30 {
 					t.Errorf("looking left, the head turned %.0f°", y)
 				}
@@ -750,7 +752,7 @@ func checkGait(t *testing.T, woman *Model, a *anim.Animation, s *Solution, effor
 			p0, o0 := s.Pose(float64(prev))
 			p1, o1 := s.Pose(float64(f))
 			if f == 0 {
-				o0 = o0.Sub(mh.V3(a.Travel))
+				o0 = vec3.SubVV(o0, vec3.T(a.Travel))
 			}
 			g0, g1 := woman.Solve(p0, o0), woman.Solve(p1, o1)
 			for _, sp := range woman.Soles[foot] {

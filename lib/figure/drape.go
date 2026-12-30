@@ -5,7 +5,7 @@ import (
 
 	"github.com/ahmedtd/gogames/lib/clothing"
 	fr "github.com/ahmedtd/gogames/lib/figurerender"
-	mh "github.com/ahmedtd/gogames/lib/makehuman"
+	"github.com/ahmedtd/vmath/vec3"
 )
 
 // drapeInner is how far inside its outer face a drape's inner face is
@@ -35,14 +35,14 @@ func DrapeIndices(r *clothing.DrapeRig, m uint16) []uint32 {
 // FineNormals), shifted down by ground, reusing out's storage: its outer
 // face, then its inner face a little inside, facing in. UVs are its
 // panel's, at body UV's scale.
-func DrapeVertices(out []byte, r *clothing.DrapeRig, fine, normals []mh.V3, ground float64) []byte {
+func DrapeVertices(out []byte, r *clothing.DrapeRig, fine, normals []vec3.T, ground float64) []byte {
 	out = slices.Grow(out[:0], 2*len(fine)*fr.VertexStride)
 	uvs := r.Fine.UVs
 	for side := range 2 {
 		for i, p := range fine {
 			n := normals[i]
 			if side == 1 {
-				p, n = p.Sub(n.Scale(drapeInner)), n.Scale(-1)
+				p, n = vec3.SubVV(p, vec3.MulVS(n, drapeInner)), vec3.MulVS(n, -1)
 			}
 			out = putFloats(out, p[0], p[1]-ground, p[2], n[0], n[1], n[2], uvs[i][0]*clothing.UVPerMeter, -uvs[i][1]*clothing.UVPerMeter)
 		}

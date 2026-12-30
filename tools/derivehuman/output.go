@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	mh "github.com/ahmedtd/gogames/lib/makehuman"
+	"github.com/ahmedtd/vmath/vec3"
 )
 
 // FitResult is a subject's fit, as written to fit.json.
@@ -105,7 +106,7 @@ func (ft *fitter) writeOverlays(dir, stage string) error {
 
 // writeOBJ writes the skin of verts as an OBJ with the template's UVs and
 // quads, in meters, +Y up, facing +Z.
-func writeOBJ(path string, m *mh.Model, verts []V3, comment string) error {
+func writeOBJ(path string, m *mh.Model, verts []vec3.T, comment string) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
@@ -144,20 +145,20 @@ func writeOBJ(path string, m *mh.Model, verts []V3, comment string) error {
 }
 
 // readOBJVerts reads the vertex positions of an OBJ written by writeOBJ.
-func readOBJVerts(path string) ([]V3, error) {
+func readOBJVerts(path string) ([]vec3.T, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
-	var out []V3
+	var out []vec3.T
 	sc := bufio.NewScanner(f)
 	for sc.Scan() {
 		fs := strings.Fields(sc.Text())
 		if len(fs) != 4 || fs[0] != "v" {
 			continue
 		}
-		var v V3
+		var v vec3.T
 		for i := 0; i < 3; i++ {
 			if v[i], err = strconv.ParseFloat(fs[i+1], 64); err != nil {
 				return nil, fmt.Errorf("%s: %w", path, err)

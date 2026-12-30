@@ -7,18 +7,18 @@ import (
 	"math/rand/v2"
 	"slices"
 
-	mh "github.com/ahmedtd/gogames/lib/makehuman"
+	"github.com/ahmedtd/vmath/vec3"
 )
 
 // Body is what a style grows on: the skin at rest, with its UV layout,
 // standing upright (+y up).
 type Body struct {
-	Verts   []mh.V3
+	Verts   []vec3.T
 	Faces   [][]int32 // polygons, counter-clockwise from outside
 	FaceUVs [][]int32 // their UV indices
 	UVs     [][2]float64
 	// Head is the middle of the head: cards face away from it.
-	Head mh.V3
+	Head vec3.T
 }
 
 // Grown is a style grown on a body: its guides at rest, and the cards on
@@ -26,8 +26,8 @@ type Body struct {
 type Grown struct {
 	Guides []Guide
 	// Rest holds every guide's points at rest, guide after guide.
-	Rest []mh.V3
-	Head mh.V3
+	Rest []vec3.T
+	Head vec3.T
 	// Verts are the cards' vertices, each placed on its guides; Groups
 	// draw them, one a colour.
 	Verts  []Vertex
@@ -57,7 +57,7 @@ type Guide struct {
 // skin at Anchor (the point gathered at), its radius, how far down its
 // strands it is past the gathered point, and its guides.
 type GrownTie struct {
-	Rest   mh.V3
+	Rest   vec3.T
 	Anchor Anchor
 	Radius float64
 	Length float64
@@ -148,15 +148,15 @@ func Grow(s *Style, b *Body) (*Grown, error) {
 	g := &Grown{Head: b.Head}
 	// The ties' rings at rest: off the scalp at the point gathered at by
 	// their radius, and hanging their length below it.
-	type tieAt struct{ gather, ring mh.V3 }
+	type tieAt struct{ gather, ring vec3.T }
 	ties := make([]tieAt, len(s.Ties))
 	for ti, t := range s.Ties {
 		at, ok := sk.rootAt(t.At)
 		if !ok {
 			return nil, fmt.Errorf("tie %d at %v is on no face", ti, t.At)
 		}
-		gather := at.p.Add(at.n.Scale(t.Radius + Lift))
-		ties[ti] = tieAt{gather: gather, ring: gather.Add(mh.V3{0, -t.Length, 0})}
+		gather := vec3.AddVV(at.p, vec3.MulVS(at.n, t.Radius+Lift))
+		ties[ti] = tieAt{gather: gather, ring: vec3.AddVV(gather, vec3.T{0, -t.Length, 0})}
 		g.Ties = append(g.Ties, GrownTie{Rest: ties[ti].ring, Anchor: at.a, Radius: t.Radius, Length: t.Length})
 	}
 	type strand struct {
@@ -181,7 +181,7 @@ func Grow(s *Style, b *Body) (*Grown, error) {
 		// Guides: a Poisson-disc subset of the roots.
 		first := len(g.Guides)
 		hash := map[[3]int32][]int32{}
-		key := func(p mh.V3) [3]int32 {
+		key := func(p vec3.T) [3]int32 {
 			return [3]int32{int32(math.Floor(p[0] / GuideSpacing)), int32(math.Floor(p[1] / GuideSpacing)), int32(math.Floor(p[2] / GuideSpacing))}
 		}
 		var groots []root
@@ -191,7 +191,7 @@ func Grow(s *Style, b *Body) (*Grown, error) {
 				for dy := int32(-1); dy <= 1 && far; dy++ {
 					for dz := int32(-1); dz <= 1 && far; dz++ {
 						for _, o := range hash[[3]int32{k[0] + dx, k[1] + dy, k[2] + dz}] {
-							if groots[o].p.Sub(rt.p).Len() < GuideSpacing {
+							if vec3.SubVV(groots[o].p, rt.p).Norm() < GuideSpacing {
 								far = false
 								break
 							}
@@ -231,7 +231,7 @@ func Grow(s *Style, b *Body) (*Grown, error) {
 				d[k], st.guides[k] = math.Inf(1), -1
 			}
 			for gi, gr := range groots {
-				dd := gr.p.Sub(rt.p).Len()
+				dd := vec3.SubVV(gr.p, rt.p).Norm()
 				for k := range d {
 					if dd < d[k] {
 						copy(d[k+1:], d[k:2])
@@ -306,10 +306,10 @@ func Grow(s *Style, b *Body) (*Grown, error) {
 			return int32(sg), float32(u - float64(sg))
 		}
 		// The root's offset from its guides' blend, in the blend's frame.
-		lifted := st.root.p.Add(st.root.n.Scale(Lift))
+		lifted := vec3.AddVV(st.root.p, vec3.MulVS(st.root.n, Lift))
 		c0, across0, out0 := g.frame(g.Rest, normals, st.guides, w, 0, 0)
-		d := lifted.Sub(c0)
-		oa, on := d.Dot(across0), d.Dot(out0)
+		d := vec3.SubVV(lifted, c0)
+		oa, on := vec3.IProd(d, across0), vec3.IProd(d, out0)
 		flip := rng.IntN(2) == 1
 		volume := Rise * rng.Float64()
 		// A tied strand is gathered in to its ring at its guides' tied
@@ -341,9 +341,9 @@ func Grow(s *Style, b *Body) (*Grown, error) {
 			// Where its guides part, their blend cuts into the head: the
 			// row is pushed back out of the skin.
 			c, across, out := g.frame(g.Rest, normals, st.guides, w, sg, t)
-			p := c.Add(across.Scale(k * oa)).Add(out.Scale(k*on + vol))
-			push := sk.collide(p).Sub(p)
-			ra, ro := k*oa+push.Dot(across), k*on+vol+push.Dot(out)
+			p := vec3.AddVV(vec3.AddVV(c, vec3.MulVS(across, k*oa)), vec3.MulVS(out, k*on+vol))
+			push := vec3.SubVV(sk.collide(p), p)
+			ra, ro := k*oa+vec3.IProd(push, across), k*on+vol+vec3.IProd(push, out)
 			for side := range 2 {
 				hw := CardWidth / 2
 				if side == 0 {
@@ -419,7 +419,7 @@ func (g *Grown) cut(s *Style) []bool {
 		if retie {
 			gd.TieAt = min(gd.N-1, int(math.Ceil(tied/seg-1e-9)))
 		}
-		out := make([]mh.V3, gd.N)
+		out := make([]vec3.T, gd.N)
 		for j := range out {
 			out[j] = along(pts, gd.Seg, float64(j)*seg)
 		}
@@ -431,8 +431,8 @@ func (g *Grown) cut(s *Style) []bool {
 
 // cutAlong is how far along polyline pts it first passes below one of
 // cuts, if it does.
-func cutAlong(pts []mh.V3, cuts []Cut, head mh.V3) (float64, bool) {
-	below := func(p mh.V3) float64 {
+func cutAlong(pts []vec3.T, cuts []Cut, head vec3.T) (float64, bool) {
+	below := func(p vec3.T) float64 {
 		d := math.Inf(1)
 		for _, c := range cuts {
 			d = min(d, c.Above(head, p))
@@ -445,7 +445,7 @@ func cutAlong(pts []mh.V3, cuts []Cut, head mh.V3) (float64, bool) {
 		return 0, true
 	}
 	for j := 1; j < len(pts); j++ {
-		seg := pts[j].Sub(pts[j-1]).Len()
+		seg := vec3.SubVV(pts[j], pts[j-1]).Norm()
 		d := below(pts[j])
 		if d < 0 {
 			return l + seg*prev/(prev-d), true
@@ -457,10 +457,10 @@ func cutAlong(pts []mh.V3, cuts []Cut, head mh.V3) (float64, bool) {
 }
 
 // along is the point l along polyline pts of segments seg long.
-func along(pts []mh.V3, seg, l float64) mh.V3 {
+func along(pts []vec3.T, seg, l float64) vec3.T {
 	j := min(int(l/seg), len(pts)-2)
 	t := min(l/seg-float64(j), 1)
-	return pts[j].Add(pts[j+1].Sub(pts[j]).Scale(t))
+	return vec3.AddVV(pts[j], vec3.MulVS(vec3.SubVV(pts[j+1], pts[j]), t))
 }
 
 // anyCut reports whether any of guides was cut.
@@ -475,14 +475,14 @@ func (g *Grown) anyCut(guides [3]int32) bool {
 
 // strandCut is where (in guide segments) the blend of guides by w first
 // passes below one of cuts, if it does within segs.
-func (g *Grown) strandCut(normals []mh.V3, cuts []Cut, guides [3]int32, w [3]float64, head mh.V3, segs float64) (float64, bool) {
+func (g *Grown) strandCut(normals []vec3.T, cuts []Cut, guides [3]int32, w [3]float64, head vec3.T, segs float64) (float64, bool) {
 	var wf [3]float32
 	for k := range w {
 		wf[k] = float32(w[k])
 	}
 	const steps = 4 // a segment
 	n := int(segs * steps)
-	pts := make([]mh.V3, n+1)
+	pts := make([]vec3.T, n+1)
 	for i := range pts {
 		u := min(float64(i)/steps, segs)
 		sg := min(int(u), int(segs)-1)
@@ -492,7 +492,7 @@ func (g *Grown) strandCut(normals []mh.V3, cuts []Cut, guides [3]int32, w [3]flo
 	var l float64
 	lens := make([]float64, len(pts))
 	for i := 1; i < len(pts); i++ {
-		l += pts[i].Sub(pts[i-1]).Len()
+		l += vec3.SubVV(pts[i], pts[i-1]).Norm()
 		lens[i] = l
 	}
 	at, ok := cutAlong(pts, cuts, head)
@@ -522,8 +522,8 @@ func smooth(x float64) float64 {
 
 // frame is the blend of guides G by w at seg+t: its point, and its
 // across and out directions (Place).
-func (g *Grown) frame(pts, normals []mh.V3, guides [3]int32, w [3]float32, seg int32, t float32) (c, across, out mh.V3) {
-	var tan, n mh.V3
+func (g *Grown) frame(pts, normals []vec3.T, guides [3]int32, w [3]float32, seg int32, t float32) (c, across, out vec3.T) {
+	var tan, n vec3.T
 	for k, gi := range guides {
 		if w[k] == 0 {
 			continue
@@ -531,58 +531,58 @@ func (g *Grown) frame(pts, normals []mh.V3, guides [3]int32, w [3]float32, seg i
 		i := g.Guides[gi].First + int(seg)
 		p0, p1 := pts[i], pts[i+1]
 		wk, tk := float64(w[k]), float64(t)
-		c = c.Add(p0.Add(p1.Sub(p0).Scale(tk)).Scale(wk))
-		tan = tan.Add(p1.Sub(p0).Scale(wk))
-		n = n.Add(normals[i].Add(normals[i+1].Sub(normals[i]).Scale(tk)).Scale(wk))
+		c = vec3.AddVV(c, vec3.MulVS(vec3.AddVV(p0, vec3.MulVS(vec3.SubVV(p1, p0), tk)), wk))
+		tan = vec3.AddVV(tan, vec3.MulVS(vec3.SubVV(p1, p0), wk))
+		n = vec3.AddVV(n, vec3.MulVS(vec3.AddVV(normals[i], vec3.MulVS(vec3.SubVV(normals[i+1], normals[i]), tk)), wk))
 	}
-	across = unitOr(tan.Cross(n), mh.V3{1, 0, 0})
-	out = unitOr(across.Cross(tan), mh.V3{0, 0, -1})
+	across = unitOr(vec3.CProd(tan, n), vec3.T{1, 0, 0})
+	out = unitOr(vec3.CProd(across, tan), vec3.T{0, 0, -1})
 	return c, across, out
 }
 
 // Place puts the cards' vertices on guide points pts with normals
 // (Normals), into out (made if short).
-func (g *Grown) Place(pts, normals []mh.V3, out []mh.V3) []mh.V3 {
+func (g *Grown) Place(pts, normals []vec3.T, out []vec3.T) []vec3.T {
 	if len(out) < len(g.Verts) {
-		out = make([]mh.V3, len(g.Verts))
+		out = make([]vec3.T, len(g.Verts))
 	}
 	out = out[:len(g.Verts)]
 	for i := range g.Verts {
 		v := &g.Verts[i]
 		c, across, o := g.frame(pts, normals, v.G, v.W, v.Seg, v.T)
-		out[i] = c.Add(across.Scale(float64(v.Across))).Add(o.Scale(float64(v.Out)))
+		out[i] = vec3.AddVV(vec3.AddVV(c, vec3.MulVS(across, float64(v.Across))), vec3.MulVS(o, float64(v.Out)))
 	}
 	return out
 }
 
 // Normals are the guides' points' out directions, for Place: away from
 // the head, square to the strand, into out (made if short).
-func (g *Grown) Normals(pts []mh.V3, out []mh.V3) []mh.V3 {
+func (g *Grown) Normals(pts []vec3.T, out []vec3.T) []vec3.T {
 	return Normals(g.Guides, pts, g.Head, out)
 }
 
 // Normals are guides' points' out directions with the head's middle at
 // head (Grown.Normals).
-func Normals(guides []Guide, pts []mh.V3, head mh.V3, out []mh.V3) []mh.V3 {
+func Normals(guides []Guide, pts []vec3.T, head vec3.T, out []vec3.T) []vec3.T {
 	if len(out) < len(pts) {
-		out = make([]mh.V3, len(pts))
+		out = make([]vec3.T, len(pts))
 	}
 	out = out[:len(pts)]
 	for _, gd := range guides {
 		for j := range gd.N {
 			i := gd.First + j
 			a, b := gd.First+max(j-1, 0), gd.First+min(j+1, gd.N-1)
-			t := unitOr(pts[b].Sub(pts[a]), mh.V3{0, -1, 0})
-			d := pts[i].Sub(head)
-			out[i] = unitOr(d.Sub(t.Scale(d.Dot(t))), mh.V3{0, 0, -1})
+			t := unitOr(vec3.SubVV(pts[b], pts[a]), vec3.T{0, -1, 0})
+			d := vec3.SubVV(pts[i], head)
+			out[i] = unitOr(vec3.SubVV(d, vec3.MulVS(t, vec3.IProd(d, t))), vec3.T{0, 0, -1})
 		}
 	}
 	return out
 }
 
-func unitOr(v, or mh.V3) mh.V3 {
-	if l := v.Len(); l > 1e-12 {
-		return v.Scale(1 / l)
+func unitOr(v, or vec3.T) vec3.T {
+	if l := v.Norm(); l > 1e-12 {
+		return vec3.MulVS(v, 1/l)
 	}
 	return or
 }
@@ -642,10 +642,10 @@ type skin struct {
 	b       *Body
 	tris    [][3]int32
 	triUVs  [][3]int32
-	normals []mh.V3
+	normals []vec3.T
 	// The vertices by cell of a grid of skinCell over their bounds: those
 	// of cell c are cellVerts[cellStart[c]:cellStart[c+1]].
-	lo                   mh.V3
+	lo                   vec3.T
 	dims                 [3]int32
 	cellStart, cellVerts []int32
 	// scalp marks the vertices under the style's paint: hair lies along
@@ -661,23 +661,23 @@ const (
 )
 
 func newSkin(b *Body) *skin {
-	s := &skin{b: b, normals: make([]mh.V3, len(b.Verts))}
+	s := &skin{b: b, normals: make([]vec3.T, len(b.Verts))}
 	for fi, f := range b.Faces {
 		fu := b.FaceUVs[fi]
 		for k := 1; k+1 < len(f); k++ {
 			t := [3]int32{f[0], f[k], f[k+1]}
 			s.tris = append(s.tris, t)
 			s.triUVs = append(s.triUVs, [3]int32{fu[0], fu[k], fu[k+1]})
-			n := b.Verts[t[1]].Sub(b.Verts[t[0]]).Cross(b.Verts[t[2]].Sub(b.Verts[t[0]]))
+			n := vec3.CProd(vec3.SubVV(b.Verts[t[1]], b.Verts[t[0]]), vec3.SubVV(b.Verts[t[2]], b.Verts[t[0]]))
 			for _, v := range t {
-				s.normals[v] = s.normals[v].Add(n)
+				s.normals[v] = vec3.AddVV(s.normals[v], n)
 			}
 		}
 	}
-	hi := mh.V3{math.Inf(-1), math.Inf(-1), math.Inf(-1)}
-	s.lo = mh.V3{math.Inf(1), math.Inf(1), math.Inf(1)}
+	hi := vec3.T{math.Inf(-1), math.Inf(-1), math.Inf(-1)}
+	s.lo = vec3.T{math.Inf(1), math.Inf(1), math.Inf(1)}
 	for i, p := range b.Verts {
-		s.normals[i] = unitOr(s.normals[i], mh.V3{0, 1, 0})
+		s.normals[i] = unitOr(s.normals[i], vec3.T{0, 1, 0})
 		for k := range 3 {
 			s.lo[k], hi[k] = min(s.lo[k], p[k]), max(hi[k], p[k])
 		}
@@ -706,7 +706,7 @@ func newSkin(b *Body) *skin {
 
 // cell is the grid cell p is in, and its coordinates (which may be
 // outside the grid).
-func (s *skin) cell(p mh.V3) (int32, [3]int32) {
+func (s *skin) cell(p vec3.T) (int32, [3]int32) {
 	var k [3]int32
 	for i := range 3 {
 		k[i] = int32(math.Floor((p[i] - s.lo[i]) / skinCell))
@@ -730,7 +730,7 @@ func (s *skin) markScalp(masks []mask) {
 }
 
 // nearest is the skin vertex nearest p, within skinReach, or -1.
-func (s *skin) nearest(p mh.V3) int32 {
+func (s *skin) nearest(p vec3.T) int32 {
 	_, k := s.cell(p)
 	best, bd := int32(-1), skinReach*skinReach
 	for z := max(k[2]-1, 0); z <= min(k[2]+1, s.dims[2]-1); z++ {
@@ -738,8 +738,8 @@ func (s *skin) nearest(p mh.V3) int32 {
 			for x := max(k[0]-1, 0); x <= min(k[0]+1, s.dims[0]-1); x++ {
 				c := (z*s.dims[1]+y)*s.dims[0] + x
 				for _, v := range s.cellVerts[s.cellStart[c]:s.cellStart[c+1]] {
-					d := p.Sub(s.b.Verts[v])
-					if dd := d.Dot(d); dd < bd {
+					d := vec3.SubVV(p, s.b.Verts[v])
+					if dd := vec3.IProd(d, d); dd < bd {
 						best, bd = v, dd
 					}
 				}
@@ -751,31 +751,31 @@ func (s *skin) nearest(p mh.V3) int32 {
 
 // collide pushes p out to Lift off the skin, if it is near it and
 // below that: off the tangent plane of its nearest vertex.
-func (s *skin) collide(p mh.V3) mh.V3 {
+func (s *skin) collide(p vec3.T) vec3.T {
 	p, _ = s.collideTouch(p)
 	return p
 }
 
 // collideTouch is collide, and whether p then rests on the scalp: within
 // touchSlack of Lift off it.
-func (s *skin) collideTouch(p mh.V3) (mh.V3, bool) {
+func (s *skin) collideTouch(p vec3.T) (vec3.T, bool) {
 	v := s.nearest(p)
 	if v < 0 {
 		return p, false
 	}
 	n := s.normals[v]
-	d := p.Sub(s.b.Verts[v]).Dot(n)
+	d := vec3.IProd(vec3.SubVV(p, s.b.Verts[v]), n)
 	if d < Lift {
-		p, d = p.Add(n.Scale(Lift-d)), Lift
+		p, d = vec3.AddVV(p, vec3.MulVS(n, Lift-d)), Lift
 	}
 	return p, s.scalp[v] && d < Lift+touchSlack
 }
 
 // touching reports whether p rests on the scalp: within touchSlack of
 // Lift off it.
-func (s *skin) touching(p mh.V3) bool {
+func (s *skin) touching(p vec3.T) bool {
 	v := s.nearest(p)
-	return v >= 0 && s.scalp[v] && p.Sub(s.b.Verts[v]).Dot(s.normals[v]) < Lift+touchSlack
+	return v >= 0 && s.scalp[v] && vec3.IProd(vec3.SubVV(p, s.b.Verts[v]), s.normals[v]) < Lift+touchSlack
 }
 
 // touchSlack is how far past Lift off the skin hair still rests on it.
@@ -784,13 +784,13 @@ const touchSlack = 0.002
 // root is a strand's root: where on the skin, and its place and normal.
 type root struct {
 	a    Anchor
-	p, n mh.V3
+	p, n vec3.T
 }
 
 // atUV is the point of the skin at UV uv: on the triangle it is in, or
 // the nearest within uvSlack (a point on the edge of the layout, rounded
 // off it).
-func (s *skin) atUV(uv [2]float64) (mh.V3, bool) {
+func (s *skin) atUV(uv [2]float64) (vec3.T, bool) {
 	r, ok := s.rootAt(uv)
 	return r.p, ok
 }
@@ -820,12 +820,12 @@ func (s *skin) rootAt(uv [2]float64) (root, bool) {
 	}
 	vs := s.tris[best]
 	w := [3]float64{1 - bu - bv, bu, bv}
-	var p, n mh.V3
+	var p, n vec3.T
 	for k, v := range vs {
-		p = p.Add(s.b.Verts[v].Scale(w[k]))
-		n = n.Add(s.normals[v].Scale(w[k]))
+		p = vec3.AddVV(p, vec3.MulVS(s.b.Verts[v], w[k]))
+		n = vec3.AddVV(n, vec3.MulVS(s.normals[v], w[k]))
 	}
-	return root{a: Anchor{V: vs, W: w}, p: p, n: unitOr(n, mh.V3{0, 1, 0})}, true
+	return root{a: Anchor{V: vs, W: w}, p: p, n: unitOr(n, vec3.T{0, 1, 0})}, true
 }
 
 // uvSlack is how far outside a triangle, in its barycentric coordinates,
@@ -847,8 +847,8 @@ func (s *skin) sample(m mask, rng *rand.Rand) []root {
 			continue
 		}
 		p0, p1, p2 := s.b.Verts[t[0]], s.b.Verts[t[1]], s.b.Verts[t[2]]
-		cr := p1.Sub(p0).Cross(p2.Sub(p0))
-		area := cr.Len() / 2
+		cr := vec3.CProd(vec3.SubVV(p1, p0), vec3.SubVV(p2, p0))
+		area := cr.Norm() / 2
 		n := int(area*density + rng.Float64())
 		for range n {
 			u, v := rng.Float64(), rng.Float64()
@@ -860,9 +860,9 @@ func (s *skin) sample(m mask, rng *rand.Rand) []root {
 			if !m.at(uv) {
 				continue
 			}
-			p := p0.Scale(w[0]).Add(p1.Scale(w[1])).Add(p2.Scale(w[2]))
-			nn := s.normals[t[0]].Scale(w[0]).Add(s.normals[t[1]].Scale(w[1])).Add(s.normals[t[2]].Scale(w[2]))
-			out = append(out, root{a: Anchor{V: t, W: w}, p: p, n: unitOr(nn, unitOr(cr, mh.V3{0, 1, 0}))})
+			p := vec3.AddVV(vec3.AddVV(vec3.MulVS(p0, w[0]), vec3.MulVS(p1, w[1])), vec3.MulVS(p2, w[2]))
+			nn := vec3.AddVV(vec3.AddVV(vec3.MulVS(s.normals[t[0]], w[0]), vec3.MulVS(s.normals[t[1]], w[1])), vec3.MulVS(s.normals[t[2]], w[2]))
+			out = append(out, root{a: Anchor{V: t, W: w}, p: p, n: unitOr(nn, unitOr(cr, vec3.T{0, 1, 0}))})
 		}
 	}
 	return out
@@ -871,37 +871,37 @@ func (s *skin) sample(m mask, rng *rand.Rand) []root {
 // layout lays a guide's points from its root along the scalp, away from
 // the crown: lifted off the skin while it is over the scalp, then on,
 // turning down.
-func (s *skin) layout(rt root, crown mh.V3, seg float64, nseg int) []mh.V3 {
+func (s *skin) layout(rt root, crown vec3.T, seg float64, nseg int) []vec3.T {
 	n := rt.n
 	// Away from the crown, turning to down below the head's middle: the
 	// nape's hair grows down, whatever the crown.
-	away := unitOr(rt.p.Sub(crown), mh.V3{})
+	away := unitOr(vec3.SubVV(rt.p, crown), vec3.T{})
 	below := s.b.Head[1] - rt.p[1]
-	away = away.Add(mh.V3{0, -downTurn * smooth(below/downBelow), 0})
-	comb := away.Sub(n.Scale(away.Dot(n)))
-	if comb.Len() < 0.05 {
-		down := mh.V3{0, -1, 0}
-		comb = down.Sub(n.Scale(down.Dot(n)))
+	away = vec3.AddVV(away, vec3.T{0, -downTurn * smooth(below/downBelow), 0})
+	comb := vec3.SubVV(away, vec3.MulVS(n, vec3.IProd(away, n)))
+	if comb.Norm() < 0.05 {
+		down := vec3.T{0, -1, 0}
+		comb = vec3.SubVV(down, vec3.MulVS(n, vec3.IProd(down, n)))
 	}
-	comb = unitOr(comb, mh.V3{0, -1, 0})
-	pts := make([]mh.V3, 0, nseg+1)
-	p := rt.p.Add(n.Scale(Lift))
+	comb = unitOr(comb, vec3.T{0, -1, 0})
+	pts := make([]vec3.T, 0, nseg+1)
+	p := vec3.AddVV(rt.p, vec3.MulVS(n, Lift))
 	pts = append(pts, p)
-	d := comb.Scale(math.Cos(rootAngle)).Add(n.Scale(math.Sin(rootAngle)))
-	p = p.Add(d.Scale(seg))
+	d := vec3.AddVV(vec3.MulVS(comb, math.Cos(rootAngle)), vec3.MulVS(n, math.Sin(rootAngle)))
+	p = vec3.AddVV(p, vec3.MulVS(d, seg))
 	pts = append(pts, p)
 	for len(pts) <= nseg {
-		x := p.Add(d.Scale(seg))
+		x := vec3.AddVV(p, vec3.MulVS(d, seg))
 		if v := s.nearest(x); v >= 0 && s.scalp[v] {
 			// Along the skin: onto the plane Lift off it.
 			nv := s.normals[v]
-			x = x.Sub(nv.Scale(x.Sub(s.b.Verts[v]).Dot(nv) - Lift))
+			x = vec3.SubVV(x, vec3.MulVS(nv, vec3.IProd(vec3.SubVV(x, s.b.Verts[v]), nv)-Lift))
 		} else {
-			d = unitOr(d.Add(mh.V3{0, -1, 0}), mh.V3{0, -1, 0})
-			x = p.Add(d.Scale(seg))
+			d = unitOr(vec3.AddVV(d, vec3.T{0, -1, 0}), vec3.T{0, -1, 0})
+			x = vec3.AddVV(p, vec3.MulVS(d, seg))
 		}
-		d = unitOr(x.Sub(p), d)
-		p = p.Add(d.Scale(seg))
+		d = unitOr(vec3.SubVV(x, p), d)
+		p = vec3.AddVV(p, vec3.MulVS(d, seg))
 		pts = append(pts, p)
 	}
 	return pts
@@ -911,55 +911,55 @@ func (s *skin) layout(rt root, crown mh.V3, seg float64, nseg int) []mh.V3 {
 // towards the point gathered at, then straight to the tie's ring and
 // down from it. at is the point at the ring (0: the guide is too short
 // to reach it; 1: it is rooted under the ring).
-func (s *skin) layoutTied(rt root, gather, ring mh.V3, radius, seg float64, nseg int) ([]mh.V3, int) {
+func (s *skin) layoutTied(rt root, gather, ring vec3.T, radius, seg float64, nseg int) ([]vec3.T, int) {
 	n := rt.n
-	along := func(p, to, n mh.V3) mh.V3 {
-		d := to.Sub(p)
-		return unitOr(d.Sub(n.Scale(d.Dot(n))), mh.V3{0, -1, 0})
+	along := func(p, to, n vec3.T) vec3.T {
+		d := vec3.SubVV(to, p)
+		return unitOr(vec3.SubVV(d, vec3.MulVS(n, vec3.IProd(d, n))), vec3.T{0, -1, 0})
 	}
-	pts := make([]mh.V3, 0, nseg+1)
-	p := rt.p.Add(n.Scale(Lift))
+	pts := make([]vec3.T, 0, nseg+1)
+	p := vec3.AddVV(rt.p, vec3.MulVS(n, Lift))
 	pts = append(pts, p)
 	d := along(p, gather, n)
-	p = p.Add(d.Scale(math.Cos(rootAngle)).Add(n.Scale(math.Sin(rootAngle))).Scale(seg))
+	p = vec3.AddVV(p, vec3.MulVS(vec3.AddVV(vec3.MulVS(d, math.Cos(rootAngle)), vec3.MulVS(n, math.Sin(rootAngle))), seg))
 	pts = append(pts, p)
 	at, phase := 0, 0
 	switch {
-	case p.Sub(ring).Len() <= radius:
+	case vec3.SubVV(p, ring).Norm() <= radius:
 		// Rooted under the ring: gathered at its root's end.
 		at, phase = 1, 2
-	case p.Sub(gather).Len() < radius+seg:
+	case vec3.SubVV(p, gather).Norm() < radius+seg:
 		phase = 1
 	}
 	for len(pts) <= nseg {
-		var x mh.V3
+		var x vec3.T
 		switch phase {
 		case 0: // along the scalp to the point gathered at
 			v := s.nearest(p)
-			nv := mh.V3{0, 1, 0}
+			nv := vec3.T{0, 1, 0}
 			if v >= 0 {
 				nv = s.normals[v]
 			}
-			x = p.Add(along(p, gather, nv).Scale(seg))
+			x = vec3.AddVV(p, vec3.MulVS(along(p, gather, nv), seg))
 			if v := s.nearest(x); v >= 0 {
 				// Onto the plane Lift off the skin: steps along a tangent
 				// plane rise off a convex scalp.
 				nv := s.normals[v]
-				x = x.Sub(nv.Scale(x.Sub(s.b.Verts[v]).Dot(nv) - Lift))
+				x = vec3.SubVV(x, vec3.MulVS(nv, vec3.IProd(vec3.SubVV(x, s.b.Verts[v]), nv)-Lift))
 			}
-			x = p.Add(unitOr(x.Sub(p), d).Scale(seg))
-			if x.Sub(gather).Len() < radius+seg/2 {
+			x = vec3.AddVV(p, vec3.MulVS(unitOr(vec3.SubVV(x, p), d), seg))
+			if vec3.SubVV(x, gather).Norm() < radius+seg/2 {
 				phase = 1
 			}
 		case 1: // to the ring
-			x = p.Add(unitOr(ring.Sub(p), mh.V3{0, -1, 0}).Scale(seg))
-			if x.Sub(ring).Len() < seg/2 || ring.Sub(p).Len() < seg {
+			x = vec3.AddVV(p, vec3.MulVS(unitOr(vec3.SubVV(ring, p), vec3.T{0, -1, 0}), seg))
+			if vec3.SubVV(x, ring).Norm() < seg/2 || vec3.SubVV(ring, p).Norm() < seg {
 				at, phase = len(pts), 2
 			}
 		default: // down from it
-			x = p.Add(mh.V3{0, -seg, 0})
+			x = vec3.AddVV(p, vec3.T{0, -seg, 0})
 		}
-		d = unitOr(x.Sub(p), d)
+		d = unitOr(vec3.SubVV(x, p), d)
 		p = x
 		pts = append(pts, p)
 	}
@@ -968,10 +968,10 @@ func (s *skin) layoutTied(rt root, gather, ring mh.V3, radius, seg float64, nseg
 
 // InRing is where a tied point at p is taken to: within radius of the
 // ring's middle c.
-func InRing(p, c mh.V3, radius float64) mh.V3 {
-	d := p.Sub(c)
-	if l := d.Len(); l > radius {
-		return c.Add(d.Scale(radius / l))
+func InRing(p, c vec3.T, radius float64) vec3.T {
+	d := vec3.SubVV(p, c)
+	if l := d.Norm(); l > radius {
+		return vec3.AddVV(c, vec3.MulVS(d, radius/l))
 	}
 	return p
 }
@@ -982,21 +982,21 @@ func InRing(p, c mh.V3, radius float64) mh.V3 {
 // root's end holds, and the point is put back in the ring each way), and
 // the points past k after it. A guide tied at its root's end (k < 2) is
 // held there by its root.
-func Reach(x []mh.V3, k int, seg float64, c mh.V3, radius float64) {
+func Reach(x []vec3.T, k int, seg float64, c vec3.T, radius float64) {
 	if k < 2 {
 		return
 	}
 	for range 2 {
 		x[k] = InRing(x[k], c, radius)
 		for j := k - 1; j >= 2; j-- {
-			x[j] = x[j+1].Add(unitOr(x[j].Sub(x[j+1]), mh.V3{0, 1, 0}).Scale(seg))
+			x[j] = vec3.AddVV(x[j+1], vec3.MulVS(unitOr(vec3.SubVV(x[j], x[j+1]), vec3.T{0, 1, 0}), seg))
 		}
 		for j := 2; j <= k; j++ {
-			x[j] = x[j-1].Add(unitOr(x[j].Sub(x[j-1]), mh.V3{0, -1, 0}).Scale(seg))
+			x[j] = vec3.AddVV(x[j-1], vec3.MulVS(unitOr(vec3.SubVV(x[j], x[j-1]), vec3.T{0, -1, 0}), seg))
 		}
 	}
 	for j := k + 1; j < len(x); j++ {
-		x[j] = x[j-1].Add(unitOr(x[j].Sub(x[j-1]), mh.V3{0, -1, 0}).Scale(seg))
+		x[j] = vec3.AddVV(x[j-1], vec3.MulVS(unitOr(vec3.SubVV(x[j], x[j-1]), vec3.T{0, -1, 0}), seg))
 	}
 }
 
@@ -1015,13 +1015,13 @@ func (s *skin) settle(g *Grown) {
 			lying[gd.First+j] = !hangs(&gd, j) && s.touching(x[gd.First+j])
 		}
 	}
-	fall := mh.V3{0, -gravity * settleDT * settleDT, 0}
-	vg := volGrid{solidAt: func(p mh.V3) float64 {
+	fall := vec3.T{0, -gravity * settleDT * settleDT, 0}
+	vg := volGrid{solidAt: func(p vec3.T) float64 {
 		v := s.nearest(p)
 		if v < 0 {
 			return math.Inf(1)
 		}
-		return p.Sub(s.b.Verts[v]).Dot(s.normals[v])
+		return vec3.IProd(vec3.SubVV(p, s.b.Verts[v]), s.normals[v])
 	}}
 	vol, move := g.volumes()
 	for range settleSteps {
@@ -1032,15 +1032,15 @@ func (s *skin) settle(g *Grown) {
 					prev[i] = x[i]
 					continue
 				}
-				v := x[i].Sub(prev[i]).Scale(settleDamp)
+				v := vec3.MulVS(vec3.SubVV(x[i], prev[i]), settleDamp)
 				prev[i] = x[i]
-				x[i] = x[i].Add(v).Add(fall)
+				x[i] = vec3.AddVV(vec3.AddVV(x[i], v), fall)
 			}
 			// Follow the leader: each point back to its segment's length
 			// from the one before, then off the skin.
 			for j := 2; j < gd.N; j++ {
 				i := gd.First + j
-				p := x[i-1].Add(unitOr(x[i].Sub(x[i-1]), mh.V3{0, -1, 0}).Scale(gd.Seg))
+				p := vec3.AddVV(x[i-1], vec3.MulVS(unitOr(vec3.SubVV(x[i], x[i-1]), vec3.T{0, -1, 0}), gd.Seg))
 				x[i], lying[i] = s.collideTouch(p)
 				lying[i] = lying[i] && !hangs(&gd, j)
 			}
@@ -1059,10 +1059,10 @@ func (s *skin) settle(g *Grown) {
 			if !move[i] {
 				continue
 			}
-			if d := vg.push(x[i]); d != (mh.V3{}) {
-				v := unpushed(x[i].Sub(prev[i]), d)
-				x[i] = x[i].Add(d)
-				prev[i] = x[i].Sub(v)
+			if d := vg.push(x[i]); d != (vec3.T{}) {
+				v := unpushed(vec3.SubVV(x[i], prev[i]), d)
+				x[i] = vec3.AddVV(x[i], d)
+				prev[i] = vec3.SubVV(x[i], v)
 				lying[i] = lying[i] && s.touching(x[i])
 			}
 		}
@@ -1077,7 +1077,7 @@ func (s *skin) settle(g *Grown) {
 		}
 		for j := 2; j < gd.N; j++ {
 			i := gd.First + j
-			x[i] = x[i-1].Add(unitOr(x[i].Sub(x[i-1]), mh.V3{0, -1, 0}).Scale(gd.Seg))
+			x[i] = vec3.AddVV(x[i-1], vec3.MulVS(unitOr(vec3.SubVV(x[i], x[i-1]), vec3.T{0, -1, 0}), gd.Seg))
 		}
 	}
 }

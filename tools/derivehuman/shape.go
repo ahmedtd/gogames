@@ -2,6 +2,7 @@ package main
 
 import (
 	mh "github.com/ahmedtd/gogames/lib/makehuman"
+	"github.com/ahmedtd/vmath/vec3"
 )
 
 // shapeParam is one named body-shape control.
@@ -118,16 +119,16 @@ func clampShape(ps []shapeParam, s []float64) {
 // shapeDerivatives returns, per control, the derivative of every vertex
 // position with respect to it, by central differences of the (piecewise
 // linear) target weights.
-func shapeDerivatives(m *mh.Model, ps []shapeParam, s []float64) ([][]V3, error) {
+func shapeDerivatives(m *mh.Model, ps []shapeParam, s []float64) ([][]vec3.T, error) {
 	const h = 0.02
 	n := m.BodyVerts
-	out := make([][]V3, len(ps))
+	out := make([][]vec3.T, len(ps))
 	for k, p := range ps {
 		lo, hi := max(s[k]-h, p.Lo), min(s[k]+h, p.Hi)
 		sl, sh := append([]float64(nil), s...), append([]float64(nil), s...)
 		sl[k], sh[k] = lo, hi
 		wl, wh := shapeWeights(ps, sl), shapeWeights(ps, sh)
-		d := make([]V3, n)
+		d := make([]vec3.T, n)
 		inv := 1 / (hi - lo)
 		for name := range union(wl, wh) {
 			dw := (wh[name] - wl[name]) * inv
@@ -140,7 +141,7 @@ func shapeDerivatives(m *mh.Model, ps []shapeParam, s []float64) ([][]V3, error)
 			}
 			for j, i := range t.Index {
 				if int(i) < n {
-					d[i] = d[i].Add(t.Delta[j].Scale(dw))
+					d[i] = vec3.AddVV(d[i], vec3.MulVS(t.Delta[j], dw))
 				}
 			}
 		}

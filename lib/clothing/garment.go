@@ -2,13 +2,14 @@ package clothing
 
 import (
 	mh "github.com/ahmedtd/gogames/lib/makehuman"
+	"github.com/ahmedtd/vmath/vec3"
 )
 
 // Fit places the garment on surface vertices skin (from Surface.Fit).
-func (g *Garment) Fit(skin []mh.V3) []mh.V3 {
-	out := make([]mh.V3, len(g.Embed))
+func (g *Garment) Fit(skin []vec3.T) []vec3.T {
+	out := make([]vec3.T, len(g.Embed))
 	for i, e := range g.Embed {
-		out[i] = skin[e.Verts[0]].Scale(e.W[0]).Add(skin[e.Verts[1]].Scale(e.W[1])).Add(skin[e.Verts[2]].Scale(e.W[2]))
+		out[i] = vec3.AddVV(vec3.AddVV(vec3.MulVS(skin[e.Verts[0]], e.W[0]), vec3.MulVS(skin[e.Verts[1]], e.W[1])), vec3.MulVS(skin[e.Verts[2]], e.W[2]))
 	}
 	return out
 }
@@ -16,17 +17,17 @@ func (g *Garment) Fit(skin []mh.V3) []mh.V3 {
 // FitPosed places the garment on the rest-pose surface vertices skin,
 // then poses it by the bone transforms xf, each vertex with its blended
 // bone weights.
-func (g *Garment) FitPosed(skin []mh.V3, xf []mh.Affine) []mh.V3 {
+func (g *Garment) FitPosed(skin []vec3.T, xf []mh.Affine) []vec3.T {
 	return g.pose(g.Fit(skin), xf)
 }
 
 // pose skins rest-pose garment vertices by the bone transforms xf, in
 // place.
-func (g *Garment) pose(out []mh.V3, xf []mh.Affine) []mh.V3 {
+func (g *Garment) pose(out []vec3.T, xf []mh.Affine) []vec3.T {
 	for i, p := range out {
-		var q mh.V3
+		var q vec3.T
 		for _, in := range g.Influences[i] {
-			q = q.Add(xf[in.Bone].Apply(p).Scale(in.Weight))
+			q = vec3.AddVV(q, vec3.MulVS(xf[in.Bone].Apply(p), in.Weight))
 		}
 		if len(g.Influences[i]) > 0 {
 			out[i] = q
@@ -36,25 +37,25 @@ func (g *Garment) pose(out []mh.V3, xf []mh.Affine) []mh.V3 {
 }
 
 // Normals returns area-weighted vertex normals of the garment at verts.
-func (g *Garment) Normals(verts []mh.V3) []mh.V3 {
-	n := make([]mh.V3, len(verts))
+func (g *Garment) Normals(verts []vec3.T) []vec3.T {
+	n := make([]vec3.T, len(verts))
 	for _, t := range g.Tris {
 		a, b, c := verts[t[0]], verts[t[1]], verts[t[2]]
-		fn := b.Sub(a).Cross(c.Sub(a))
+		fn := vec3.CProd(vec3.SubVV(b, a), vec3.SubVV(c, a))
 		for _, v := range t {
-			n[v] = n[v].Add(fn)
+			n[v] = vec3.AddVV(n[v], fn)
 		}
 	}
 	for i := range n {
-		n[i] = n[i].Normalize()
+		n[i] = vec3.Normalize(n[i])
 	}
 	return n
 }
 
 // Lift moves verts out along the garment's normals by d meters, in place,
 // so the garment draws over the skin it lies on.
-func (g *Garment) Lift(verts []mh.V3, d float64) {
+func (g *Garment) Lift(verts []vec3.T, d float64) {
 	for i, n := range g.Normals(verts) {
-		verts[i] = verts[i].Add(n.Scale(d))
+		verts[i] = vec3.AddVV(verts[i], vec3.MulVS(n, d))
 	}
 }

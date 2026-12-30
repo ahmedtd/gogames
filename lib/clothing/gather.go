@@ -4,7 +4,7 @@ import (
 	"math"
 	"slices"
 
-	mh "github.com/ahmedtd/gogames/lib/makehuman"
+	"github.com/ahmedtd/vmath/vec3"
 )
 
 // Gathered cloth is not simulated. Each gathered edge makes a field over
@@ -237,7 +237,7 @@ func (b *dresser) gatherLift(f *gatherField, adj [][]int32) []float64 {
 		at[v] = f.at(b, uvOf[v])
 		if at[v].depth > 0 {
 			for _, w := range adj[v] {
-				edges = append(edges, rest[v].Sub(rest[w]).Len())
+				edges = append(edges, vec3.SubVV(rest[v], rest[w]).Norm())
 			}
 		}
 	}
@@ -281,12 +281,12 @@ func (f *gatherField) foldUV(b *dresser, uv [2]float64) [2]float64 {
 // Displace moves garment vertices verts out along their normals by the
 // gathers' Lift, in place, before the parts are placed on them. It does
 // nothing for a garment without gathers.
-func (d *Dressing) Displace(verts []mh.V3) {
+func (d *Dressing) Displace(verts []vec3.T) {
 	if d.Lift == nil {
 		return
 	}
 	for i, n := range d.Normals(verts) {
-		verts[i] = verts[i].Add(n.Scale(d.Lift[i]))
+		verts[i] = vec3.AddVV(verts[i], vec3.MulVS(n, d.Lift[i]))
 	}
 }
 

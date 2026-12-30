@@ -6,6 +6,8 @@ import (
 	"strings"
 
 	mh "github.com/ahmedtd/gogames/lib/makehuman"
+	"github.com/ahmedtd/vmath/mat33"
+	"github.com/ahmedtd/vmath/vec3"
 )
 
 // Joint is the joint between a part and its parent, and its strength.
@@ -130,7 +132,7 @@ func Lift(mods *mh.Modifiers, v mh.Values) float64 {
 // Effort is a joint's torque tau (N·m, world) as a fraction of what its
 // muscles can give, in the pose g: about each of its muscled axes the
 // torque over that way's peak, combined as the length of the three.
-func (m *Model) Effort(j int, tau mh.V3, g []mh.Affine) float64 {
+func (m *Model) Effort(j int, tau vec3.T, g []mh.Affine) float64 {
 	r := m.EffortAxes(j, tau, g, 1)
 	return math.Sqrt(r[0]*r[0] + r[1]*r[1] + r[2]*r[2])
 }
@@ -142,7 +144,7 @@ const minStrength = 0.05
 // EffortAxes are a joint's torque tau over its peaks about each axis (A,
 // B, twist; signed, 0 about an axis without muscles), for muscles at
 // strength (a fraction of their full) in the pose g.
-func (m *Model) EffortAxes(j int, tau mh.V3, g []mh.Affine, strength float64) [3]float64 {
+func (m *Model) EffortAxes(j int, tau vec3.T, g []mh.Affine, strength float64) [3]float64 {
 	a := m.JointTorque(j, tau, g)
 	jt := &m.Joints[j]
 	var r [3]float64
@@ -165,23 +167,23 @@ func (m *Model) EffortAxes(j int, tau mh.V3, g []mh.Affine, strength float64) [3
 
 // JointTorque is joint j's torque tau (world) about its axes: swing A,
 // swing B and twist, as its limit measures them (mirrored on the right).
-func (m *Model) JointTorque(j int, tau mh.V3, g []mh.Affine) [3]float64 {
+func (m *Model) JointTorque(j int, tau vec3.T, g []mh.Affine) [3]float64 {
 	p := &m.Parts[m.Joints[j].Part]
 	pb := m.skel.Bones[p.Root].Parent
 	rp := g[pb].R
 	// Into the parent bone's rest frame, where the limit's axes are.
-	t := rp.Transpose().MulV(tau)
-	rel := rp.Transpose().Mul(g[p.Root].R)
+	t := mat33.MulMV(mat33.Transpose(rp), tau)
+	rel := mat33.MulMM(mat33.Transpose(rp), g[p.Root].R)
 	l := p.Limit
 	if l.Mirror {
 		// A torque is an axial vector: mirrored in x, it turns the other
 		// way about y and z.
-		t = mh.V3{t[0], -t[1], -t[2]}
-		mirror := mh.M3{-1, 0, 0, 0, 1, 0, 0, 0, 1}
-		rel = mirror.Mul(rel).Mul(mirror)
+		t = vec3.T{t[0], -t[1], -t[2]}
+		mirror := mat33.T{-1, 0, 0, 0, 1, 0, 0, 0, 1}
+		rel = mat33.MulMM(mat33.MulMM(mirror, rel), mirror)
 	}
 	if l.Kind == mh.Hinge {
-		return [3]float64{t.Dot(l.A)}
+		return [3]float64{vec3.IProd(t, l.A)}
 	}
-	return [3]float64{t.Dot(l.A), t.Dot(l.B), t.Dot(rel.MulV(l.Dir))}
+	return [3]float64{vec3.IProd(t, l.A), vec3.IProd(t, l.B), vec3.IProd(t, mat33.MulMV(rel, l.Dir))}
 }

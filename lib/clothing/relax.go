@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	mh "github.com/ahmedtd/gogames/lib/makehuman"
+	"github.com/ahmedtd/vmath/vec3"
 )
 
 // RelaxSpec is how a material behaves where it may lift off the skin.
@@ -83,7 +84,7 @@ const (
 // in the rest pose. Fit it with Garment.FitRelaxed.
 type Relaxation struct {
 	// Offsets is per garment vertex; zero for pinned vertices.
-	Offsets []mh.V3
+	Offsets []vec3.T
 	// Free is the number of vertices allowed to move.
 	Free int
 	// MaxLift is the largest displacement, in meters.
@@ -133,7 +134,7 @@ func (g *Garment) lofts() []bool {
 //
 // The iteration count is fixed and the order of work never changes, so the
 // same inputs always give the same shape.
-func (g *Garment) Relax(skin []mh.V3) *Relaxation {
+func (g *Garment) Relax(skin []vec3.T) *Relaxation {
 	n := len(g.Embed)
 	onSkin := g.Fit(skin)
 	// A vertex is free when every face around it is relaxed or lofts,
@@ -223,7 +224,7 @@ func (g *Garment) Relax(skin []mh.V3) *Relaxation {
 				edgeAt[key] = i
 				edges = append(edges, edge{a: key[0], b: key[1], max: math.Inf(1), lofts: true})
 			}
-			edges[i].max = min(edges[i].max, onSkin[key[0]].Sub(onSkin[key[1]]).Len()*sp.MaxStretch)
+			edges[i].max = min(edges[i].max, vec3.SubVV(onSkin[key[0]], onSkin[key[1]]).Norm()*sp.MaxStretch)
 			edges[i].lofts = edges[i].lofts && lofts[g.TriMat[ti]]
 		}
 	}
@@ -233,14 +234,14 @@ func (g *Garment) Relax(skin []mh.V3) *Relaxation {
 		for i := range edges {
 			e := &edges[i]
 			if s := min(slack[e.a], slack[e.b]); e.lofts && s > 1 {
-				e.max = max(e.max, onSkin[e.a].Sub(onSkin[e.b]).Len()*s)
+				e.max = max(e.max, vec3.SubVV(onSkin[e.a], onSkin[e.b]).Norm()*s)
 			}
 		}
 	}
 	// Thread doesn't stretch.
 	for key := range g.StitchedEdges() {
 		i := edgeAt[key]
-		edges[i].max = min(edges[i].max, onSkin[key[0]].Sub(onSkin[key[1]]).Len()*stitchStretch)
+		edges[i].max = min(edges[i].max, vec3.SubVV(onSkin[key[0]], onSkin[key[1]]).Norm()*stitchStretch)
 	}
 	// Neighbours for the membrane: all of them inside, only those along
 	// the border on it.
@@ -285,7 +286,7 @@ func (g *Garment) Relax(skin []mh.V3) *Relaxation {
 	if slits {
 		obs = newObstacle(g.Surface, closed, onSkin, free, reach+0.02)
 		for v, nv := range obs.normals {
-			if nv == (mh.V3{}) { // every face around it folded flat
+			if nv == (vec3.T{}) { // every face around it folded flat
 				obs.normals[v] = region.normals[v]
 			}
 		}
@@ -294,17 +295,17 @@ func (g *Garment) Relax(skin []mh.V3) *Relaxation {
 	x0 := slices.Clone(onSkin)
 	for v := range n {
 		if free[v] {
-			d := onFilled[v].Sub(onClosed[v])
-			if l := d.Len(); l > bridge[v] {
-				d = d.Scale(bridge[v] / l)
+			d := vec3.SubVV(onFilled[v], onClosed[v])
+			if l := d.Norm(); l > bridge[v] {
+				d = vec3.MulVS(d, bridge[v]/l)
 			}
-			x0[v] = onClosed[v].Add(d)
+			x0[v] = vec3.AddVV(onClosed[v], d)
 		}
 	}
 	unfold(x0, onSkin, onClosed, free, bridge, nbrs, obs, func() *obstacle {
 		return newObstacle(g.Surface, filled, onSkin, free, reach+0.02)
 	})
-	normal := make([]mh.V3, n)
+	normal := make([]vec3.T, n)
 	for v := range n {
 		if free[v] || len(nbrs[v]) > 0 {
 			_, normal[v], _ = obs.closest(x0[v])
@@ -322,7 +323,7 @@ func (g *Garment) Relax(skin []mh.V3) *Relaxation {
 	for v := range adj {
 		slices.Sort(adj[v])
 	}
-	smooth := make([]mh.V3, n)
+	smooth := make([]vec3.T, n)
 	for range normalSmoothing {
 		for v := range n {
 			if !free[v] {
@@ -330,9 +331,9 @@ func (g *Garment) Relax(skin []mh.V3) *Relaxation {
 			}
 			c := normal[v]
 			for _, w := range adj[v] {
-				c = c.Add(normal[w])
+				c = vec3.AddVV(c, normal[w])
 			}
-			smooth[v] = c.Normalize()
+			smooth[v] = vec3.Normalize(c)
 		}
 		for v := range n {
 			if free[v] {
@@ -342,24 +343,24 @@ func (g *Garment) Relax(skin []mh.V3) *Relaxation {
 	}
 
 	x := slices.Clone(x0)
-	lap := make([]mh.V3, n)
+	lap := make([]vec3.T, n)
 	// The skin is looked for again only once a vertex has moved further
 	// than its clearance when last checked: distance to the skin changes
 	// no faster than the vertex moves.
-	checked := make([]mh.V3, n)
+	checked := make([]vec3.T, n)
 	clearance := make([]float64, n)
 	for v := range clearance {
 		clearance[v] = -1
 	}
-	laplacian := func(v int, of []mh.V3) mh.V3 {
+	laplacian := func(v int, of []vec3.T) vec3.T {
 		if len(nbrs[v]) == 0 {
-			return mh.V3{}
+			return vec3.T{}
 		}
-		var c mh.V3
+		var c vec3.T
 		for _, w := range nbrs[v] {
-			c = c.Add(of[w])
+			c = vec3.AddVV(c, of[w])
 		}
-		return c.Scale(1 / float64(len(nbrs[v]))).Sub(of[v])
+		return vec3.SubVV(vec3.MulVS(c, 1/float64(len(nbrs[v]))), of[v])
 	}
 	// The loft's push: its multiple of the mean squared edge length.
 	push := make([]float64, n)
@@ -367,7 +368,7 @@ func (g *Garment) Relax(skin []mh.V3) *Relaxation {
 		if free[v] && loft[v] > 0 && len(nbrs[v]) > 0 {
 			sq := 0.0
 			for _, w := range nbrs[v] {
-				sq += math.Pow(onSkin[v].Sub(onSkin[w]).Len(), 2)
+				sq += math.Pow(vec3.SubVV(onSkin[v], onSkin[w]).Norm(), 2)
 			}
 			push[v] = loft[v] * sq / float64(len(nbrs[v]))
 		}
@@ -383,10 +384,10 @@ func (g *Garment) Relax(skin []mh.V3) *Relaxation {
 		if push[v] > 0 {
 			sq := 0.0
 			for _, w := range nbrs[v] {
-				sq += x0[v].Sub(x0[w]).Dot(x0[v].Sub(x0[w]))
+				sq += vec3.IProd(vec3.SubVV(x0[v], x0[w]), vec3.SubVV(x0[v], x0[w]))
 			}
 			sq /= float64(len(nbrs[v]))
-			round[v] = -2 * laplacian(v, x0).Dot(normal[v]) / sq
+			round[v] = -2 * vec3.IProd(laplacian(v, x0), normal[v]) / sq
 		}
 	}
 	next := make([]float64, n)
@@ -427,10 +428,10 @@ func (g *Garment) Relax(skin []mh.V3) *Relaxation {
 				if p > 0 {
 					// The loft eases off towards the lift cap, so the
 					// cloth rounds over instead of flattening on it.
-					t := x[v].Sub(x0[v]).Dot(normal[v])
+					t := vec3.IProd(vec3.SubVV(x[v], x0[v]), normal[v])
 					p *= max(0, 1-t/lift[v])
 				}
-				x[v] = x[v].Add(normal[v].Scale((laplacian(v, x).Dot(normal[v]) + p) * sor * tension[v]))
+				x[v] = vec3.AddVV(x[v], vec3.MulVS(normal[v], (vec3.IProd(laplacian(v, x), normal[v])+p)*sor*tension[v]))
 			}
 		}
 		// Bending, a Jacobi step of the bilaplacian.
@@ -440,12 +441,12 @@ func (g *Garment) Relax(skin []mh.V3) *Relaxation {
 			}
 			for v := range n {
 				if free[v] && bend[v] > 0 {
-					step[v] = laplacian(v, lap).Dot(normal[v]) * bend[v]
+					step[v] = vec3.IProd(laplacian(v, lap), normal[v]) * bend[v]
 				}
 			}
 			for v := range n {
 				if free[v] && bend[v] > 0 {
-					x[v] = x[v].Sub(normal[v].Scale(step[v]))
+					x[v] = vec3.SubVV(x[v], vec3.MulVS(normal[v], step[v]))
 				}
 			}
 		}
@@ -456,8 +457,8 @@ func (g *Garment) Relax(skin []mh.V3) *Relaxation {
 				if pass > 0 && !e.lofts {
 					continue
 				}
-				d := x[e.b].Sub(x[e.a])
-				l := d.Len()
+				d := vec3.SubVV(x[e.b], x[e.a])
+				l := d.Norm()
 				if l <= e.max {
 					continue
 				}
@@ -485,9 +486,9 @@ func (g *Garment) Relax(skin []mh.V3) *Relaxation {
 					wb = 1
 				}
 				// Along the normals only, like every move.
-				corr := d.Scale((l - e.max) / l / (wa + wb))
-				x[e.a] = x[e.a].Add(normal[e.a].Scale(corr.Dot(normal[e.a]) * wa))
-				x[e.b] = x[e.b].Sub(normal[e.b].Scale(corr.Dot(normal[e.b]) * wb))
+				corr := vec3.MulVS(d, (l-e.max)/l/(wa+wb))
+				x[e.a] = vec3.AddVV(x[e.a], vec3.MulVS(normal[e.a], vec3.IProd(corr, normal[e.a])*wa))
+				x[e.b] = vec3.SubVV(x[e.b], vec3.MulVS(normal[e.b], vec3.IProd(corr, normal[e.b])*wb))
 			}
 		}
 		// The skin, and the lift cap.
@@ -495,22 +496,22 @@ func (g *Garment) Relax(skin []mh.V3) *Relaxation {
 			if !free[v] {
 				continue
 			}
-			if x[v].Sub(checked[v]).Len() >= clearance[v] {
+			if vec3.SubVV(x[v], checked[v]).Norm() >= clearance[v] {
 				x[v], clearance[v] = obs.push(x[v], normal[v], offset[v])
 				checked[v] = x[v]
 			}
 			// Every move is along the normal, so the lift is t; never
 			// below the bed.
-			t := x[v].Sub(x0[v]).Dot(normal[v])
-			x[v] = x0[v].Add(normal[v].Scale(min(max(t, 0), lift[v])))
+			t := vec3.IProd(vec3.SubVV(x[v], x0[v]), normal[v])
+			x[v] = vec3.AddVV(x0[v], vec3.MulVS(normal[v], min(max(t, 0), lift[v])))
 		}
 	}
 
-	r := &Relaxation{Offsets: make([]mh.V3, n), Free: nfree}
+	r := &Relaxation{Offsets: make([]vec3.T, n), Free: nfree}
 	for v := range n {
 		if free[v] {
-			r.Offsets[v] = x[v].Sub(onSkin[v])
-			r.MaxLift = max(r.MaxLift, r.Offsets[v].Len())
+			r.Offsets[v] = vec3.SubVV(x[v], onSkin[v])
+			r.MaxLift = max(r.MaxLift, r.Offsets[v].Norm())
 		}
 	}
 	return r
@@ -518,19 +519,19 @@ func (g *Garment) Relax(skin []mh.V3) *Relaxation {
 
 // alongTo moves p along unit n the least distance that brings it within m
 // of q, or as near q as moving along n can.
-func alongTo(p, q, n mh.V3, m float64) mh.V3 {
-	d := p.Sub(q)
-	dn := d.Dot(n)
-	disc := dn*dn - d.Dot(d) + m*m
+func alongTo(p, q, n vec3.T, m float64) vec3.T {
+	d := vec3.SubVV(p, q)
+	dn := vec3.IProd(d, n)
+	disc := dn*dn - vec3.IProd(d, d) + m*m
 	if disc < 0 {
-		return p.Sub(n.Scale(dn))
+		return vec3.SubVV(p, vec3.MulVS(n, dn))
 	}
 	r := math.Sqrt(disc)
 	s := -dn + r
 	if t := -dn - r; math.Abs(t) < math.Abs(s) {
 		s = t
 	}
-	return p.Add(n.Scale(s))
+	return vec3.AddVV(p, vec3.MulVS(n, s))
 }
 
 // slack is, per vertex, how far lofting cloth near a gathered edge may
@@ -538,7 +539,7 @@ func alongTo(p, q, n mh.V3, m float64) mh.V3 {
 // three times its run, measured over the skin onSkin along the edges
 // (keyed in edgeAt) for which along reports true. It is nil without
 // gathers.
-func (g *Garment) slack(onSkin []mh.V3, edgeAt map[[2]int32]int, along func(int) bool) []float64 {
+func (g *Garment) slack(onSkin []vec3.T, edgeAt map[[2]int32]int, along func(int) bool) []float64 {
 	if len(g.Gathered) == 0 {
 		return nil
 	}
@@ -588,7 +589,7 @@ func (g *Garment) slack(onSkin []mh.V3, edgeAt map[[2]int32]int, along func(int)
 				continue
 			}
 			for _, w := range adj[it.v] {
-				if d := it.d + onSkin[it.v].Sub(onSkin[w]).Len(); d < dist[w] {
+				if d := it.d + vec3.SubVV(onSkin[it.v], onSkin[w]).Norm(); d < dist[w] {
 					dist[w] = d
 					heap.Push(h, distItem{v: w, d: d})
 				}
@@ -604,11 +605,11 @@ func (g *Garment) slack(onSkin []mh.V3, edgeAt map[[2]int32]int, along func(int)
 }
 
 // FitRelaxed is Fit with a relaxation's offsets added; r may be nil.
-func (g *Garment) FitRelaxed(skin []mh.V3, r *Relaxation) []mh.V3 {
+func (g *Garment) FitRelaxed(skin []vec3.T, r *Relaxation) []vec3.T {
 	out := g.Fit(skin)
 	if r != nil {
 		for i := range out {
-			out[i] = out[i].Add(r.Offsets[i])
+			out[i] = vec3.AddVV(out[i], r.Offsets[i])
 		}
 	}
 	return out
@@ -616,14 +617,14 @@ func (g *Garment) FitRelaxed(skin []mh.V3, r *Relaxation) []mh.V3 {
 
 // FitPosedRelaxed is FitPosed with a relaxation's offsets added before
 // posing; r may be nil.
-func (g *Garment) FitPosedRelaxed(skin []mh.V3, r *Relaxation, xf []mh.Affine) []mh.V3 {
+func (g *Garment) FitPosedRelaxed(skin []vec3.T, r *Relaxation, xf []mh.Affine) []vec3.T {
 	return g.pose(g.FitRelaxed(skin, r), xf)
 }
 
 // obstacle finds the skin's closest point to a point near it.
 type obstacle struct {
-	skin    []mh.V3
-	normals []mh.V3
+	skin    []vec3.T
+	normals []vec3.T
 	tris    [][3]int32
 	cell    float64
 	grid    map[[3]int32][]int32 // cell -> indices into tris
@@ -639,9 +640,9 @@ const (
 
 // newObstacle collects the skin triangles within reach of the free
 // vertices.
-func newObstacle(s *Surface, skin, x0 []mh.V3, free []bool, reach float64) *obstacle {
-	lo := mh.V3{math.Inf(1), math.Inf(1), math.Inf(1)}
-	hi := lo.Scale(-1)
+func newObstacle(s *Surface, skin, x0 []vec3.T, free []bool, reach float64) *obstacle {
+	lo := vec3.T{math.Inf(1), math.Inf(1), math.Inf(1)}
+	hi := vec3.MulVS(lo, -1)
 	for v, p := range x0 {
 		if free[v] {
 			for k := range 3 {
@@ -650,20 +651,20 @@ func newObstacle(s *Surface, skin, x0 []mh.V3, free []bool, reach float64) *obst
 		}
 	}
 	o := &obstacle{skin: skin, cell: obstacleCell, grid: map[[3]int32][]int32{}}
-	o.normals = make([]mh.V3, len(skin))
+	o.normals = make([]vec3.T, len(skin))
 	for _, t := range s.Tris {
 		a, b, c := skin[t[0]], skin[t[1]], skin[t[2]]
-		fn := b.Sub(a).Cross(c.Sub(a))
+		fn := vec3.CProd(vec3.SubVV(b, a), vec3.SubVV(c, a))
 		for _, v := range t {
-			o.normals[v] = o.normals[v].Add(fn)
+			o.normals[v] = vec3.AddVV(o.normals[v], fn)
 		}
 	}
 	for i := range o.normals {
-		o.normals[i] = o.normals[i].Normalize()
+		o.normals[i] = vec3.Normalize(o.normals[i])
 	}
 	for _, t := range s.Tris {
 		a, b, c := skin[t[0]], skin[t[1]], skin[t[2]]
-		var tlo, thi mh.V3
+		var tlo, thi vec3.T
 		for k := range 3 {
 			tlo[k] = min(a[k], b[k], c[k])
 			thi[k] = max(a[k], b[k], c[k])
@@ -673,8 +674,8 @@ func newObstacle(s *Surface, skin, x0 []mh.V3, free []bool, reach float64) *obst
 		}
 		ti := int32(len(o.tris))
 		o.tris = append(o.tris, t)
-		r := mh.V3{obstacleReach, obstacleReach, obstacleReach}
-		c0, c1 := o.cellOf(tlo.Sub(r)), o.cellOf(thi.Add(r))
+		r := vec3.T{obstacleReach, obstacleReach, obstacleReach}
+		c0, c1 := o.cellOf(vec3.SubVV(tlo, r)), o.cellOf(vec3.AddVV(thi, r))
 		for i := c0[0]; i <= c1[0]; i++ {
 			for j := c0[1]; j <= c1[1]; j++ {
 				for k := c0[2]; k <= c1[2]; k++ {
@@ -687,79 +688,79 @@ func newObstacle(s *Surface, skin, x0 []mh.V3, free []bool, reach float64) *obst
 	return o
 }
 
-func (o *obstacle) cellOf(p mh.V3) [3]int32 {
+func (o *obstacle) cellOf(p vec3.T) [3]int32 {
 	return [3]int32{int32(math.Floor(p[0] / o.cell)), int32(math.Floor(p[1] / o.cell)), int32(math.Floor(p[2] / o.cell))}
 }
 
 // closest returns the skin point nearest p, its smooth normal, and false
 // if there is no skin within obstacleReach.
-func (o *obstacle) closest(p mh.V3) (q, n mh.V3, ok bool) {
+func (o *obstacle) closest(p vec3.T) (q, n vec3.T, ok bool) {
 	best := math.Inf(1)
 	for _, ti := range o.grid[o.cellOf(p)] {
 		t := o.tris[ti]
 		cp, bary := closestOnTriangle(p, o.skin[t[0]], o.skin[t[1]], o.skin[t[2]])
-		if d := cp.Sub(p).Dot(cp.Sub(p)); d < best {
+		if d := vec3.IProd(vec3.SubVV(cp, p), vec3.SubVV(cp, p)); d < best {
 			best, q, ok = d, cp, true
-			n = o.normals[t[0]].Scale(bary[0]).Add(o.normals[t[1]].Scale(bary[1])).Add(o.normals[t[2]].Scale(bary[2]))
+			n = vec3.AddVV(vec3.AddVV(vec3.MulVS(o.normals[t[0]], bary[0]), vec3.MulVS(o.normals[t[1]], bary[1])), vec3.MulVS(o.normals[t[2]], bary[2]))
 		}
 	}
-	return q, n.Normalize(), ok
+	return q, vec3.Normalize(n), ok
 }
 
 // push moves p along dir (a unit vector out of the skin) until it is at
 // least offset outside the skin, and returns how far it can then move
 // before it might be inside again.
-func (o *obstacle) push(p, dir mh.V3, offset float64) (mh.V3, float64) {
+func (o *obstacle) push(p, dir vec3.T, offset float64) (vec3.T, float64) {
 	q, n, ok := o.closest(p)
 	if !ok {
 		return p, obstacleReach - offset
 	}
-	d := p.Sub(q).Dot(n)
+	d := vec3.IProd(vec3.SubVV(p, q), n)
 	if d < offset {
 		// Moving along dir gains dir·n per unit towards the outside.
-		return p.Add(dir.Scale((offset - d) / max(dir.Dot(n), 0.3))), 0
+		return vec3.AddVV(p, vec3.MulVS(dir, (offset-d)/max(vec3.IProd(dir, n), 0.3))), 0
 	}
 	// Distance to the skin, less the offset; never more than the reach,
 	// beyond which closest sees nothing.
-	return p, min(p.Sub(q).Len(), obstacleReach) - offset
+	return p, min(vec3.SubVV(p, q).Norm(), obstacleReach) - offset
 }
 
 // closestOnTriangle is the point of triangle abc nearest p, and its
 // barycentrics (Ericson, Real-Time Collision Detection, 5.1.5).
-func closestOnTriangle(p, a, b, c mh.V3) (mh.V3, [3]float64) {
-	ab, ac, ap := b.Sub(a), c.Sub(a), p.Sub(a)
-	d1, d2 := ab.Dot(ap), ac.Dot(ap)
+func closestOnTriangle(p, a, b, c vec3.T) (vec3.T, [3]float64) {
+	ab, ac, ap := vec3.SubVV(b, a), vec3.SubVV(c, a), vec3.SubVV(p, a)
+	d1, d2 := vec3.IProd(ab, ap), vec3.IProd(ac, ap)
 	if d1 <= 0 && d2 <= 0 {
 		return a, [3]float64{1, 0, 0}
 	}
-	bp := p.Sub(b)
-	d3, d4 := ab.Dot(bp), ac.Dot(bp)
+	bp := vec3.SubVV(p, b)
+	d3, d4 := vec3.IProd(ab, bp), vec3.IProd(ac, bp)
 	if d3 >= 0 && d4 <= d3 {
 		return b, [3]float64{0, 1, 0}
 	}
 	vc := d1*d4 - d3*d2
 	if vc <= 0 && d1 >= 0 && d3 <= 0 {
 		v := d1 / (d1 - d3)
-		return a.Add(ab.Scale(v)), [3]float64{1 - v, v, 0}
+		return vec3.AddVV(a, vec3.MulVS(ab, v)), [3]float64{1 - v, v, 0}
 	}
-	cp := p.Sub(c)
-	d5, d6 := ab.Dot(cp), ac.Dot(cp)
+	cp := vec3.SubVV(p, c)
+	d5, d6 := vec3.IProd(ab, cp), vec3.IProd(ac, cp)
 	if d6 >= 0 && d5 <= d6 {
 		return c, [3]float64{0, 0, 1}
 	}
 	vb := d5*d2 - d1*d6
 	if vb <= 0 && d2 >= 0 && d6 <= 0 {
 		w := d2 / (d2 - d6)
-		return a.Add(ac.Scale(w)), [3]float64{1 - w, 0, w}
+		return vec3.AddVV(a, vec3.MulVS(ac, w)), [3]float64{1 - w, 0, w}
 	}
 	va := d3*d6 - d5*d4
 	if va <= 0 && d4-d3 >= 0 && d5-d6 >= 0 {
 		w := (d4 - d3) / ((d4 - d3) + (d5 - d6))
-		return b.Add(c.Sub(b).Scale(w)), [3]float64{0, 1 - w, w}
+		return vec3.AddVV(b, vec3.MulVS(vec3.SubVV(c, b), w)), [3]float64{0, 1 - w, w}
 	}
 	den := 1 / (va + vb + vc)
 	v, w := vb*den, vc*den
-	return a.Add(ab.Scale(v)).Add(ac.Scale(w)), [3]float64{1 - v - w, v, w}
+	return vec3.AddVV(vec3.AddVV(a, vec3.MulVS(ab, v)), vec3.MulVS(ac, w)), [3]float64{1 - v - w, v, w}
 }
 
 // unfold spreads the free vertices that started in a slit (on closed
@@ -769,7 +770,7 @@ func closestOnTriangle(p, a, b, c mh.V3) (mh.V3, [3]float64) {
 // on the bed, the others held: the crumpled cloth becomes a sheet spanning
 // the slit. The filled skin's obstacle, for vertices that bridge, is made
 // only when some vertex needs it.
-func unfold(x0, onSkin, onClosed []mh.V3, free []bool, bridge []float64, nbrs [][]int32, closed *obstacle, filled func() *obstacle) {
+func unfold(x0, onSkin, onClosed []vec3.T, free []bool, bridge []float64, nbrs [][]int32, closed *obstacle, filled func() *obstacle) {
 	var loose []int
 	for v := range x0 {
 		if free[v] && onClosed[v] != onSkin[v] && len(nbrs[v]) > 0 {
@@ -788,11 +789,11 @@ func unfold(x0, onSkin, onClosed []mh.V3, free []bool, bridge []float64, nbrs []
 	}
 	for range unfoldPasses {
 		for _, v := range loose {
-			var m mh.V3
+			var m vec3.T
 			for _, w := range nbrs[v] {
-				m = m.Add(x0[w])
+				m = vec3.AddVV(m, x0[w])
 			}
-			m = m.Scale(1 / float64(len(nbrs[v])))
+			m = vec3.MulVS(m, 1/float64(len(nbrs[v])))
 			o := closed
 			if bridge[v] > 0 {
 				o = bed
@@ -830,7 +831,7 @@ const (
 // membrane held by the touchable skin, and every vertex not on the region's
 // edge rises (never sinks) towards its neighbours' mean: grooves and
 // hollows a few vertices wide fill up. Other skin is as it was.
-func bed(skin []mh.V3, o *obstacle, fill bool) (closed, filled []mh.V3, slits bool) {
+func bed(skin []vec3.T, o *obstacle, fill bool) (closed, filled []vec3.T, slits bool) {
 	adj := map[int32][]int32{}
 	uses := map[[2]int32]int{}
 	for _, t := range o.tris {
@@ -857,8 +858,8 @@ func bed(skin []mh.V3, o *obstacle, fill bool) (closed, filled []mh.V3, slits bo
 	hidden := map[int32]bool{}
 	for _, v := range verts {
 		for _, b := range [...]struct{ r, near float64 }{{slitBall, 0.7}, {2 * slitBall, 0.7}, {4 * slitBall, 0.7}} {
-			c := skin[v].Add(o.normals[v].Scale(b.r))
-			if q, _, ok := o.closest(c); ok && q.Sub(c).Len() < b.near*b.r {
+			c := vec3.AddVV(skin[v], vec3.MulVS(o.normals[v], b.r))
+			if q, _, ok := o.closest(c); ok && vec3.SubVV(q, c).Norm() < b.near*b.r {
 				hidden[v] = true
 			}
 		}
@@ -897,13 +898,13 @@ func bed(skin []mh.V3, o *obstacle, fill bool) (closed, filled []mh.V3, slits bo
 			if !ok {
 				continue
 			}
-			best, bd := skin[f], skin[f].Sub(skin[v]).Len()
+			best, bd := skin[f], vec3.SubVV(skin[f], skin[v]).Norm()
 			for _, w := range adj[f] {
 				if hidden[w] {
 					continue
 				}
 				q := closestOnSegment(skin[f], skin[w], skin[v])
-				if d := q.Sub(skin[v]).Len(); d < bd {
+				if d := vec3.SubVV(q, skin[v]).Norm(); d < bd {
 					best, bd = q, d
 				}
 			}
@@ -915,12 +916,12 @@ func bed(skin []mh.V3, o *obstacle, fill bool) (closed, filled []mh.V3, slits bo
 		return closed, closed, len(hidden) > 0
 	}
 	filled = slices.Clone(closed)
-	mean := func(v int32) mh.V3 {
-		var c mh.V3
+	mean := func(v int32) vec3.T {
+		var c vec3.T
 		for _, w := range adj[v] {
-			c = c.Add(filled[w])
+			c = vec3.AddVV(c, filled[w])
 		}
-		return c.Scale(1 / float64(len(adj[v])))
+		return vec3.MulVS(c, 1/float64(len(adj[v])))
 	}
 	if len(hidden) > 0 {
 		for range bedSpread {
@@ -931,22 +932,22 @@ func bed(skin []mh.V3, o *obstacle, fill bool) (closed, filled []mh.V3, slits bo
 			}
 		}
 	}
-	normals := make([]mh.V3, len(skin))
+	normals := make([]vec3.T, len(skin))
 	for _, t := range o.tris {
 		a, b, c := filled[t[0]], filled[t[1]], filled[t[2]]
-		fn := b.Sub(a).Cross(c.Sub(a))
+		fn := vec3.CProd(vec3.SubVV(b, a), vec3.SubVV(c, a))
 		for _, v := range t {
-			normals[v] = normals[v].Add(fn)
+			normals[v] = vec3.AddVV(normals[v], fn)
 		}
 	}
 	for _, v := range verts {
-		normals[v] = normals[v].Normalize()
+		normals[v] = vec3.Normalize(normals[v])
 	}
 	for range bedFill {
 		for _, v := range verts {
 			if !edge[v] {
-				if d := mean(v).Sub(filled[v]).Dot(normals[v]); d > 0 {
-					filled[v] = filled[v].Add(normals[v].Scale(d))
+				if d := vec3.IProd(vec3.SubVV(mean(v), filled[v]), normals[v]); d > 0 {
+					filled[v] = vec3.AddVV(filled[v], vec3.MulVS(normals[v], d))
 				}
 			}
 		}
@@ -956,7 +957,7 @@ func bed(skin []mh.V3, o *obstacle, fill bool) (closed, filled []mh.V3, slits bo
 
 // nearestTouchable maps each hidden vertex to the touchable one nearest it
 // by path length over the skin: Dijkstra from all of them at once.
-func nearestTouchable(skin []mh.V3, verts []int32, adj map[int32][]int32, hidden map[int32]bool) map[int32]int32 {
+func nearestTouchable(skin []vec3.T, verts []int32, adj map[int32][]int32, hidden map[int32]bool) map[int32]int32 {
 	dist := map[int32]float64{}
 	from := map[int32]int32{}
 	h := &distHeap{}
@@ -966,7 +967,7 @@ func nearestTouchable(skin []mh.V3, verts []int32, adj map[int32][]int32, hidden
 		}
 		for _, w := range adj[v] {
 			if !hidden[w] {
-				d := skin[v].Sub(skin[w]).Len()
+				d := vec3.SubVV(skin[v], skin[w]).Norm()
 				if old, ok := dist[v]; !ok || d < old || d == old && w < from[v] {
 					dist[v], from[v] = d, w
 				}
@@ -987,7 +988,7 @@ func nearestTouchable(skin []mh.V3, verts []int32, adj map[int32][]int32, hidden
 			if !hidden[w] || done[w] {
 				continue
 			}
-			d := it.d + skin[it.v].Sub(skin[w]).Len()
+			d := it.d + vec3.SubVV(skin[it.v], skin[w]).Norm()
 			if old, ok := dist[w]; !ok || d < old || d == old && from[it.v] < from[w] {
 				dist[w], from[w] = d, from[it.v]
 				heap.Push(h, distItem{w, d})
@@ -1018,12 +1019,12 @@ func (h *distHeap) Pop() any {
 	return it
 }
 
-func closestOnSegment(a, b, p mh.V3) mh.V3 {
-	d := b.Sub(a)
-	l2 := d.Dot(d)
+func closestOnSegment(a, b, p vec3.T) vec3.T {
+	d := vec3.SubVV(b, a)
+	l2 := vec3.IProd(d, d)
 	if l2 == 0 {
 		return a
 	}
-	t := min(max(p.Sub(a).Dot(d)/l2, 0), 1)
-	return a.Add(d.Scale(t))
+	t := min(max(vec3.IProd(vec3.SubVV(p, a), d)/l2, 0), 1)
+	return vec3.AddVV(a, vec3.MulVS(d, t))
 }

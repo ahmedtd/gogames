@@ -22,13 +22,14 @@ import (
 	mh "github.com/ahmedtd/gogames/lib/makehuman"
 	"github.com/ahmedtd/gogames/lib/ragdoll"
 	"github.com/ahmedtd/vmath/mat33"
+	"github.com/ahmedtd/vmath/vec3"
 )
 
 // Density is the body's, in kg/m³: a little more than water's.
 const Density = 1010
 
 // Gravity is in m/s², world y up.
-var Gravity = mh.V3{0, -9.81, 0}
+var Gravity = vec3.T{0, -9.81, 0}
 
 // Part is one rigid part of the body.
 type Part struct {
@@ -40,10 +41,10 @@ type Part struct {
 	Mass   float64
 	// Center is the centre of mass at rest; Inertia the inertia tensor
 	// about it, in rest axes.
-	Center  mh.V3
-	Inertia mh.M3
+	Center  vec3.T
+	Inertia mat33.T
 	// Pivot is the joint with the parent at rest (the root bone's head).
-	Pivot mh.V3
+	Pivot vec3.T
 	// Limit is the root bone's joint limit: its axes are the joint's.
 	Limit mh.Limit
 	// Joint indexes Model.Joints, -1 for the pelvis.
@@ -64,16 +65,16 @@ type Model struct {
 	// Soles are the points of each foot's sole and each hand's palm
 	// that meet the floor, at rest, by part (Limbs); Grips the middle of
 	// each hand's palm, by hand part.
-	Soles map[int][]mh.V3
-	Grips map[int]mh.V3
+	Soles map[int][]vec3.T
+	Grips map[int]vec3.T
 	// FootL, FootR, HandL and HandR index Parts.
 	FootL, FootR, HandL, HandR int
 
 	skel   *mh.Skeleton
 	partOf []int
 	// palmN is each hand's palm's outward normal at rest, by hand part.
-	palmN  map[int]mh.V3
-	joints []mh.V3
+	palmN  map[int]vec3.T
+	joints []vec3.T
 	lim    mh.Limits
 	kids   [][]int
 }
@@ -93,12 +94,12 @@ type Options struct {
 // the base mesh's body vertices), base the base mesh (for its body's
 // faces, to weigh it), joints its rest joint positions and lim the joint
 // limits for them. It calibrates the strength (Calibrate).
-func New(s *mh.Skeleton, base *mh.Base, verts, joints []mh.V3, lim mh.Limits, o Options) (*Model, error) {
+func New(s *mh.Skeleton, base *mh.Base, verts, joints []vec3.T, lim mh.Limits, o Options) (*Model, error) {
 	vol := Volume(base, verts)
 	if vol <= 0.005 {
 		return nil, fmt.Errorf("biomech: the body's volume is %.4f m³", vol)
 	}
-	m := &Model{Mass: vol * Density, skel: s, joints: joints, lim: lim, Soles: map[int][]mh.V3{}, Grips: map[int]mh.V3{}, palmN: map[int]mh.V3{}}
+	m := &Model{Mass: vol * Density, skel: s, joints: joints, lim: lim, Soles: map[int][]vec3.T{}, Grips: map[int]vec3.T{}, palmN: map[int]vec3.T{}}
 	rd, err := ragdoll.New(s, verts, joints, lim, ragdoll.Options{Mass: m.Mass})
 	if err != nil {
 		return nil, err
@@ -113,10 +114,10 @@ func New(s *mh.Skeleton, base *mh.Base, verts, joints []mh.V3, lim mh.Limits, o 
 		m.partOf[b] = rd.PartOf(b)
 	}
 	for i, p := range rd.Parts {
-		inv := mh.M3(mat33.Inverse(p.Body.InvInertia))
+		inv := mat33.Inverse(p.Body.InvInertia)
 		part := Part{
 			Name: p.Name, Root: p.Root, Parent: p.Parent,
-			Mass: 1 / p.Body.InvMass, Center: mh.V3(p.Body.Pos), Inertia: inv,
+			Mass: 1 / p.Body.InvMass, Center: p.Body.Pos, Inertia: inv,
 			Pivot: joints[s.Bones[p.Root].HeadJoint],
 			Limit: lim[p.Root], Joint: -1,
 		}
@@ -169,7 +170,7 @@ func slicesIndex(ps []Part, name string) int {
 // Volume is the volume enclosed by the base mesh's body faces on verts
 // (the divergence theorem; the mesh's few small openings, at the eyes and
 // mouth, barely count).
-func Volume(base *mh.Base, verts []mh.V3) float64 {
+func Volume(base *mh.Base, verts []vec3.T) float64 {
 	body := -1
 	for i, g := range base.Groups {
 		if g == "body" {
@@ -182,7 +183,7 @@ func Volume(base *mh.Base, verts []mh.V3) float64 {
 			continue
 		}
 		p0, p1, p2, p3 := verts[q[0]], verts[q[1]], verts[q[2]], verts[q[3]]
-		v += p0.Dot(p1.Cross(p2)) + p0.Dot(p2.Cross(p3))
+		v += vec3.IProd(p0, vec3.CProd(p1, p2)) + vec3.IProd(p0, vec3.CProd(p2, p3))
 	}
 	return v / 6
 }
@@ -190,12 +191,12 @@ func Volume(base *mh.Base, verts []mh.V3) float64 {
 // findSoles picks four points of each foot's sole at rest: the heel,
 // the tip of the toes, and either side of the ball of the foot. They are
 // the bottom of the skin the foot's bones move.
-func (m *Model) findSoles(rd *ragdoll.Ragdoll, verts []mh.V3) error {
+func (m *Model) findSoles(rd *ragdoll.Ragdoll, verts []vec3.T) error {
 	s := m.skel
 	for _, f := range []int{m.FootL, m.FootR} {
-		var bottom []mh.V3
+		var bottom []vec3.T
 		lo := math.Inf(1)
-		var pts []mh.V3
+		var pts []vec3.T
 		for v, infl := range s.Weights {
 			if v >= len(verts) || len(infl) == 0 {
 				continue
@@ -230,7 +231,7 @@ func (m *Model) findSoles(rd *ragdoll.Ragdoll, verts []mh.V3) error {
 		}
 		// The ball: across the sole three quarters of the way forward.
 		ball := heel[2] + 0.72*(toe[2]-heel[2])
-		in, out := mh.V3{}, mh.V3{}
+		in, out := vec3.T{}, vec3.T{}
 		first := true
 		for _, p := range bottom {
 			if math.Abs(p[2]-ball) > 0.02 {
@@ -247,7 +248,7 @@ func (m *Model) findSoles(rd *ragdoll.Ragdoll, verts []mh.V3) error {
 		if first {
 			return fmt.Errorf("biomech: no ball of the foot under %s", m.Parts[f].Name)
 		}
-		m.Soles[f] = []mh.V3{heel, toe, in, out}
+		m.Soles[f] = []vec3.T{heel, toe, in, out}
 	}
 	return nil
 }
@@ -264,7 +265,7 @@ func (m *Model) findGrips() error {
 		if w < 0 || k < 0 {
 			return fmt.Errorf("biomech: no wrist or knuckle on side %s", h.side)
 		}
-		m.Grips[h.part] = m.joints[s.Bones[w].HeadJoint].Add(m.joints[s.Bones[k].HeadJoint]).Scale(0.5)
+		m.Grips[h.part] = vec3.MulVS(vec3.AddVV(m.joints[s.Bones[w].HeadJoint], m.joints[s.Bones[k].HeadJoint]), 0.5)
 	}
 	return nil
 }
@@ -275,16 +276,16 @@ func (m *Model) findGrips() error {
 // the one the thumb and the fingers' curl are on. Only the skin of the
 // wrist and the palm's bones counts: the fingers bend apart from the
 // hand.
-func (m *Model) findPalms(verts []mh.V3) error {
+func (m *Model) findPalms(verts []vec3.T) error {
 	s := m.skel
 	for _, h := range []struct {
 		part int
 		side string
 	}{{m.HandL, ".L"}, {m.HandR, ".R"}} {
-		at := func(name string, tail bool) (mh.V3, bool) {
+		at := func(name string, tail bool) (vec3.T, bool) {
 			b := s.Bone(name + h.side)
 			if b < 0 {
-				return mh.V3{}, false
+				return vec3.T{}, false
 			}
 			if tail {
 				return m.joints[s.Bones[b].TailJoint], true
@@ -299,14 +300,14 @@ func (m *Model) findPalms(verts []mh.V3) error {
 		if !ok1 || !ok2 || !ok3 || !ok4 || !ok5 {
 			return fmt.Errorf("biomech: missing a hand bone on side %s", h.side)
 		}
-		n := idx.Sub(w).Cross(lit.Sub(w)).Normalize()
-		mid := idx.Add(lit).Scale(0.5)
-		along := mid.Sub(w).Normalize()
-		curl := tip.Sub(w).Sub(along.Scale(tip.Sub(w).Dot(along)))
-		if thumb.Sub(mid).Dot(n)+curl.Dot(n) < 0 {
-			n = n.Scale(-1)
+		n := vec3.Normalize(vec3.CProd(vec3.SubVV(idx, w), vec3.SubVV(lit, w)))
+		mid := vec3.MulVS(vec3.AddVV(idx, lit), 0.5)
+		along := vec3.Normalize(vec3.SubVV(mid, w))
+		curl := vec3.SubVV(vec3.SubVV(tip, w), vec3.MulVS(along, vec3.IProd(vec3.SubVV(tip, w), along)))
+		if vec3.IProd(vec3.SubVV(thumb, mid), n)+vec3.IProd(curl, n) < 0 {
+			n = vec3.MulVS(n, -1)
 		}
-		var skin []mh.V3
+		var skin []vec3.T
 		for v, infl := range s.Weights {
 			if v >= len(verts) || len(infl) == 0 {
 				continue
@@ -322,14 +323,14 @@ func (m *Model) findPalms(verts []mh.V3) error {
 				skin = append(skin, verts[v])
 			}
 		}
-		var pts []mh.V3
-		for _, a := range []mh.V3{w, thumb, idx, lit} {
-			best, bestD := mh.V3{}, math.Inf(-1)
+		var pts []vec3.T
+		for _, a := range []vec3.T{w, thumb, idx, lit} {
+			best, bestD := vec3.T{}, math.Inf(-1)
 			for _, q := range skin {
-				if q.Sub(a).Len() > 0.03 {
+				if vec3.SubVV(q, a).Norm() > 0.03 {
 					continue
 				}
-				if d := q.Sub(a).Dot(n); d > bestD {
+				if d := vec3.IProd(vec3.SubVV(q, a), n); d > bestD {
 					best, bestD = q, d
 				}
 			}
@@ -355,10 +356,10 @@ func (m *Model) Skeleton() *mh.Skeleton { return m.skel }
 
 // CenterOfMass is the body's centre of mass in the pose g (bone
 // transforms from Skeleton.Solve).
-func (m *Model) CenterOfMass(g []mh.Affine) mh.V3 {
-	var c mh.V3
+func (m *Model) CenterOfMass(g []mh.Affine) vec3.T {
+	var c vec3.T
 	for _, p := range m.Parts {
-		c = c.Add(g[p.Root].Apply(p.Center).Scale(p.Mass))
+		c = vec3.AddVV(c, vec3.MulVS(g[p.Root].Apply(p.Center), p.Mass))
 	}
-	return c.Scale(1 / m.Mass)
+	return vec3.MulVS(c, 1/m.Mass)
 }

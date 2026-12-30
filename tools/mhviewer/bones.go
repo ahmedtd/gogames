@@ -9,6 +9,8 @@ import (
 
 	fr "github.com/ahmedtd/gogames/lib/figurerender"
 	mh "github.com/ahmedtd/gogames/lib/makehuman"
+	"github.com/ahmedtd/vmath/mat33"
+	"github.com/ahmedtd/vmath/vec3"
 	"github.com/gogpu/gogpu/input"
 )
 
@@ -48,9 +50,9 @@ type boneGrab struct {
 }
 
 // renderPos maps a rest-frame point to where it is drawn (on the ground).
-func (v *viewer) renderPos(p mh.V3) v3 { return v3{p[0], p[1] - v.ground, p[2]} }
+func (v *viewer) renderPos(p vec3.T) v3 { return v3{p[0], p[1] - v.ground, p[2]} }
 
-func (v *viewer) restPos(p v3) mh.V3 { return mh.V3{p[0], p[1] + v.ground, p[2]} }
+func (v *viewer) restPos(p v3) vec3.T { return vec3.T{p[0], p[1] + v.ground, p[2]} }
 
 // setPose replaces the pose and re-skins the body.
 func (v *viewer) setPose(p mh.Pose) {
@@ -64,8 +66,8 @@ func (v *viewer) setPose(p mh.Pose) {
 // solve is the bone transforms for pose, at the body's place.
 func (v *viewer) solve(pose mh.Pose) []mh.Affine {
 	g := v.model.Skeleton.Solve(v.joints, pose)
-	if v.place != (mh.V3{}) {
-		shift := mh.Affine{R: mh.Identity3(), T: v.place}
+	if v.place != (vec3.T{}) {
+		shift := mh.Affine{R: mat33.Identity(), T: v.place}
 		for i := range g {
 			g[i] = g[i].Then(shift)
 		}
@@ -188,10 +190,10 @@ func (v *viewer) moveGrab(x, y float64, vp fr.Viewport, shift bool) {
 		if !ok {
 			return
 		}
-		s.SolveLimb(v.joints, pose, v.activeLimits(), *g.limb, v.restPos(hit.add(g.offset)).Sub(v.place), shift)
+		s.SolveLimb(v.joints, pose, v.activeLimits(), *g.limb, vec3.SubVV(v.restPos(hit.add(g.offset)), v.place), shift)
 	case shift:
 		heads, tails := s.BoneEnds(v.joints, v.solve(pose))
-		axis := tails[g.bone].Sub(heads[g.bone])
+		axis := vec3.SubVV(tails[g.bone], heads[g.bone])
 		s.Rotate(v.joints, pose, g.bone, axis, (x-g.lastX)*0.01/v.devScale)
 		v.activeLimits().Clamp(pose, g.bone)
 	default:
@@ -199,7 +201,7 @@ func (v *viewer) moveGrab(x, y float64, vp fr.Viewport, shift bool) {
 		d := math.Remainder(a-g.angle, 2*math.Pi)
 		g.angle = a
 		_, _, _, back := v.cam.frame()
-		s.Rotate(v.joints, pose, g.bone, mh.V3(back), d)
+		s.Rotate(v.joints, pose, g.bone, vec3.T(back), d)
 		v.activeLimits().Clamp(pose, g.bone)
 	}
 	g.lastX = x

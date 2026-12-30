@@ -3,6 +3,8 @@ package makehuman
 import (
 	"fmt"
 	"math"
+
+	"github.com/ahmedtd/vmath/vec3"
 )
 
 // The default rig has breast bones but none for the buttocks, so Load
@@ -29,7 +31,7 @@ const (
 
 // addGlutes adds glute.L and glute.R. verts are the base mesh's vertices
 // and body the number of skin vertices among them.
-func (s *Skeleton) addGlutes(verts []V3, body int) error {
+func (s *Skeleton) addGlutes(verts []vec3.T, body int) error {
 	joints := s.JointPositions(verts)
 	for _, side := range []string{"L", "R"} {
 		pelvis, thigh := s.Bone("pelvis."+side), s.Bone("upperleg01."+side)
@@ -60,7 +62,7 @@ func (s *Skeleton) addGlutes(verts []V3, body int) error {
 			return fmt.Errorf("skeleton: no buttock apex on side %s", side)
 		}
 		a := verts[apex]
-		l := a.Sub(hip).Len()
+		l := vec3.SubVV(a, hip).Norm()
 
 		bone := len(s.Bones)
 		name := "glute." + side
@@ -68,7 +70,7 @@ func (s *Skeleton) addGlutes(verts []V3, body int) error {
 		s.Joints = append(s.Joints, Joint{Name: name + "____tail", Verts: []int32{int32(apex)}})
 		s.Bones = append(s.Bones, Bone{Name: name, Parent: pelvis, HeadJoint: hipJoint, TailJoint: len(s.Joints) - 1})
 
-		radii := V3{gluteAcross * l, gluteUp * l, gluteDepth * l}
+		radii := vec3.T{gluteAcross * l, gluteUp * l, gluteDepth * l}
 		for v, p := range verts[:body] {
 			if p[0]*sign <= 0 || p[2] >= hip[2] {
 				continue

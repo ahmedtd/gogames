@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/ahmedtd/vmath/vec3"
 )
 
 // Proxy is a separate mesh fitted to the base mesh, such as the eyes: a
@@ -27,7 +29,7 @@ type Proxy struct {
 
 	// The mesh, as authored on the unmorphed base mesh. Verts are in
 	// meters; Fit replaces them for a morphed body.
-	Verts   []V3
+	Verts   []vec3.T
 	UVs     [][2]float64
 	Faces   [][]int32 // vertex indices, counter-clockwise
 	FaceUVs [][]int32 // matching UV indices
@@ -35,7 +37,7 @@ type Proxy struct {
 	// Fitting data, one entry per vertex.
 	Ref    [][3]int32
 	Weight [][3]float64
-	Offset []V3 // in meters, for the unmorphed base
+	Offset []vec3.T // in meters, for the unmorphed base
 
 	// scale holds the reference vertex pairs for each axis; ok is false
 	// for an axis without one, which then stays unscaled.
@@ -207,11 +209,11 @@ func (p *Proxy) addVert(fs []string) error {
 		i, _ := strconv.Atoi(fs[0])
 		p.Ref = append(p.Ref, [3]int32{int32(i), int32(i), int32(i)})
 		p.Weight = append(p.Weight, [3]float64{1, 0, 0})
-		p.Offset = append(p.Offset, V3{})
+		p.Offset = append(p.Offset, vec3.T{})
 	case 9:
 		var r [3]int32
 		var w [3]float64
-		var o V3
+		var o vec3.T
 		for k := range 3 {
 			i, err := strconv.Atoi(fs[k])
 			if err != nil {
@@ -227,7 +229,7 @@ func (p *Proxy) addVert(fs []string) error {
 		}
 		p.Ref = append(p.Ref, r)
 		p.Weight = append(p.Weight, w)
-		p.Offset = append(p.Offset, o.Scale(assetScale))
+		p.Offset = append(p.Offset, vec3.MulVS(o, assetScale))
 	default:
 		return fmt.Errorf("fitting line has %d fields, want 1 or 9", len(fs))
 	}
@@ -236,20 +238,20 @@ func (p *Proxy) addVert(fs []string) error {
 
 // Fit returns the proxy's vertices for base vertices verts (a morph of
 // the whole base mesh, helpers included).
-func (p *Proxy) Fit(verts []V3) []V3 {
-	var s V3
+func (p *Proxy) Fit(verts []vec3.T) []vec3.T {
+	var s vec3.T
 	for k := range 3 {
 		s[k] = 1
 		if sc := p.scale[k]; sc.ok {
 			s[k] = math.Abs(verts[sc.a][k]-verts[sc.b][k]) / sc.ref
 		}
 	}
-	out := make([]V3, len(p.Ref))
+	out := make([]vec3.T, len(p.Ref))
 	for i, r := range p.Ref {
 		w := p.Weight[i]
-		v := verts[r[0]].Scale(w[0]).Add(verts[r[1]].Scale(w[1])).Add(verts[r[2]].Scale(w[2]))
+		v := vec3.AddVV(vec3.AddVV(vec3.MulVS(verts[r[0]], w[0]), vec3.MulVS(verts[r[1]], w[1])), vec3.MulVS(verts[r[2]], w[2]))
 		o := p.Offset[i]
-		out[i] = v.Add(V3{o[0] * s[0], o[1] * s[1], o[2] * s[2]})
+		out[i] = vec3.AddVV(v, vec3.T{o[0] * s[0], o[1] * s[1], o[2] * s[2]})
 	}
 	return out
 }
@@ -258,7 +260,7 @@ func (p *Proxy) Fit(verts []V3) []V3 {
 // the bone transforms g. Each proxy vertex is skinned with the blend of
 // its reference vertices' bone weights, so the fitting offsets turn with
 // the bones instead of being measured on a posed mesh.
-func (p *Proxy) FitPosed(rest []V3, s *Skeleton, g []Affine) []V3 {
+func (p *Proxy) FitPosed(rest []vec3.T, s *Skeleton, g []Affine) []vec3.T {
 	out := p.Fit(rest)
 	for i, r := range p.Ref {
 		var t Affine
@@ -273,7 +275,7 @@ func (p *Proxy) FitPosed(rest []V3, s *Skeleton, g []Affine) []V3 {
 				for j := range t.R {
 					t.R[j] += b.R[j] * x
 				}
-				t.T = t.T.Add(b.T.Scale(x))
+				t.T = vec3.AddVV(t.T, vec3.MulVS(b.T, x))
 				sum += x
 			}
 		}
@@ -281,7 +283,7 @@ func (p *Proxy) FitPosed(rest []V3, s *Skeleton, g []Affine) []V3 {
 			for j := range t.R {
 				t.R[j] /= sum
 			}
-			t.T = t.T.Scale(1 / sum)
+			t.T = vec3.MulVS(t.T, 1/sum)
 			out[i] = t.Apply(out[i])
 		}
 	}
@@ -323,7 +325,7 @@ func (p *Proxy) loadOBJ(path string) error {
 			if err != nil {
 				return bad(err)
 			}
-			p.Verts = append(p.Verts, v.Scale(assetScale))
+			p.Verts = append(p.Verts, vec3.MulVS(v, assetScale))
 		case "vt":
 			if len(fs) < 3 {
 				return bad(fmt.Errorf("short vt"))

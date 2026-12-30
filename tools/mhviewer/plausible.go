@@ -18,6 +18,8 @@ import (
 	fr "github.com/ahmedtd/gogames/lib/figurerender"
 	"github.com/ahmedtd/gogames/lib/imui"
 	mh "github.com/ahmedtd/gogames/lib/makehuman"
+	"github.com/ahmedtd/vmath/mat33"
+	"github.com/ahmedtd/vmath/vec3"
 )
 
 // plausState is the plausibility's state.
@@ -508,7 +510,7 @@ func describeFrame(m *biomech.Model, r *biomech.Result) string {
 		s += "; in the air"
 	}
 	if r.Unsupported > 0.2 {
-		s += fmt.Sprintf("; needs a push of %.0f N and %.0f N·m from nowhere (%.0f%%)", r.Residual.Len(), r.ResidualMoment.Len(), 100*r.Unsupported)
+		s += fmt.Sprintf("; needs a push of %.0f N and %.0f N·m from nowhere (%.0f%%)", r.Residual.Norm(), r.ResidualMoment.Norm(), 100*r.Unsupported)
 	}
 	return s
 }
@@ -634,7 +636,7 @@ func (v *viewer) ghostBones() []byte {
 	s := v.model.Skeleton
 	pose, root := anim.Bind(a.doc, s, v.limits).Sample(float64(frame))
 	g := s.Solve(v.joints, pose)
-	off := mh.Affine{R: mh.Identity3(), T: mh.V3(root.Pos)}
+	off := mh.Affine{R: mat33.Identity(), T: vec3.T(root.Pos)}
 	for b := range g {
 		g[b] = g[b].Then(off)
 	}
@@ -699,7 +701,7 @@ func (v *viewer) updatePlausOverlays() error {
 			if i == maxForceArrows {
 				break
 			}
-			b = octahedron(b, v.renderPos(c.Point), v.renderPos(c.Point.Add(c.Force.Scale(1/weight))))
+			b = octahedron(b, v.renderPos(c.Point), v.renderPos(vec3.AddVV(c.Point, vec3.MulVS(c.Force, 1/weight))))
 		}
 		if err := v.uploadOverlay(v.forceMesh, b); err != nil {
 			return err
@@ -707,15 +709,15 @@ func (v *viewer) updatePlausOverlays() error {
 	}
 	if p.showBalance {
 		var b []byte
-		lift := mh.V3{0, 0.003, 0}
+		lift := vec3.T{0, 0.003, 0}
 		for i, q := range r.Support {
-			b = octahedron(b, v.renderPos(q.Add(lift)), v.renderPos(r.Support[(i+1)%len(r.Support)].Add(lift)))
+			b = octahedron(b, v.renderPos(vec3.AddVV(q, lift)), v.renderPos(vec3.AddVV(r.Support[(i+1)%len(r.Support)], lift)))
 		}
 		// The centre of mass, and a post from the floor under it.
-		floor := mh.V3{r.COM[0], p.of.Ground, r.COM[2]}
+		floor := vec3.T{r.COM[0], p.of.Ground, r.COM[2]}
 		b = octahedron(b, v.renderPos(floor), v.renderPos(r.COM))
-		for _, d := range []mh.V3{{0.04, 0, 0}, {0, 0, 0.04}} {
-			b = octahedron(b, v.renderPos(floor.Sub(d).Add(lift)), v.renderPos(floor.Add(d).Add(lift)))
+		for _, d := range []vec3.T{{0.04, 0, 0}, {0, 0, 0.04}} {
+			b = octahedron(b, v.renderPos(vec3.AddVV(vec3.SubVV(floor, d), lift)), v.renderPos(vec3.AddVV(vec3.AddVV(floor, d), lift)))
 		}
 		k := 0
 		if !insideHull(r.Support, floor) {
@@ -740,7 +742,7 @@ func (v *viewer) uploadOverlay(m *fr.Mesh, b []byte) error {
 
 // insideHull reports whether p, on the floor, is within the convex hull
 // h (in order round it).
-func insideHull(h []mh.V3, p mh.V3) bool {
+func insideHull(h []vec3.T, p vec3.T) bool {
 	if len(h) < 3 {
 		return false
 	}

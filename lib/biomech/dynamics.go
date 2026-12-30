@@ -5,6 +5,8 @@ import (
 	"slices"
 
 	mh "github.com/ahmedtd/gogames/lib/makehuman"
+	"github.com/ahmedtd/vmath/mat33"
+	"github.com/ahmedtd/vmath/vec3"
 )
 
 const (
@@ -44,8 +46,8 @@ type Load struct {
 // Contact is a sole point on the floor and the floor's force on it.
 type Contact struct {
 	Part  int
-	Point mh.V3
-	Force mh.V3
+	Point vec3.T
+	Force vec3.T
 }
 
 // Result is the dynamics of one frame.
@@ -53,7 +55,7 @@ type Result struct {
 	// Torque is each joint's torque (N·m, world): what the parent part
 	// does to the child about the joint. Effort is it over the joint's
 	// strength (Model.Effort).
-	Torque []mh.V3
+	Torque []vec3.T
 	Effort []float64
 	// Worst is the joint with the most effort, and WorstEffort its.
 	Worst       int
@@ -63,13 +65,13 @@ type Result struct {
 	// Support is the area the planted feet stand on: the hull of their
 	// points, on the floor. COM is the body's centre of mass, with any
 	// load.
-	Support []mh.V3
-	COM     mh.V3
+	Support []vec3.T
+	COM     vec3.T
 	// Residual is the force and moment (about COM) the motion needs that
 	// neither the floor nor the muscles can give: a push from nowhere.
 	// Unsupported is it as an effort: 1 is a tenth of the body's weight
 	// or the weight 5 cm off balance.
-	Residual, ResidualMoment mh.V3
+	Residual, ResidualMoment vec3.T
 	Unsupported              float64
 
 	// axes are each joint's effort about its axes (EffortAxes).
@@ -80,18 +82,18 @@ type Result struct {
 func (r *Result) Worse() float64 { return max(r.WorstEffort, r.Unsupported) }
 
 // pyramid is the friction cone's four edges.
-var pyramid = func() (e [4]mh.V3) {
+var pyramid = func() (e [4]vec3.T) {
 	for k := range e {
-		t := [4]mh.V3{{1, 0, 0}, {-1, 0, 0}, {0, 0, 1}, {0, 0, -1}}[k]
-		e[k] = mh.V3{0, 1, 0}.Add(t.Scale(Friction)).Normalize()
+		t := [4]vec3.T{{1, 0, 0}, {-1, 0, 0}, {0, 0, 1}, {0, 0, -1}}[k]
+		e[k] = vec3.Normalize(vec3.AddVV(vec3.T{0, 1, 0}, vec3.MulVS(t, Friction)))
 	}
 	return e
 }()
 
 // partState is a part's motion at a frame.
 type partState struct {
-	c, a, w, alpha mh.V3 // centre, its acceleration; angular velocity, acceleration
-	r              mh.M3
+	c, a, w, alpha vec3.T // centre, its acceleration; angular velocity, acceleration
+	r              mat33.T
 }
 
 // Dynamics is the frame g1's dynamics: the joint torques and the
@@ -135,40 +137,40 @@ func (m *Model) dynamics(g0, g1, g2 []mh.Affine, dt float64, loads []Load, fr *F
 	for i, p := range m.Parts {
 		a0, a1, a2 := g0[p.Root], g1[p.Root], g2[p.Root]
 		c0, c1, c2 := a0.Apply(p.Center), a1.Apply(p.Center), a2.Apply(p.Center)
-		wPrev := rotVec(a1.R.Mul(a0.R.Transpose())).Scale(1 / dt)
-		wNext := rotVec(a2.R.Mul(a1.R.Transpose())).Scale(1 / dt)
+		wPrev := vec3.MulVS(rotVec(mat33.MulMM(a1.R, mat33.Transpose(a0.R))), 1/dt)
+		wNext := vec3.MulVS(rotVec(mat33.MulMM(a2.R, mat33.Transpose(a1.R))), 1/dt)
 		st[i] = partState{
 			c:     c1,
-			a:     c2.Sub(c1.Scale(2)).Add(c0).Scale(1 / (dt * dt)),
-			w:     wPrev.Add(wNext).Scale(0.5),
-			alpha: wNext.Sub(wPrev).Scale(1 / dt),
+			a:     vec3.MulVS(vec3.AddVV(vec3.SubVV(c2, vec3.MulVS(c1, 2)), c0), 1/(dt*dt)),
+			w:     vec3.MulVS(vec3.AddVV(wPrev, wNext), 0.5),
+			alpha: vec3.MulVS(vec3.SubVV(wNext, wPrev), 1/dt),
 			r:     a1.R,
 		}
 	}
-	res := Result{Torque: make([]mh.V3, len(m.Joints)), Effort: make([]float64, len(m.Joints)), Worst: -1, axes: make([][3]float64, len(m.Joints))}
+	res := Result{Torque: make([]vec3.T, len(m.Joints)), Effort: make([]float64, len(m.Joints)), Worst: -1, axes: make([][3]float64, len(m.Joints))}
 
 	// Each part's inertial force and moment (about its centre).
-	var fBuf, tBuf [16]mh.V3
+	var fBuf, tBuf [16]vec3.T
 	F, T := fBuf[:n:n], tBuf[:n:n]
 	if n > 16 {
-		F, T = make([]mh.V3, n), make([]mh.V3, n)
+		F, T = make([]vec3.T, n), make([]vec3.T, n)
 	}
-	var com mh.V3
+	var com vec3.T
 	mass := 0.0
 	for i, p := range m.Parts {
 		s := &st[i]
-		F[i] = s.a.Sub(Gravity).Scale(p.Mass)
-		iw := s.r.Mul(p.Inertia).Mul(s.r.Transpose())
-		T[i] = iw.MulV(s.alpha).Add(s.w.Cross(iw.MulV(s.w)))
-		com = com.Add(s.c.Scale(p.Mass))
+		F[i] = vec3.MulVS(vec3.SubVV(s.a, Gravity), p.Mass)
+		iw := mat33.MulMM(mat33.MulMM(s.r, p.Inertia), mat33.Transpose(s.r))
+		T[i] = vec3.AddVV(mat33.MulMV(iw, s.alpha), vec3.CProd(s.w, mat33.MulMV(iw, s.w)))
+		com = vec3.AddVV(com, vec3.MulVS(s.c, p.Mass))
 		mass += p.Mass
 	}
 
 	// The loads: each hand's share pushes on it as the load is moved.
 	type force struct {
 		part int
-		at   mh.V3
-		f    mh.V3
+		at   vec3.T
+		f    vec3.T
 	}
 	var ext []force
 	for _, l := range loads {
@@ -182,25 +184,25 @@ func (m *Model) dynamics(g0, g1, g2 []mh.Affine, dt float64, loads []Load, fr *F
 		share := l.Mass / float64(len(hands))
 		for _, h := range hands {
 			q0, q1, q2 := g0[m.Parts[h].Root].Apply(m.Grips[h]), g1[m.Parts[h].Root].Apply(m.Grips[h]), g2[m.Parts[h].Root].Apply(m.Grips[h])
-			acc := q2.Sub(q1.Scale(2)).Add(q0).Scale(1 / (dt * dt))
-			ext = append(ext, force{h, q1, acc.Sub(Gravity).Scale(-share)})
-			com = com.Add(q1.Scale(share))
+			acc := vec3.MulVS(vec3.AddVV(vec3.SubVV(q2, vec3.MulVS(q1, 2)), q0), 1/(dt*dt))
+			ext = append(ext, force{h, q1, vec3.MulVS(vec3.SubVV(acc, Gravity), -share)})
+			com = vec3.AddVV(com, vec3.MulVS(q1, share))
 			mass += share
 		}
 	}
-	com = com.Scale(1 / mass)
+	com = vec3.MulVS(com, 1/mass)
 	res.COM = com
 
 	// What the floor must give: the parts' inertial wrench, less the
 	// loads', about the centre of mass.
-	var wf, wm mh.V3
+	var wf, wm vec3.T
 	for i := range m.Parts {
-		wf = wf.Add(F[i])
-		wm = wm.Add(T[i]).Add(st[i].c.Sub(com).Cross(F[i]))
+		wf = vec3.AddVV(wf, F[i])
+		wm = vec3.AddVV(vec3.AddVV(wm, T[i]), vec3.CProd(vec3.SubVV(st[i].c, com), F[i]))
 	}
 	for _, e := range ext {
-		wf = wf.Sub(e.f)
-		wm = wm.Sub(e.at.Sub(com).Cross(e.f))
+		wf = vec3.SubVV(wf, e.f)
+		wm = vec3.SubVV(wm, vec3.CProd(vec3.SubVV(e.at, com), e.f))
 	}
 
 	// The planted sole points, and the floor's forces on them: within
@@ -218,7 +220,7 @@ func (m *Model) dynamics(g0, g1, g2 []mh.Affine, dt float64, loads []Load, fr *F
 			w := 0.0
 			if fr == nil {
 				p0, p2 := g0[root].Apply(sp), g2[root].Apply(sp)
-				v := p2.Sub(p0).Scale(1 / (2 * dt))
+				v := vec3.MulVS(vec3.SubVV(p2, p0), 1/(2*dt))
 				if h <= ContactHeight && math.Hypot(v[0], v[2]) <= ContactSpeed {
 					w = 1
 				}
@@ -226,7 +228,7 @@ func (m *Model) dynamics(g0, g1, g2 []mh.Affine, dt float64, loads []Load, fr *F
 				w = min(1, max(0, 2-h/ContactHeight))
 			}
 			if w > 0 {
-				pts = append(pts, Contact{Part: f, Point: mh.V3{p1[0], m.Ground, p1[2]}})
+				pts = append(pts, Contact{Part: f, Point: vec3.T{p1[0], m.Ground, p1[2]}})
 				weight = append(weight, w)
 				slots = append(slots, (fi*4+si)*4)
 			}
@@ -235,10 +237,10 @@ func (m *Model) dynamics(g0, g1, g2 []mh.Affine, dt float64, loads []Load, fr *F
 	edges := pyramid
 	cols := make([][6]float64, 0, 4*len(pts))
 	for i, c := range pts {
-		lever := c.Point.Sub(com)
+		lever := vec3.SubVV(c.Point, com)
 		for _, d := range edges {
-			d = d.Scale(weight[i])
-			mo := lever.Cross(d).Scale(1 / momentScale)
+			d = vec3.MulVS(d, weight[i])
+			mo := vec3.MulVS(vec3.CProd(lever, d), 1/momentScale)
 			cols = append(cols, [6]float64{d[0], d[1], d[2], mo[0], mo[1], mo[2]})
 		}
 	}
@@ -264,16 +266,16 @@ func (m *Model) dynamics(g0, g1, g2 []mh.Affine, dt float64, loads []Load, fr *F
 			}
 		}
 	}
-	var gf, gm mh.V3
+	var gf, gm vec3.T
 	for i, c := range pts {
-		var f mh.V3
+		var f vec3.T
 		for k, d := range edges {
-			f = f.Add(d.Scale(weight[i] * lambda[4*i+k]))
+			f = vec3.AddVV(f, vec3.MulVS(d, weight[i]*lambda[4*i+k]))
 		}
 		pts[i].Force = f
-		gf = gf.Add(f)
-		gm = gm.Add(c.Point.Sub(com).Cross(f))
-		if f.Len() > 1e-6 {
+		gf = vec3.AddVV(gf, f)
+		gm = vec3.AddVV(gm, vec3.CProd(vec3.SubVV(c.Point, com), f))
+		if f.Norm() > 1e-6 {
 			res.Contacts = append(res.Contacts, pts[i])
 		}
 		ext = append(ext, force{c.Part, c.Point, f})
@@ -281,36 +283,36 @@ func (m *Model) dynamics(g0, g1, g2 []mh.Affine, dt float64, loads []Load, fr *F
 	if len(pts) > 0 {
 		res.Support = hull(pts)
 	}
-	res.Residual, res.ResidualMoment = wf.Sub(gf), wm.Sub(gm)
+	res.Residual, res.ResidualMoment = vec3.SubVV(wf, gf), vec3.SubVV(wm, gm)
 	w := mass * -Gravity[1]
-	uf := res.Residual.Len() / (unsupportedForce * w)
-	um := res.ResidualMoment.Len() / (unsupportedBalance * w)
+	uf := res.Residual.Norm() / (unsupportedForce * w)
+	um := res.ResidualMoment.Norm() / (unsupportedBalance * w)
 	res.Unsupported = math.Hypot(uf, um)
 
 	// From the hands and feet in: each part's joint carries the part's
 	// inertia, less what pushes on it, and its children's joints. The
 	// pelvis takes the residual, so the joints carry only what the floor
 	// and loads give.
-	var jfBuf, jmBuf [16]mh.V3
+	var jfBuf, jmBuf [16]vec3.T
 	jf, jm := jfBuf[:n:n], jmBuf[:n:n] // the parent's force on the part, and moment about the pivot
 	if n > 16 {
-		jf, jm = make([]mh.V3, n), make([]mh.V3, n)
+		jf, jm = make([]vec3.T, n), make([]vec3.T, n)
 	}
 	for i := n - 1; i >= 0; i-- {
 		p := &m.Parts[i]
 		pivot := g1[p.Root].Apply(p.Pivot)
 		f := F[i]
-		mo := T[i].Add(st[i].c.Sub(pivot).Cross(F[i]))
+		mo := vec3.AddVV(T[i], vec3.CProd(vec3.SubVV(st[i].c, pivot), F[i]))
 		for _, e := range ext {
 			if e.part == i {
-				f = f.Sub(e.f)
-				mo = mo.Sub(e.at.Sub(pivot).Cross(e.f))
+				f = vec3.SubVV(f, e.f)
+				mo = vec3.SubVV(mo, vec3.CProd(vec3.SubVV(e.at, pivot), e.f))
 			}
 		}
 		for _, k := range m.kids[i] {
 			kp := g1[m.Parts[k].Root].Apply(m.Parts[k].Pivot)
-			f = f.Add(jf[k])
-			mo = mo.Add(jm[k]).Add(kp.Sub(pivot).Cross(jf[k]))
+			f = vec3.AddVV(f, jf[k])
+			mo = vec3.AddVV(vec3.AddVV(mo, jm[k]), vec3.CProd(vec3.SubVV(kp, pivot), jf[k]))
 		}
 		jf[i], jm[i] = f, mo
 		if p.Joint >= 0 {
@@ -332,7 +334,7 @@ func (m *Model) dynamics(g0, g1, g2 []mh.Affine, dt float64, loads []Load, fr *F
 }
 
 // rotVec is a rotation's rotation vector: its axis times its angle.
-func rotVec(r mh.M3) mh.V3 {
+func rotVec(r mat33.T) vec3.T {
 	// The quaternion (Shepperd's method), then its angle.
 	tr := r[0] + r[4] + r[8]
 	var w, x, y, z float64
@@ -355,9 +357,9 @@ func rotVec(r mh.M3) mh.V3 {
 	}
 	sn := math.Sqrt(x*x + y*y + z*z)
 	if sn < 1e-12 {
-		return mh.V3{2 * x, 2 * y, 2 * z}
+		return vec3.T{2 * x, 2 * y, 2 * z}
 	}
-	return mh.V3{x, y, z}.Scale(2 * math.Atan2(sn, w) / sn)
+	return vec3.MulVS(vec3.T{x, y, z}, 2*math.Atan2(sn, w)/sn)
 }
 
 // nnls is the λ ≥ 0 that brings Σ λ_j cols[j] nearest to want, with eps
@@ -514,15 +516,15 @@ func solvePassive(cols [][6]float64, want [6]float64, eps float64, passive []boo
 
 // hull is the convex hull of the contacts' points on the floor, in
 // order round it.
-func hull(cs []Contact) []mh.V3 {
-	pts := make([]mh.V3, len(cs))
+func hull(cs []Contact) []vec3.T {
+	pts := make([]vec3.T, len(cs))
 	for i, c := range cs {
 		pts[i] = c.Point
 	}
 	if len(pts) < 3 {
 		return pts
 	}
-	slices.SortFunc(pts, func(a, b mh.V3) int {
+	slices.SortFunc(pts, func(a, b vec3.T) int {
 		switch {
 		case a[0] != b[0]:
 			return cmpF(a[0], b[0])
@@ -530,10 +532,10 @@ func hull(cs []Contact) []mh.V3 {
 			return cmpF(a[2], b[2])
 		}
 	})
-	cross := func(o, a, b mh.V3) float64 {
+	cross := func(o, a, b vec3.T) float64 {
 		return (a[0]-o[0])*(b[2]-o[2]) - (a[2]-o[2])*(b[0]-o[0])
 	}
-	var h []mh.V3
+	var h []vec3.T
 	for pass := range 2 {
 		start := len(h)
 		for i := range pts {

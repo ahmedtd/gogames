@@ -18,6 +18,8 @@ import (
 
 	"github.com/ahmedtd/gogames/lib/clothing"
 	mh "github.com/ahmedtd/gogames/lib/makehuman"
+	"github.com/ahmedtd/vmath/mat33"
+	"github.com/ahmedtd/vmath/vec3"
 )
 
 const (
@@ -30,11 +32,11 @@ const (
 // edited surface's vertices, in the rest pose of the current body shape.
 type guideBody struct {
 	bones *clothing.Bones
-	verts []mh.V3
+	verts []vec3.T
 }
 
 // setGuideBody gives the editor the body to cut guides against.
-func (e *editor) setGuideBody(b *clothing.Bones, verts []mh.V3) {
+func (e *editor) setGuideBody(b *clothing.Bones, verts []vec3.T) {
 	e.gbody = &guideBody{b, verts}
 	e.guidesChanged()
 }
@@ -61,13 +63,13 @@ func (e *editor) curves() [][]clothing.GuideCurve {
 }
 
 // restPoint is the body point drawn at uv, in the rest pose.
-func (e *editor) restPoint(uv [2]float64) (mh.V3, bool) {
+func (e *editor) restPoint(uv [2]float64) (vec3.T, bool) {
 	if e.gbody == nil || len(e.gbody.verts) != len(e.surf.Rest) {
-		return mh.V3{}, false
+		return vec3.T{}, false
 	}
 	tri, bary, ok := e.surf.Locate(uv)
 	if !ok {
-		return mh.V3{}, false
+		return vec3.T{}, false
 	}
 	return e.surf.PointAt(e.gbody.verts, tri, bary), true
 }
@@ -121,7 +123,7 @@ func (e *editor) guideTool(p edPointer) {
 		if !ok {
 			return
 		}
-		c = c.Add(n.Scale(q.Sub(c).Dot(n)))
+		c = vec3.AddVV(c, vec3.MulVS(n, vec3.IProd(vec3.SubVV(q, c), n)))
 		e.setGuide(e.gdrag, g0.Moved(e.gbody.bones, c, n), e.gdragMirror)
 	case e.gdrag >= 0 && !p.left:
 		gi := e.gdrag
@@ -196,7 +198,7 @@ func (e *editor) placeGuide(uv [2]float64) {
 func samePlane(b *clothing.Bones, g, h clothing.Guide) bool {
 	c0, n0, ok0 := g.Plane(b)
 	c1, n1, ok1 := h.Plane(b)
-	return ok0 && ok1 && math.Abs(c1.Sub(c0).Dot(n0)) < 1e-6 && n0.Dot(n1) > 1-1e-9
+	return ok0 && ok1 && math.Abs(vec3.IProd(vec3.SubVV(c1, c0), n0)) < 1e-6 && vec3.IProd(n0, n1) > 1-1e-9
 }
 
 // mirrorGuide is the guide other than gi that is g's mirror image, or -1.
@@ -269,20 +271,20 @@ func (e *editor) lockMates(gi int) []int {
 
 // moveGuides moves the selected guides d meters along their normals.
 func (e *editor) moveGuides(d float64) {
-	e.editGuides(func(c, n mh.V3) (mh.V3, mh.V3) { return c.Add(n.Scale(d)), n })
+	e.editGuides(func(c, n vec3.T) (vec3.T, vec3.T) { return vec3.AddVV(c, vec3.MulVS(n, d)), n })
 }
 
 // tiltGuides turns the selected guides by angle a about axis (world
 // coordinates) through their centres.
-func (e *editor) tiltGuides(axis mh.V3, a float64) {
+func (e *editor) tiltGuides(axis vec3.T, a float64) {
 	r := mh.AxisAngle(axis, a)
-	e.editGuides(func(c, n mh.V3) (mh.V3, mh.V3) { return c, r.MulV(n) })
+	e.editGuides(func(c, n vec3.T) (vec3.T, vec3.T) { return c, mat33.MulMV(r, n) })
 }
 
 // editGuides changes the selected guides' planes, each from where it
 // was, then brings their lock groups and (in mirror mode) mirror images
 // into step: one undo step.
-func (e *editor) editGuides(f func(c, n mh.V3) (mh.V3, mh.V3)) {
+func (e *editor) editGuides(f func(c, n vec3.T) (vec3.T, vec3.T)) {
 	if len(e.gsel) == 0 || e.gbody == nil {
 		e.msg = "select a guide: click its line"
 		return

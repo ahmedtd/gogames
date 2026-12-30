@@ -8,6 +8,7 @@ import (
 
 	"github.com/ahmedtd/gogames/lib/anim"
 	mh "github.com/ahmedtd/gogames/lib/makehuman"
+	"github.com/ahmedtd/vmath/vec3"
 )
 
 var (
@@ -104,7 +105,7 @@ func TestStanding(t *testing.T) {
 func TestFlight(t *testing.T) {
 	m := testModel(t, Options{Macro: mh.DefaultFemale()})
 	dt := 1.0 / 30
-	at := func(y float64) []mh.Affine { return m.Solve(mh.Pose{}, mh.V3{0, y, 0}) }
+	at := func(y float64) []mh.Affine { return m.Solve(mh.Pose{}, vec3.T{0, y, 0}) }
 	// Falling from 1 m: y = 1 - g t²/2 at t = 0.2 s and its neighbours.
 	fall := func(t float64) float64 { return 1 - 9.81*t*t/2 }
 	r := m.Dynamics(at(fall(0.2-dt)), at(fall(0.2)), at(fall(0.2+dt)), dt, nil)
@@ -136,21 +137,21 @@ func TestArmOut(t *testing.T) {
 	}
 	ua := m.Joints[j].Part
 	pivot := g[m.Parts[ua].Root].Apply(m.Parts[ua].Pivot)
-	var want mh.V3
+	var want vec3.T
 	for _, name := range []string{"upperarm.L", "forearm.L", "hand.L"} {
 		p := m.Parts[slicesIndex(m.Parts, name)]
 		c := g[p.Root].Apply(p.Center)
-		want = want.Add(c.Sub(pivot).Cross(Gravity.Scale(-p.Mass)))
+		want = vec3.AddVV(want, vec3.CProd(vec3.SubVV(c, pivot), vec3.MulVS(Gravity, -p.Mass)))
 	}
 	got := r.Torque[j]
-	if d := got.Sub(want).Len(); d > 0.02*want.Len() {
+	if d := vec3.SubVV(got, want).Norm(); d > 0.02*want.Norm() {
 		t.Errorf("shoulder torque %v, want %v", got, want)
 	}
 	a := m.JointTorque(j, got, g)
-	if a[0] < 0.9*want.Len() {
-		t.Errorf("torque about the arm's raising axis %.2f of %.2f N·m: not raising it", a[0], want.Len())
+	if a[0] < 0.9*want.Norm() {
+		t.Errorf("torque about the arm's raising axis %.2f of %.2f N·m: not raising it", a[0], want.Norm())
 	}
-	t.Logf("arm out: %.1f N·m, effort %.2f", want.Len(), r.Effort[j])
+	t.Logf("arm out: %.1f N·m, effort %.2f", want.Norm(), r.Effort[j])
 }
 
 // TestCalibration: the lift's hardest position, held balanced on the

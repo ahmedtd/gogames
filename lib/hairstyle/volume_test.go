@@ -5,14 +5,14 @@ import (
 	"slices"
 	"testing"
 
-	mh "github.com/ahmedtd/gogames/lib/makehuman"
+	"github.com/ahmedtd/vmath/vec3"
 )
 
 // TestVolume grows the cap of hair on the sphere head with more and more
 // volume: the hair on top stands further off the head, and simulated
 // from where it grew it stays there, still.
 func TestVolume(t *testing.T) {
-	c, r := mh.V3{0, 1.6, 0}, 0.09
+	c, r := vec3.T{0, 1.6, 0}, 0.09
 	b := sphere(c, r, 40)
 	last := 0.0
 	for _, v := range []float64{0, 0.5, 1} {
@@ -28,7 +28,7 @@ func TestVolume(t *testing.T) {
 		for _, gd := range g.Guides {
 			for j := 2; j < gd.N; j++ {
 				if p := g.Rest[gd.First+j]; p[1] > c[1] {
-					offs = append(offs, p.Sub(c).Len()-r)
+					offs = append(offs, vec3.SubVV(p, c).Norm()-r)
 				}
 			}
 		}
@@ -54,8 +54,8 @@ func TestVolume(t *testing.T) {
 		}
 		moved, fast := 0.0, 0.0
 		for i, p := range s.X {
-			moved = max(moved, p.Sub(g.Rest[i]).Len())
-			fast = max(fast, p.Sub(before[i]).Len()*6)
+			moved = max(moved, vec3.SubVV(p, g.Rest[i]).Norm())
+			fast = max(fast, vec3.SubVV(p, before[i]).Norm()*6)
 		}
 		t.Logf("volume %v: on top, %.1f mm off the head on average, %.1f mm the outermost tenth; simulated 3 s, moved at most %.1f mm, at most %.1f mm/s at the end", v, 1000*mean, 1000*top, 1000*moved, 1000*fast)
 		if fast > 0.02 {

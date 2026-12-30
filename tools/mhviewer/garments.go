@@ -7,14 +7,15 @@ package main
 
 import (
 	"fmt"
-	"github.com/ahmedtd/gogames/lib/figure"
-	fr "github.com/ahmedtd/gogames/lib/figurerender"
 	"log"
 	"slices"
 	"sync"
 
 	"github.com/ahmedtd/gogames/lib/clothing"
+	"github.com/ahmedtd/gogames/lib/figure"
+	fr "github.com/ahmedtd/gogames/lib/figurerender"
 	mh "github.com/ahmedtd/gogames/lib/makehuman"
+	"github.com/ahmedtd/vmath/vec3"
 )
 
 // wardrobe is the worn garments, conformed to each skin.
@@ -236,19 +237,19 @@ func garmentParts(g *clothing.Garment) []*garmentPart {
 // holds the rest-pose skin vertices, of body shape restGen (which changes
 // whenever the shape does); xf are the bone transforms, or nil for the
 // rest pose.
-func (w *wardrobe) pack(s int, skin []mh.V3, restGen int, xf []mh.Affine, ground float64) (version int, out [][]byte) {
+func (w *wardrobe) pack(s int, skin []vec3.T, restGen int, xf []mh.Affine, ground float64) (version int, out [][]byte) {
 	w.mu.RLock()
 	defer w.mu.RUnlock()
 	for i, g := range w.bySkin[s] {
 		r := w.relaxation(g, skin, restGen)
-		var verts []mh.V3
+		var verts []vec3.T
 		if xf != nil {
 			verts = g.FitPosedRelaxed(skin, r, xf)
 		} else {
 			verts = g.FitRelaxed(skin, r)
 		}
 		g.Lift(verts, figure.GarmentLift*float64(i+1))
-		var normals []mh.V3
+		var normals []vec3.T
 		for _, p := range w.parts[s][i] {
 			if normals == nil {
 				p.dressing.Displace(verts)
@@ -261,7 +262,7 @@ func (w *wardrobe) pack(s int, skin []mh.V3, restGen int, xf []mh.Affine, ground
 }
 
 // relaxation returns g relaxed on skin, solving it once per body shape.
-func (w *wardrobe) relaxation(g *clothing.Garment, skin []mh.V3, restGen int) *clothing.Relaxation {
+func (w *wardrobe) relaxation(g *clothing.Garment, skin []vec3.T, restGen int) *clothing.Relaxation {
 	if !g.Relaxes() {
 		return nil
 	}

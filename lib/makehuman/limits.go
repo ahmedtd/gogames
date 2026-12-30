@@ -3,6 +3,9 @@ package makehuman
 import (
 	"math"
 	"strings"
+
+	"github.com/ahmedtd/vmath/mat33"
+	"github.com/ahmedtd/vmath/vec3"
 )
 
 // Joint limits for the default skeleton.
@@ -37,23 +40,23 @@ type limitSpec struct {
 	kind LimitKind
 	// axis is the A axis hint in rest-pose world axes (left side); zero
 	// means the finger curl axis, found from the finger's rest bend.
-	axis     V3
+	axis     vec3.T
 	a, b, tw [2]float64
 }
 
 var (
-	ax   = V3{1, 0, 0}
-	axN  = V3{-1, 0, 0}
-	az   = V3{0, 0, 1}
-	elbo = V3{-1, -1, 0} // elbow and wrist flexion, left arm
-	curl = V3{}          // finger curl
+	ax   = vec3.T{1, 0, 0}
+	axN  = vec3.T{-1, 0, 0}
+	az   = vec3.T{0, 0, 1}
+	elbo = vec3.T{-1, -1, 0} // elbow and wrist flexion, left arm
+	curl = vec3.T{}          // finger curl
 )
 
-func ball(axis V3, a0, a1, b0, b1, t0, t1 float64) limitSpec {
+func ball(axis vec3.T, a0, a1, b0, b1, t0, t1 float64) limitSpec {
 	return limitSpec{kind: Ball, axis: axis, a: [2]float64{a0, a1}, b: [2]float64{b0, b1}, tw: [2]float64{t0, t1}}
 }
 
-func hinge(axis V3, a0, a1 float64) limitSpec {
+func hinge(axis vec3.T, a0, a1 float64) limitSpec {
 	return limitSpec{kind: Hinge, axis: axis, a: [2]float64{a0, a1}}
 }
 
@@ -128,7 +131,7 @@ type Limit struct {
 	Mirror bool
 	// Dir is the bone's rest direction; A and B the swing axes (A the
 	// hinge axis).
-	Dir, A, B V3
+	Dir, A, B vec3.T
 	// Ranges in radians: swing about A, swing about B, twist.
 	RangeA, RangeB, Twist [2]float64
 }
@@ -136,16 +139,16 @@ type Limit struct {
 // Limits holds a Limit per bone (Kind NoLimit for free bones).
 type Limits []Limit
 
-func mirrorV(v V3) V3 { return V3{-v[0], v[1], v[2]} }
+func mirrorV(v vec3.T) vec3.T { return vec3.T{-v[0], v[1], v[2]} }
 
 // mirrorM conjugates a rotation by the x -> -x reflection.
-func mirrorM(r M3) M3 {
-	return M3{r[0], -r[1], -r[2], -r[3], r[4], r[5], -r[6], r[7], r[8]}
+func mirrorM(r mat33.T) mat33.T {
+	return mat33.T{r[0], -r[1], -r[2], -r[3], r[4], r[5], -r[6], r[7], r[8]}
 }
 
 // Limits resolves the joint limit table for a body with the given rest
 // joint positions.
-func (s *Skeleton) Limits(joints []V3) Limits {
+func (s *Skeleton) Limits(joints []vec3.T) Limits {
 	out := make(Limits, len(s.Bones))
 	for i, b := range s.Bones {
 		base, side, _ := strings.Cut(b.Name, ".")
@@ -154,26 +157,26 @@ func (s *Skeleton) Limits(joints []V3) Limits {
 			continue
 		}
 		mirror := side == "R"
-		pos := func(j int) V3 {
+		pos := func(j int) vec3.T {
 			if mirror {
 				return mirrorV(joints[j])
 			}
 			return joints[j]
 		}
-		dirOf := func(bone int) V3 {
+		dirOf := func(bone int) vec3.T {
 			bb := s.Bones[bone]
-			return pos(bb.TailJoint).Sub(pos(bb.HeadJoint)).Normalize()
+			return vec3.Normalize(vec3.SubVV(pos(bb.TailJoint), pos(bb.HeadJoint)))
 		}
 		d := dirOf(i)
 		hint := spec.axis
-		if hint == (V3{}) {
+		if hint == (vec3.T{}) {
 			hint = s.curlAxis(i, dirOf)
 		}
-		a := hint.Sub(d.Scale(hint.Dot(d))).Normalize()
+		a := vec3.Normalize(vec3.SubVV(hint, vec3.MulVS(d, vec3.IProd(hint, d))))
 		rad := func(r [2]float64) [2]float64 { return [2]float64{r[0] * math.Pi / 180, r[1] * math.Pi / 180} }
 		out[i] = Limit{
 			Kind: spec.kind, Mirror: mirror,
-			Dir: d, A: a, B: d.Cross(a),
+			Dir: d, A: a, B: vec3.CProd(d, a),
 			RangeA: rad(spec.a), RangeB: rad(spec.b), Twist: rad(spec.tw),
 		}
 	}
@@ -182,32 +185,32 @@ func (s *Skeleton) Limits(joints []V3) Limits {
 
 // curlAxis is the axis a finger bone curls about: the axis of the rest
 // bend along its finger, which bends towards the palm.
-func (s *Skeleton) curlAxis(bone int, dirOf func(int) V3) V3 {
+func (s *Skeleton) curlAxis(bone int, dirOf func(int) vec3.T) vec3.T {
 	name := s.Bones[bone].Name // e.g. finger3-2.L
 	dash := strings.LastIndex(name, "-")
 	if dash < 0 {
-		return V3{1, 0, 0}
+		return vec3.T{1, 0, 0}
 	}
 	prefix, suffix := name[:dash+1], name[dash+2:] // "finger3-", ".L"
-	var k V3
+	var k vec3.T
 	for seg := 1; seg < 3; seg++ {
 		p, c := s.Bone(prefix+string(rune('0'+seg))+suffix), s.Bone(prefix+string(rune('1'+seg))+suffix)
 		if p >= 0 && c >= 0 {
-			k = k.Add(dirOf(p).Cross(dirOf(c)))
+			k = vec3.AddVV(k, vec3.CProd(dirOf(p), dirOf(c)))
 		}
 	}
-	if k.Len() < 1e-3 {
-		return V3{1, 0, 0}
+	if k.Norm() < 1e-3 {
+		return vec3.T{1, 0, 0}
 	}
-	return k.Normalize()
+	return vec3.Normalize(k)
 }
 
 // quat is a unit quaternion w + (x, y, z).
 type quat struct{ w, x, y, z float64 }
 
-func (q quat) v() V3 { return V3{q.x, q.y, q.z} }
+func (q quat) v() vec3.T { return vec3.T{q.x, q.y, q.z} }
 
-func quatAxisAngle(axis V3, angle float64) quat {
+func quatAxisAngle(axis vec3.T, angle float64) quat {
 	s := math.Sin(angle / 2)
 	return quat{math.Cos(angle / 2), axis[0] * s, axis[1] * s, axis[2] * s}
 }
@@ -223,7 +226,7 @@ func (q quat) mul(r quat) quat {
 
 func (q quat) conj() quat { return quat{q.w, -q.x, -q.y, -q.z} }
 
-func quatFromM3(m M3) quat {
+func quatFromM3(m mat33.T) quat {
 	var q quat
 	switch tr := m[0] + m[4] + m[8]; {
 	case tr > 0:
@@ -247,24 +250,24 @@ func quatFromM3(m M3) quat {
 
 // angleAbout returns the signed rotation angle of q's component about
 // unit axis k (the twist of a swing-twist split).
-func angleAbout(q quat, k V3) float64 {
-	return 2 * math.Atan2(q.v().Dot(k), q.w)
+func angleAbout(q quat, k vec3.T) float64 {
+	return 2 * math.Atan2(vec3.IProd(q.v(), k), q.w)
 }
 
 // rotationVector returns axis * angle for q.
-func rotationVector(q quat) V3 {
-	s := q.v().Len()
+func rotationVector(q quat) vec3.T {
+	s := q.v().Norm()
 	if s < 1e-12 {
-		return V3{}
+		return vec3.T{}
 	}
-	return q.v().Scale(2 * math.Atan2(s, q.w) / s)
+	return vec3.MulVS(q.v(), 2*math.Atan2(s, q.w)/s)
 }
 
 func clampRange(x float64, r [2]float64) float64 { return min(max(x, r[0]), r[1]) }
 
 // Angles returns a bone's rotation in its joint frame: swing about A and
 // B and twist, in radians. A hinge reports only A.
-func (l Limit) Angles(r M3) (a, b, twist float64) {
+func (l Limit) Angles(r mat33.T) (a, b, twist float64) {
 	if l.Mirror {
 		r = mirrorM(r)
 	}
@@ -275,19 +278,19 @@ func (l Limit) Angles(r M3) (a, b, twist float64) {
 	twist = angleAbout(q, l.Dir)
 	swing := q.mul(quatAxisAngle(l.Dir, twist).conj())
 	sv := rotationVector(swing)
-	return sv.Dot(l.A), sv.Dot(l.B), twist
+	return vec3.IProd(sv, l.A), vec3.IProd(sv, l.B), twist
 }
 
 // Rotation builds the bone rotation with the given joint-frame angles.
-func (l Limit) Rotation(a, b, twist float64) M3 {
+func (l Limit) Rotation(a, b, twist float64) mat33.T {
 	var q quat
 	if l.Kind == Hinge {
 		q = quatAxisAngle(l.A, a)
 	} else {
-		sv := l.A.Scale(a).Add(l.B.Scale(b))
+		sv := vec3.AddVV(vec3.MulVS(l.A, a), vec3.MulVS(l.B, b))
 		q = quatAxisAngle(l.Dir, twist)
-		if n := sv.Len(); n > 1e-12 {
-			q = quatAxisAngle(sv.Scale(1/n), n).mul(q)
+		if n := sv.Norm(); n > 1e-12 {
+			q = quatAxisAngle(vec3.MulVS(sv, 1/n), n).mul(q)
 		}
 	}
 	r := quatToM3(q)
@@ -297,9 +300,9 @@ func (l Limit) Rotation(a, b, twist float64) M3 {
 	return r
 }
 
-func quatToM3(q quat) M3 {
+func quatToM3(q quat) mat33.T {
 	w, x, y, z := q.w, q.x, q.y, q.z
-	return M3{
+	return mat33.T{
 		1 - 2*(y*y+z*z), 2 * (x*y - w*z), 2 * (x*z + w*y),
 		2 * (x*y + w*z), 1 - 2*(x*x+z*z), 2 * (y*z - w*x),
 		2 * (x*z - w*y), 2 * (y*z + w*x), 1 - 2*(x*x+y*y),
@@ -307,7 +310,7 @@ func quatToM3(q quat) M3 {
 }
 
 // Clamp returns r limited to l.
-func (l Limit) Clamp(r M3) M3 {
+func (l Limit) Clamp(r mat33.T) mat33.T {
 	if l.Kind == NoLimit {
 		return r
 	}

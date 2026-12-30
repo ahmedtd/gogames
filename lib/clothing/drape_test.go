@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	mh "github.com/ahmedtd/gogames/lib/makehuman"
+	"github.com/ahmedtd/vmath/mat33"
+	"github.com/ahmedtd/vmath/vec3"
 )
 
 // Waistband, in UV v: about 8 to 15 cm above the crotch at the front.
@@ -77,21 +79,21 @@ func TestDressDrape(t *testing.T) {
 		return s.PointAt(s.Rest, ti, bc)[1]
 	}
 	lo, hi := edgeY(waistLo)-0.01, edgeY(waistLo)+drapeTuck+0.01
-	var c mh.V3
+	var c vec3.T
 	for j, p := range top {
 		if p[1] < lo-0.03 || p[1] > hi+0.03 {
 			t.Errorf("attach point %d at height %.3f, the band's edge %.3f", j, p[1], edgeY(waistLo))
 		}
-		c = c.Add(p.Scale(1 / float64(len(top))))
+		c = vec3.AddVV(c, vec3.MulVS(p, 1/float64(len(top))))
 	}
 	// Facing out: the grid's front (down × across) away from the body,
 	// and the attach points' normals too.
 	for j := range r.Cols {
-		across := top[(j+1)%r.Cols].Sub(top[(j+r.Cols-1)%r.Cols])
-		front := mh.V3{0, -1, 0}.Cross(across)
-		out := top[j].Sub(c)
+		across := vec3.SubVV(top[(j+1)%r.Cols], top[(j+r.Cols-1)%r.Cols])
+		front := vec3.CProd(vec3.T{0, -1, 0}, across)
+		out := vec3.SubVV(top[j], c)
 		out[1] = 0
-		if front.Dot(out) <= 0 || topN[j].Dot(out) <= 0 {
+		if vec3.IProd(front, out) <= 0 || vec3.IProd(topN[j], out) <= 0 {
 			t.Errorf("column %d faces in", j)
 		}
 	}
@@ -146,7 +148,7 @@ func TestDrapeRest(t *testing.T) {
 			ring := func(i int) (y, around float64) {
 				for j := range r.Cols {
 					y += x[i*r.Cols+j][1] / float64(r.Cols)
-					around += x[i*r.Cols+j].Sub(x[i*r.Cols+(j+1)%r.Cols]).Len()
+					around += vec3.SubVV(x[i*r.Cols+j], x[i*r.Cols+(j+1)%r.Cols]).Norm()
 				}
 				return y, around
 			}
@@ -167,7 +169,7 @@ func TestDrapeRest(t *testing.T) {
 			fit, loose := r.Fitted(), 0
 			for k := r.Cols; k < len(x); k++ {
 				if q, n, _, _, ok := ds.closest(x[k], 0.06); ok {
-					d, c := x[k].Sub(q).Dot(n), r.Clearance(k/r.Cols)
+					d, c := vec3.IProd(vec3.SubVV(x[k], q), n), r.Clearance(k/r.Cols)
 					worst = min(worst, d)
 					if d < c-0.003 {
 						close++
@@ -196,7 +198,7 @@ func TestDrapeRest(t *testing.T) {
 			// The rest pose skins to the rest shape.
 			id := make([]mh.Affine, 200)
 			for i := range id {
-				id[i] = mh.Affine{R: mh.Identity3()}
+				id[i] = mh.Affine{R: mat33.Identity()}
 			}
 			for _, rs := range rests[0].Influences {
 				for _, in := range rs {
@@ -207,22 +209,22 @@ func TestDrapeRest(t *testing.T) {
 			}
 			tg := r.Targets(rests[0], id, x[:r.Cols], nil)
 			for k := range x {
-				if d := tg[k].Sub(x[k]).Len(); d > 1e-9 {
+				if d := vec3.SubVV(tg[k], x[k]).Norm(); d > 1e-9 {
 					t.Fatalf("particle %d skins %.3g m from its rest place", k, d)
 				}
 			}
 			// The body moved, its targets move with it.
-			move := mh.V3{0.1, -0.2, 0.3}
+			move := vec3.T{0.1, -0.2, 0.3}
 			for i := range id {
 				id[i].T = move
 			}
-			moved := make([]mh.V3, r.Cols)
+			moved := make([]vec3.T, r.Cols)
 			for j := range moved {
-				moved[j] = x[j].Add(move)
+				moved[j] = vec3.AddVV(x[j], move)
 			}
 			tg = r.Targets(rests[0], id, moved, tg)
 			for k := range x {
-				if d := tg[k].Sub(x[k].Add(move)).Len(); d > 1e-9 {
+				if d := vec3.SubVV(tg[k], vec3.AddVV(x[k], move)).Norm(); d > 1e-9 {
 					t.Fatalf("particle %d moved %.3g m off the body's move", k, d)
 				}
 			}
@@ -232,14 +234,14 @@ func TestDrapeRest(t *testing.T) {
 			k := (m.Rows - 1) / (r.Rows - 1)
 			for i := range r.Rows {
 				for j := range r.Cols {
-					if d := fine[i*k*m.Cols+j*k].Sub(x[i*r.Cols+j]).Len(); d > 1e-9 {
+					if d := vec3.SubVV(fine[i*k*m.Cols+j*k], x[i*r.Cols+j]).Norm(); d > 1e-9 {
 						t.Fatalf("fine vertex at grid %d, %d is %.3g m off its particle", i, j, d)
 					}
 				}
 			}
 			if r.Closed {
 				for a := range m.Rows {
-					if d := fine[a*m.Cols].Sub(fine[a*m.Cols+m.Cols-1]).Len(); d > 1e-9 {
+					if d := vec3.SubVV(fine[a*m.Cols], fine[a*m.Cols+m.Cols-1]).Norm(); d > 1e-9 {
 						t.Fatalf("fine mesh seam open by %.3g m at row %d", d, a)
 					}
 				}
@@ -247,9 +249,9 @@ func TestDrapeRest(t *testing.T) {
 			n := r.FineNormals(fine, nil)
 			out := 0
 			for i, p := range fine {
-				d := p.Sub(fine[(i/m.Cols)*m.Cols : (i/m.Cols+1)*m.Cols][0].Add(fine[(i/m.Cols)*m.Cols+m.Cols/2]).Scale(0.5))
+				d := vec3.SubVV(p, vec3.MulVS(vec3.AddVV(fine[(i/m.Cols)*m.Cols : (i/m.Cols+1)*m.Cols][0], fine[(i/m.Cols)*m.Cols+m.Cols/2]), 0.5))
 				d[1] = 0
-				if n[i].Dot(d) > 0 {
+				if vec3.IProd(n[i], d) > 0 {
 					out++
 				}
 			}
@@ -326,7 +328,7 @@ func TestDrapeOpenAndLine(t *testing.T) {
 				if r.Closed {
 					lo, hi = (j+r.Cols-1)%r.Cols, (j+1)%r.Cols
 				}
-				if front := (mh.V3{0, -1, 0}).Cross(top[hi].Sub(top[lo])); front.Dot(topN[j]) <= 0 {
+				if front := vec3.CProd((vec3.T{0, -1, 0}), vec3.SubVV(top[hi], top[lo])); vec3.IProd(front, topN[j]) <= 0 {
 					t.Errorf("column %d faces in", j)
 				}
 			}
@@ -392,11 +394,11 @@ func TestDrapePanel(t *testing.T) {
 	verts := g.Fit(s.Rest)
 	dr.Displace(verts)
 	top, _ := r.Top(verts, dr.Normals(verts))
-	var c mh.V3
+	var c vec3.T
 	for _, q := range top {
-		c = c.Add(q.Scale(1 / float64(len(top))))
+		c = vec3.AddVV(c, vec3.MulVS(q, 1/float64(len(top))))
 	}
-	back, front, side := top[0].Sub(c), top[r.Cols/2].Sub(c), top[r.Cols/4].Sub(c)
+	back, front, side := vec3.SubVV(top[0], c), vec3.SubVV(top[r.Cols/2], c), vec3.SubVV(top[r.Cols/4], c)
 	t.Logf("column 0 at %.3f, column %d at %.3f, column %d at %.3f (from the middle)", back, r.Cols/2, front, r.Cols/4, side)
 	if back[2] > -0.05 || math.Abs(back[0]) > 0.03 || front[2] < 0.05 {
 		t.Errorf("column 0 not at the back centre, or the middle not at the front")
@@ -436,7 +438,7 @@ func TestDrapePanel(t *testing.T) {
 		t.Errorf("%d twins, want %d", len(r.Twins), want)
 	}
 	from := int(math.Floor(sl.Top)) + 1
-	cl := r.NewCloth(make([]mh.V3, r.Rows*r.Cols))
+	cl := r.NewCloth(make([]vec3.T, r.Rows*r.Cols))
 	if len(cl.X) != r.Particles() {
 		t.Fatalf("%d particles, want %d", len(cl.X), r.Particles())
 	}
@@ -476,7 +478,7 @@ func TestDrapePanel(t *testing.T) {
 	rest := dr.RestDrapes(s.Rest, nil)[0]
 	fine := r.FineVerts(rest.X, nil, nil)
 	for _, e := range r.Fine.Seam {
-		if d := fine[e[0]].Sub(fine[e[1]]).Len(); d > 1e-9 {
+		if d := vec3.SubVV(fine[e[0]], fine[e[1]]).Norm(); d > 1e-9 {
 			t.Fatalf("seam open by %.3g m", d)
 		}
 	}
@@ -494,7 +496,7 @@ func TestDrapePanel(t *testing.T) {
 	}
 	worst := 0.0
 	for _, e := range pairs {
-		worst = max(worst, fine[e[0]].Sub(fine[e[1]]).Len())
+		worst = max(worst, vec3.SubVV(fine[e[0]], fine[e[1]]).Norm())
 	}
 	// Nothing holds the sides together: a flared drape's folds part them
 	// a little (a straight one's, under 1 cm).
@@ -502,18 +504,18 @@ func TestDrapePanel(t *testing.T) {
 	if worst > 0.05 {
 		t.Errorf("slit open by %.4f m at rest", worst)
 	}
-	parted := append([]mh.V3(nil), rest.X...)
+	parted := append([]vec3.T(nil), rest.X...)
 	for k := range parted {
 		g := r.grid(k)
 		if i, d := g/r.Cols, r.dcol(sl.Col, g%r.Cols); float64(i) > sl.Top && (d > 0 && d < r.Cols/4 || k != g) {
-			parted[k] = parted[k].Add(mh.V3{0, 0, 0.1})
+			parted[k] = vec3.AddVV(parted[k], vec3.T{0, 0, 0.1})
 		}
 	}
 	fine = r.FineVerts(parted, nil, fine)
 	least := math.Inf(1)
 	for _, e := range pairs {
 		if g := r.Fine.Grid[e[0]]; g[0] > sl.Top+1 {
-			least = min(least, fine[e[0]].Sub(fine[e[1]]).Len())
+			least = min(least, vec3.SubVV(fine[e[0]], fine[e[1]]).Norm())
 		}
 	}
 	t.Logf("parted 10 cm, the slit opens at least %.4f m below its top's row", least)
@@ -629,14 +631,14 @@ func TestDrapePanelDetails(t *testing.T) {
 	// On the body, parted as TestDrapePanel parts it: no trim's face
 	// spans the slit.
 	rest := dr.RestDrapes(s.Rest, nil)[0]
-	parted := append([]mh.V3(nil), rest.X...)
+	parted := append([]vec3.T(nil), rest.X...)
 	for k := range parted {
 		g := r.grid(k)
 		if i, d := g/r.Cols, r.dcol(sl.Col, g%r.Cols); float64(i) > sl.Top && (d > 0 && d < r.Cols/4 || k != g) {
-			parted[k] = parted[k].Add(mh.V3{0, 0, 0.1})
+			parted[k] = vec3.AddVV(parted[k], vec3.T{0, 0, 0.1})
 		}
 	}
-	for _, x := range [][]mh.V3{rest.X, parted} {
+	for _, x := range [][]vec3.T{rest.X, parted} {
 		fine := r.FineVerts(x, nil, nil)
 		normals := r.FineNormals(fine, nil)
 		for _, part := range r.Parts {
@@ -647,7 +649,7 @@ func TestDrapePanelDetails(t *testing.T) {
 			worst := 0.0
 			for _, f := range part.Faces {
 				for k := range 3 {
-					worst = max(worst, pts[f[k]].Sub(pts[f[(k+1)%3]]).Len())
+					worst = max(worst, vec3.SubVV(pts[f[k]], pts[f[(k+1)%3]]).Norm())
 				}
 			}
 			t.Logf("%s %v: widest face %.4f m", part.Kind, part.Color, worst)

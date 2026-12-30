@@ -2,14 +2,15 @@ package figure
 
 import (
 	"fmt"
-	"github.com/ahmedtd/gogames/lib/clothing"
 	"image"
 	"math"
 	"sync"
 
+	"github.com/ahmedtd/gogames/lib/clothing"
 	fr "github.com/ahmedtd/gogames/lib/figurerender"
 	"github.com/ahmedtd/gogames/lib/hairstyle"
 	mh "github.com/ahmedtd/gogames/lib/makehuman"
+	"github.com/ahmedtd/vmath/vec3"
 )
 
 // A grown hairstyle (docs/hairstyles.md): its guides are moved each step
@@ -19,7 +20,7 @@ import (
 // StyleBody is the body a style grows on: the skin (proxy, or nil for the
 // base mesh) at rest, restSkin its vertices, with the head's middle from
 // the rest joints.
-func StyleBody(m *mh.Model, proxy *mh.Proxy, restSkin, joints []mh.V3) *hairstyle.Body {
+func StyleBody(m *mh.Model, proxy *mh.Proxy, restSkin, joints []vec3.T) *hairstyle.Body {
 	b := &hairstyle.Body{Verts: restSkin}
 	if proxy != nil {
 		b.Faces, b.FaceUVs, b.UVs = proxy.Faces, proxy.FaceUVs, proxy.UVs
@@ -32,7 +33,7 @@ func StyleBody(m *mh.Model, proxy *mh.Proxy, restSkin, joints []mh.V3) *hairstyl
 		b.UVs = m.Base.UVs
 	}
 	head := m.Skeleton.Bones[m.Skeleton.Bone("head")]
-	b.Head = joints[head.HeadJoint].Add(joints[head.TailJoint]).Scale(0.5)
+	b.Head = vec3.MulVS(vec3.AddVV(joints[head.HeadJoint], joints[head.TailJoint]), 0.5)
 	return b
 }
 
@@ -45,14 +46,14 @@ type Strands struct {
 	HeadBone int
 	// Pts and Normals are the guides' points and out directions of the
 	// last Move (or Simulated).
-	Pts, Normals []mh.V3
+	Pts, Normals []vec3.T
 	// TieInf are each tie's influences (its gathered point's), TiePts
 	// their rings' middles as last moved.
 	TieInf [][]mh.Influence
-	TiePts []mh.V3
+	TiePts []vec3.T
 	// Sim simulates the guides, if Simulate made it.
 	Sim  *hairstyle.Sim
-	head mh.V3 // the head's middle as last moved
+	head vec3.T // the head's middle as last moved
 	// fitR are the colliders' radii fitted to the hair at rest
 	// (FitColliders).
 	fitR []float64
@@ -71,14 +72,14 @@ func (s *Strands) FitColliders(rest hairstyle.Colliders) {
 	s.fitR = make([]float64, len(rest.Capsules))
 	for i, c := range rest.Capsules {
 		r := c.R
-		ab := c.B.Sub(c.A)
-		l2 := ab.Dot(ab)
+		ab := vec3.SubVV(c.B, c.A)
+		l2 := vec3.IProd(ab, ab)
 		for _, p := range s.G.Rest {
 			t := 0.0
 			if l2 > 0 {
-				t = min(max(p.Sub(c.A).Dot(ab)/l2, 0), 1)
+				t = min(max(vec3.IProd(vec3.SubVV(p, c.A), ab)/l2, 0), 1)
 			}
-			r = min(r, p.Sub(c.A.Add(ab.Scale(t))).Len()-fitClear)
+			r = min(r, vec3.SubVV(p, vec3.AddVV(c.A, vec3.MulVS(ab, t))).Norm()-fitClear)
 		}
 		s.fitR[i] = max(r, fitLeast*c.R)
 	}
@@ -129,7 +130,7 @@ func NewStrands(g *hairstyle.Grown, sk *mh.Skeleton, inf [][]mh.Influence, root 
 func (s *Strands) Move(xf []mh.Affine) {
 	g := s.G
 	if len(s.Pts) != len(g.Rest) {
-		s.Pts = make([]mh.V3, len(g.Rest))
+		s.Pts = make([]vec3.T, len(g.Rest))
 	}
 	for gi, gd := range g.Guides {
 		// A guide's points share its influences: one blend of the bones.
@@ -198,7 +199,7 @@ func blendXF(inf []mh.Influence, xf []mh.Affine) mh.Affine {
 		for j := range t.R {
 			t.R[j] += b.R[j] * w
 		}
-		t.T = t.T.Add(b.T.Scale(w))
+		t.T = vec3.AddVV(t.T, vec3.MulVS(b.T, w))
 	}
 	return t
 }
@@ -219,7 +220,7 @@ func (s *Strands) Shift(from, to []mh.Affine) {
 		a, b := s.guideXF(gi, from), s.guideXF(gi, to)
 		for j := range gd.N {
 			i := gd.First + j
-			s.Pts[i] = s.Pts[i].Add(b.Apply(g.Rest[i]).Sub(a.Apply(g.Rest[i])))
+			s.Pts[i] = vec3.AddVV(s.Pts[i], vec3.SubVV(b.Apply(g.Rest[i]), a.Apply(g.Rest[i])))
 		}
 	}
 	s.head = to[s.HeadBone].Apply(g.Head)
@@ -227,7 +228,7 @@ func (s *Strands) Shift(from, to []mh.Affine) {
 }
 
 // Place is the cards' vertices on the last Move's guides.
-func (s *Strands) Place(out []mh.V3) []mh.V3 {
+func (s *Strands) Place(out []vec3.T) []vec3.T {
 	return s.G.Place(s.Pts, s.Normals, out)
 }
 
@@ -299,7 +300,7 @@ func newGPUStrands(r *fr.Renderer, s *Strands, meshes []*fr.Mesh) (*gpuStrands, 
 // pack lays out a frame's words from s's last Move.
 func (g *gpuStrands) pack(s *Strands) {
 	g.buf = g.buf[:0]
-	for _, vs := range [][]mh.V3{s.Pts, s.Normals} {
+	for _, vs := range [][]vec3.T{s.Pts, s.Normals} {
 		for _, p := range vs {
 			g.buf = append(g.buf, math.Float32bits(float32(p[0])), math.Float32bits(float32(p[1])), math.Float32bits(float32(p[2])))
 		}
@@ -392,7 +393,7 @@ func SkinInfluences(m *mh.Model, proxy *mh.Proxy) [][]mh.Influence {
 
 // GrowStrands grows style st on a body: the skin (proxy, or nil for the
 // base mesh) with vertices restSkin at rest, and the rest joints.
-func GrowStrands(m *mh.Model, proxy *mh.Proxy, restSkin, joints []mh.V3, st *hairstyle.Style) (*Strands, error) {
+func GrowStrands(m *mh.Model, proxy *mh.Proxy, restSkin, joints []vec3.T, st *hairstyle.Style) (*Strands, error) {
 	g, err := hairstyle.Grow(st, StyleBody(m, proxy, restSkin, joints))
 	if err != nil {
 		return nil, fmt.Errorf("hairstyle %s: %w", st.Name, err)

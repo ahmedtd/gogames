@@ -18,7 +18,7 @@ import (
 	fr "github.com/ahmedtd/gogames/lib/figurerender"
 	"github.com/ahmedtd/gogames/lib/hairstyle"
 	"github.com/ahmedtd/gogames/lib/imui"
-	mh "github.com/ahmedtd/gogames/lib/makehuman"
+	"github.com/ahmedtd/vmath/vec3"
 )
 
 // grownState is the grown style: its file and style (nil for none, and
@@ -40,7 +40,7 @@ type grownState struct {
 	// (updateGrown) into verts; err is the last growing's error.
 	strands *figure.Strands
 	meshes  []*fr.Mesh
-	verts   []mh.V3
+	verts   []vec3.T
 	err     error
 	// ed paints the style (hairpaint.go).
 	ed hairEditor

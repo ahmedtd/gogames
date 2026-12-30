@@ -4,6 +4,8 @@ import (
 	"math"
 	"slices"
 	"testing"
+
+	"github.com/ahmedtd/vmath/vec3"
 )
 
 func TestNaturalSort(t *testing.T) {
@@ -26,7 +28,7 @@ func TestNaturalSort(t *testing.T) {
 func TestProjectionJacobian(t *testing.T) {
 	cam := Camera{Yaw: 0.7, Roll: 0.03, Pitch: 0.1, Dist: 4, Ht: 1.1, F: 900, CX: 160, CY: 220}
 	v := cam.view()
-	p := V3{0.12, 0.9, -0.05}
+	p := vec3.T{0.12, 0.9, -0.05}
 	jx, jy := v.jacobian(p)
 	const h = 1e-6
 	for k := 0; k < 3; k++ {

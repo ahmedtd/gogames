@@ -5,7 +5,7 @@ import (
 	"slices"
 	"testing"
 
-	mh "github.com/ahmedtd/gogames/lib/makehuman"
+	"github.com/ahmedtd/vmath/vec3"
 )
 
 // laceTop is the tube top with lace along one hem (the row of vertices at
@@ -46,19 +46,19 @@ func TestDressLace(t *testing.T) {
 	x := lace.Place(verts, d.Normals(verts))
 
 	// The hem, as the garment's edges along the top row's UV.
-	var hem [][2]mh.V3
+	var hem [][2]vec3.T
 	for ti, tr := range g.Tris {
 		for k := range 3 {
 			a, b := g.UVs[g.TriUVs[ti][k]], g.UVs[g.TriUVs[ti][(k+1)%3]]
 			if math.Abs(a[1]-tubeHi) < 1e-6 && math.Abs(b[1]-tubeHi) < 1e-6 {
-				hem = append(hem, [2]mh.V3{verts[tr[k]], verts[tr[(k+1)%3]]})
+				hem = append(hem, [2]vec3.T{verts[tr[k]], verts[tr[(k+1)%3]]})
 			}
 		}
 	}
 	if len(hem) == 0 {
 		t.Fatal("no hem edges")
 	}
-	nearHem := func(p mh.V3) float64 {
+	nearHem := func(p vec3.T) float64 {
 		best := math.Inf(1)
 		for _, h := range hem {
 			best = min(best, segDist3(h[0], h[1], p))
@@ -83,12 +83,12 @@ func TestDressLace(t *testing.T) {
 		}
 		// The outer point stands its width past the edge, away from the
 		// cloth: no nearer to any garment vertex than most of that.
-		if d := outer.Sub(edge).Len(); math.Abs(d-want) > 0.002 {
+		if d := vec3.SubVV(outer, edge).Norm(); math.Abs(d-want) > 0.002 {
 			t.Errorf("row %d: lace %.1f mm wide past the edge, want %.1f", r, 1000*d, 1000*want)
 		}
 		nearest := math.Inf(1)
 		for _, v := range verts {
-			nearest = min(nearest, outer.Sub(v).Len())
+			nearest = min(nearest, vec3.SubVV(outer, v).Norm())
 		}
 		if nearest < 0.6*want {
 			t.Errorf("row %d: lace's outer edge %.1f mm from the cloth: over it, not past the hem", r, 1000*nearest)
@@ -181,7 +181,7 @@ func TestDressFrill(t *testing.T) {
 	// Rows about a fifth of the closest fold spacing apart.
 	gap := 0.0
 	for r := 1; r < rows; r++ {
-		gap = max(gap, x[4*r+1].Sub(x[4*r-3]).Len())
+		gap = max(gap, vec3.SubVV(x[4*r+1], x[4*r-3]).Norm())
 	}
 	if want := spec.Gather.Pitch / frillRows * 1.5; gap > want {
 		t.Errorf("rows up to %.1f mm apart, want under %.1f", gap*1000, want*1000)

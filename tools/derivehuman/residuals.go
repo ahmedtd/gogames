@@ -4,6 +4,8 @@ import (
 	"math"
 
 	mh "github.com/ahmedtd/gogames/lib/makehuman"
+	"github.com/ahmedtd/vmath/mat33"
+	"github.com/ahmedtd/vmath/vec3"
 )
 
 // sample is one silhouette correspondence, linearized as
@@ -22,8 +24,8 @@ type sample struct {
 // frameEval is a frame's residuals at the current state.
 type frameEval struct {
 	samples []sample
-	pos     []V3
-	lin     []mh.M3
+	pos     []vec3.T
+	lin     []mat33.T
 	view    view
 	scale   float64 // per-mille of body height per pixel
 	iou     float64
@@ -65,16 +67,16 @@ func regionWeights(m *mh.Model) []float64 {
 }
 
 // vertexNormals returns area-weighted vertex normals of pos.
-func vertexNormals(pos []V3, tris [][3]int32) []V3 {
-	n := make([]V3, len(pos))
+func vertexNormals(pos []vec3.T, tris [][3]int32) []vec3.T {
+	n := make([]vec3.T, len(pos))
 	for _, t := range tris {
-		fn := pos[t[1]].Sub(pos[t[0]]).Cross(pos[t[2]].Sub(pos[t[0]]))
+		fn := vec3.CProd(vec3.SubVV(pos[t[1]], pos[t[0]]), vec3.SubVV(pos[t[2]], pos[t[0]]))
 		for _, i := range t {
-			n[i] = n[i].Add(fn)
+			n[i] = vec3.AddVV(n[i], fn)
 		}
 	}
 	for i := range n {
-		n[i] = n[i].Normalize()
+		n[i] = vec3.Normalize(n[i])
 	}
 	return n
 }
@@ -88,7 +90,7 @@ type evalOpts struct {
 // evalFrame renders the posed body in a frame and collects its silhouette
 // correspondences.
 func evalFrame(b *body, f *Frame, cam Camera, p Pose, region []float64, opt evalOpts) frameEval {
-	fe := frameEval{pos: make([]V3, b.nBody), lin: make([]mh.M3, b.nBody)}
+	fe := frameEval{pos: make([]vec3.T, b.nBody), lin: make([]mat33.T, b.nBody)}
 	b.poseInto(p, fe.pos, fe.lin)
 	fe.view = cam.view()
 	v := &fe.view
@@ -141,7 +143,7 @@ func evalFrame(b *body, f *Frame, cam Camera, p Pose, region []float64, opt eval
 			continue
 		}
 		jx, jy := v.jacobian(fe.pos[vi])
-		nx, ny := jx.Dot(normals[vi]), jy.Dot(normals[vi])
+		nx, ny := vec3.IProd(jx, normals[vi]), vec3.IProd(jy, normals[vi])
 		nl := math.Hypot(nx, ny)
 		if nl == 0 {
 			continue

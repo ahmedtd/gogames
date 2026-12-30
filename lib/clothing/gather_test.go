@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/ahmedtd/vmath/vec3"
 )
 
 // gatherTop is the tube top in cotton, gathered along its top hem, and
@@ -217,7 +219,7 @@ func TestRelaxLoft(t *testing.T) {
 			}
 		}
 		for v := range hem {
-			if l := r.Offsets[v].Len(); l > 1e-9 {
+			if l := r.Offsets[v].Norm(); l > 1e-9 {
 				t.Fatalf("both %v: hem vertex %d lifted %.2f mm", both, v, l*1000)
 			}
 		}
@@ -228,7 +230,7 @@ func TestRelaxLoft(t *testing.T) {
 		// bust, where the body holds the cloth up gathered or not.
 		sum := 0.0
 		for _, o := range r.Offsets {
-			sum += o.Len()
+			sum += o.Norm()
 		}
 		tops[i] = sum / float64(r.Free)
 		if !both {
@@ -238,7 +240,7 @@ func TestRelaxLoft(t *testing.T) {
 			var lifts [2]float64
 			var counts [2]int
 			for v, o := range r.Offsets {
-				if l := o.Len(); l > 0 {
+				if l := o.Norm(); l > 0 {
 					k := 0
 					if on[v][2] < 0 {
 						k = 1
@@ -256,7 +258,7 @@ func TestRelaxLoft(t *testing.T) {
 			for _, tr := range g.Tris {
 				for k := range 3 {
 					a, b := tr[k], tr[(k+1)%3]
-					over = append(over, x[a].Sub(x[b]).Len()/on[a].Sub(on[b]).Len())
+					over = append(over, vec3.SubVV(x[a], x[b]).Norm()/vec3.SubVV(on[a], on[b]).Norm())
 				}
 			}
 			slices.Sort(over)

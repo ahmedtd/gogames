@@ -5,6 +5,8 @@ import (
 	"math"
 
 	mh "github.com/ahmedtd/gogames/lib/makehuman"
+	"github.com/ahmedtd/vmath/mat33"
+	"github.com/ahmedtd/vmath/vec3"
 )
 
 // meshTopo is the skin's vertex adjacency and left-right mirror map.
@@ -32,7 +34,7 @@ func newMeshTopo(m *mh.Model) *meshTopo {
 	}
 	// Mirror: nearest vertex to (-x, y, z), by a hash grid.
 	const cell = 0.01
-	key := func(p V3) [3]int {
+	key := func(p vec3.T) [3]int {
 		return [3]int{int(math.Floor(p[0] / cell)), int(math.Floor(p[1] / cell)), int(math.Floor(p[2] / cell))}
 	}
 	grid := map[[3]int][]int32{}
@@ -50,7 +52,7 @@ func newMeshTopo(m *mh.Model) *meshTopo {
 			for dy := -1; dy <= 1; dy++ {
 				for dz := -1; dz <= 1; dz++ {
 					for _, j := range grid[[3]int{k[0] + dx, k[1] + dy, k[2] + dz}] {
-						if d := verts[j].Sub(p).Len(); d < bd {
+						if d := vec3.SubVV(verts[j], p).Norm(); d < bd {
 							best, bd = j, d
 						}
 					}
@@ -89,7 +91,7 @@ func (ft *fitter) refine(opt refineOpts) error {
 	n := m.BodyVerts
 	topo := newMeshTopo(m)
 	if ft.offsets == nil {
-		ft.offsets = make([]V3, n)
+		ft.offsets = make([]vec3.T, n)
 	}
 	// Pin strength: 1 for the head, most of the way for hands.
 	pin := make([]float64, n)
@@ -109,9 +111,9 @@ func (ft *fitter) refine(opt refineOpts) error {
 			for _, sm := range fe.samples {
 				w := sm.w * irls(sm.r)
 				vi := int(sm.v)
-				u := fe.lin[vi].MulV(restN[vi])
+				u := mat33.MulMV(fe.lin[vi], restN[vi])
 				jx, jy := fe.view.jacobian(fe.pos[vi])
-				a := fe.scale * (sm.nx*jx.Dot(u) + sm.ny*jy.Dot(u))
+				a := fe.scale * (sm.nx*vec3.IProd(jx, u) + sm.ny*vec3.IProd(jy, u))
 				d[vi] += w * a * a
 				b[vi] += w * a * sm.r
 			}
@@ -147,7 +149,7 @@ func (ft *fitter) refine(opt refineOpts) error {
 		// earlier normals, which differ little).
 		o := make([]float64, n)
 		for v := range o {
-			o[v] = ft.offsets[v].Dot(restN[v])
+			o[v] = vec3.IProd(ft.offsets[v], restN[v])
 		}
 		tmp, tmp2 := make([]float64, n), make([]float64, n)
 		apply := func(x, out []float64) {
@@ -168,7 +170,7 @@ func (ft *fitter) refine(opt refineOpts) error {
 		for v := range h {
 			h[v] = max(-0.01, min(0.01, h[v]))
 			maxH = max(maxH, math.Abs(h[v]))
-			ft.offsets[v] = ft.offsets[v].Add(restN[v].Scale(h[v]))
+			ft.offsets[v] = vec3.AddVV(ft.offsets[v], vec3.MulVS(restN[v], h[v]))
 		}
 		if err := ft.rebuild(); err != nil {
 			return err

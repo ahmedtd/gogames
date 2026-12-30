@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	mh "github.com/ahmedtd/gogames/lib/makehuman"
+	"github.com/ahmedtd/vmath/mat33"
+	"github.com/ahmedtd/vmath/vec3"
 )
 
 var (
@@ -132,7 +134,7 @@ func TestSample(t *testing.T) {
 	near("arm held", angle(p, arm), 80, 1e-6)
 	near("root forward", r.Pos[2], 1.5, 1e-12)
 	near("heading", r.Heading, 90, 1e-9)
-	fwd := p[root].MulV(mh.V3{0, 0, 1})
+	fwd := mat33.MulMV(p[root], vec3.T{0, 0, 1})
 	if math.Abs(fwd[0]-1) > 1e-9 {
 		t.Errorf("heading 90 turns forward to %v, want +x (the body's left)", fwd)
 	}
@@ -155,11 +157,11 @@ func TestRoot(t *testing.T) {
 			}
 		}
 	}
-	up := Root{Pitch: 30}.Rotation().MulV(mh.V3{0, 1, 0})
+	up := mat33.MulMV(Root{Pitch: 30}.Rotation(), vec3.T{0, 1, 0})
 	if up[2] <= 0 {
 		t.Errorf("pitch leans up to %v: not forward (+z)", up)
 	}
-	up = Root{Roll: 30}.Rotation().MulV(mh.V3{0, 1, 0})
+	up = mat33.MulMV(Root{Roll: 30}.Rotation(), vec3.T{0, 1, 0})
 	if up[0] <= 0 {
 		t.Errorf("roll leans up to %v: not to the left (+x)", up)
 	}
@@ -175,7 +177,7 @@ func TestKeyRoundTrip(t *testing.T) {
 	lim.SetAngles(pose, s.Bone("head"), 10, 0, 20)
 	lim.SetAngles(pose, s.Bone("foot.L"), 10, 0, 0) // not keyed
 	pose[s.Bone("root")] = Root{Heading: 45, Pitch: 5}.Rotation()
-	k := KeyFrom(s, lim, 12, []string{"head", "arm.R", GroupRoot}, pose, mh.V3{0.1, 0, 0.2})
+	k := KeyFrom(s, lim, 12, []string{"head", "arm.R", GroupRoot}, pose, vec3.T{0.1, 0, 0.2})
 	if !slices.Equal(k.Groups, []string{GroupRoot, "head", "arm.R"}) {
 		t.Errorf("groups %v, not in the panel's order", k.Groups)
 	}

@@ -8,6 +8,8 @@ import (
 	"sync"
 
 	mh "github.com/ahmedtd/gogames/lib/makehuman"
+	"github.com/ahmedtd/vmath/mat33"
+	"github.com/ahmedtd/vmath/vec3"
 )
 
 // camDist is the assumed camera distance (m). With the focal length free
@@ -49,7 +51,7 @@ type fitter struct {
 	m       *mh.Model
 	ps      []shapeParam
 	s       []float64
-	offsets []V3 // free-form skin offsets (rest space), nil until refined
+	offsets []vec3.T // free-form skin offsets (rest space), nil until refined
 	sets    []*setFit
 	region  []float64
 	workers int
@@ -357,7 +359,7 @@ func (ft *fitter) totalCost(l layout, ps []prior, x []float64, reverse bool) flo
 
 // frameJacobian accumulates one frame's Gauss-Newton normal equations into
 // h and g (under mu).
-func (ft *fitter) frameJacobian(l layout, ref frameRef, fe *frameEval, dShape [][]V3, h [][]float64, g []float64, mu *sync.Mutex) {
+func (ft *fitter) frameJacobian(l layout, ref frameRef, fe *frameEval, dShape [][]vec3.T, h [][]float64, g []float64, mu *sync.Mutex) {
 	s := ft.sets[ref.set]
 	b := ft.body
 	K := len(ft.ps)
@@ -423,8 +425,8 @@ func (ft *fitter) frameJacobian(l layout, ref frameRef, fe *frameEval, dShape []
 		jx, jy := v.jacobian(p)
 		if dShape != nil {
 			for k := 0; k < K; k++ {
-				u := fe.lin[vi].MulV(dShape[k][vi])
-				row[k] = dot(jx.Dot(u), jy.Dot(u))
+				u := mat33.MulMV(fe.lin[vi], dShape[k][vi])
+				row[k] = dot(vec3.IProd(jx, u), vec3.IProd(jy, u))
 			}
 		}
 		for k, cc := range camCols {
@@ -494,7 +496,7 @@ func (ft *fitter) lm(free freeSet, iters int, reverse bool, label string) error 
 	cost := ft.totalCost(l, ps, x, reverse)
 	start := cost
 	for it := 0; it < iters; it++ {
-		var dShape [][]V3
+		var dShape [][]vec3.T
 		if free.shape {
 			var err error
 			if dShape, err = shapeDerivatives(ft.m, ft.ps, ft.s); err != nil {
@@ -608,18 +610,18 @@ func solveSPD(a [][]float64, b []float64) ([]float64, bool) {
 
 // initCamera places the body in frame f at the given yaw by matching the
 // silhouette's height, bottom and mid-torso center.
-func initCamera(b *body, pos []V3, f *Frame, yaw, ht float64) Camera {
+func initCamera(b *body, pos []vec3.T, f *Frame, yaw, ht float64) Camera {
 	c := Camera{Yaw: yaw, F: 1, Dist: camDist, Ht: ht}
 	top := 0.0
 	for _, p := range pos {
 		top = max(top, p[1])
 	}
 	v := c.view()
-	_, yTop, _ := v.project(V3{0, top, 0})
-	_, yBot, _ := v.project(V3{0, 0, 0})
+	_, yTop, _ := v.project(vec3.T{0, top, 0})
+	_, yBot, _ := v.project(vec3.T{0, 0, 0})
 	c.F = float64(f.Bottom-f.Top) / (yBot - yTop)
 	v = c.view()
-	_, yBot, _ = v.project(V3{0, 0, 0})
+	_, yBot, _ = v.project(vec3.T{0, 0, 0})
 	c.CY = float64(f.Bottom) - yBot
 	c.CX = f.MidX
 	return c
@@ -629,7 +631,7 @@ func initCamera(b *body, pos []V3, f *Frame, yaw, ht float64) Camera {
 // outside the photo silhouette weighted by how far outside, plus photo
 // pixels the model misses weighted by their distance to the model, ignoring
 // hair and the head. It is normalized by the photo silhouette's size.
-func areaLoss(b *body, pos []V3, f *Frame, cam Camera) float64 {
+func areaLoss(b *body, pos []vec3.T, f *Frame, cam Camera) float64 {
 	v := cam.view()
 	ra := newRaster(f.W, f.H)
 	ra.render(pos, b.tris, &v)

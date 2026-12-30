@@ -6,17 +6,16 @@ package main
 
 import (
 	"encoding/binary"
-	fr "github.com/ahmedtd/gogames/lib/figurerender"
 	"image"
 	"image/color"
 	"math"
 
-	"github.com/gogpu/gogpu/input"
-
+	fr "github.com/ahmedtd/gogames/lib/figurerender"
 	mh "github.com/ahmedtd/gogames/lib/makehuman"
 	"github.com/ahmedtd/gogames/lib/physics"
 	"github.com/ahmedtd/gogames/lib/ragdoll"
 	"github.com/ahmedtd/vmath/vec3"
+	"github.com/gogpu/gogpu/input"
 )
 
 const ragdollStep = 1.0 / 60
@@ -127,7 +126,7 @@ func (v *viewer) boneTransforms() []mh.Affine {
 	if v.rag != nil {
 		return v.rag.xf
 	}
-	if v.place != (mh.V3{}) {
+	if v.place != (vec3.T{}) {
 		return v.solve(v.pose)
 	}
 	return nil
@@ -144,7 +143,7 @@ func (v *viewer) handleRagdollInput(ms *input.MouseState, x, y float64, vp fr.Vi
 			return true
 		}
 		if hit, ok := v.dragPoint(x, y, vp, r.grabPlane); ok {
-			r.grab.ParentAnchor = vec3.T(v.restPos(hit))
+			r.grab.ParentAnchor = v.restPos(hit)
 		}
 		return true
 	}
@@ -152,7 +151,7 @@ func (v *viewer) handleRagdollInput(ms *input.MouseState, x, y float64, vp fr.Vi
 		return false
 	}
 	eye, dir := v.cam.ray(x, y, vp)
-	hit, ok := r.world.RayCast(vec3.T(v.restPos(eye)), vec3.T(dir), 100)
+	hit, ok := r.world.RayCast(v.restPos(eye), vec3.T(dir), 100)
 	if !ok {
 		return false
 	}
@@ -164,7 +163,7 @@ func (v *viewer) handleRagdollInput(ms *input.MouseState, x, y float64, vp fr.Vi
 		Compliance:   2e-4,
 	}
 	r.world.AddJoint(r.grab)
-	r.grabPlane = v.renderPos(mh.V3(hit.Point))
+	r.grabPlane = v.renderPos(hit.Point)
 	r.paused = false
 	return true
 }
@@ -235,7 +234,7 @@ func (v *viewer) ragdollCapsules() []byte {
 	var out []byte
 	for _, p := range v.rag.rd.Parts {
 		c := p.Body.WorldCapsule()
-		out = capsuleMesh(out, v.renderPos(mh.V3(c.P0)), v.renderPos(mh.V3(c.P1)), c.Radius)
+		out = capsuleMesh(out, v.renderPos(c.P0), v.renderPos(c.P1), c.Radius)
 	}
 	return out
 }

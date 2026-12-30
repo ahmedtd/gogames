@@ -9,6 +9,8 @@ import (
 
 	"github.com/ahmedtd/gogames/lib/jiggle"
 	mh "github.com/ahmedtd/gogames/lib/makehuman"
+	"github.com/ahmedtd/vmath/mat33"
+	"github.com/ahmedtd/vmath/vec3"
 )
 
 // Hopping: the body bounces hopHeight (m) clear of the floor hopRate
@@ -22,7 +24,7 @@ type jiggleState struct {
 	off bool
 	sim *jiggle.Sim
 	// joints and macro are what sim was made for.
-	joints []mh.V3
+	joints []vec3.T
 	macro  mh.Macro
 	// xf are the latest bone transforms with the tissue's swing, or nil;
 	// followed the animated transforms they came from.
@@ -47,7 +49,7 @@ func (v *viewer) animated() []mh.Affine {
 		// A bounce: |sin| rises and falls like a ball's flight, with a
 		// sharp landing.
 		y := hopHeight * math.Abs(math.Sin(math.Pi*hopRate*v.jig.hop))
-		lift := mh.Affine{R: mh.Identity3(), T: mh.V3{0, y, 0}}
+		lift := mh.Affine{R: mat33.Identity(), T: vec3.T{0, y, 0}}
 		for i := range g {
 			g[i] = g[i].Then(lift)
 		}

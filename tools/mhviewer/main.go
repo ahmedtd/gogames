@@ -35,9 +35,6 @@ package main
 import (
 	"flag"
 	"fmt"
-	"github.com/ahmedtd/gogames/lib/biomech"
-	"github.com/ahmedtd/gogames/lib/figure"
-	fr "github.com/ahmedtd/gogames/lib/figurerender"
 	"image"
 	"image/color"
 	_ "image/png"
@@ -48,11 +45,16 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ahmedtd/gogames/lib/biomech"
 	"github.com/ahmedtd/gogames/lib/clothing"
+	"github.com/ahmedtd/gogames/lib/figure"
+	fr "github.com/ahmedtd/gogames/lib/figurerender"
 	"github.com/ahmedtd/gogames/lib/imui"
 	"github.com/ahmedtd/gogames/lib/imui/wgpuimui"
 	mh "github.com/ahmedtd/gogames/lib/makehuman"
 	sk "github.com/ahmedtd/gogames/lib/skin"
+	"github.com/ahmedtd/vmath/mat33"
+	"github.com/ahmedtd/vmath/vec3"
 	"github.com/gogpu/gogpu"
 	"github.com/gogpu/gogpu/gpu/types"
 	"github.com/gogpu/gogpu/input"
@@ -120,14 +122,14 @@ type viewer struct {
 
 	// place is the body's offset from where it stands at rest, after
 	// the bones (the Animate mode's root position).
-	place mh.V3
+	place vec3.T
 	anim  animState
 	plaus plausState
 
 	eyes  *mh.Proxy
 	wear  *wardrobe // worn garments
 	con   construction
-	posed [][]mh.V3 // each skin as last drawn, for picking
+	posed [][]vec3.T // each skin as last drawn, for picking
 	// shownXF are the bone transforms of the body drawn (nil: the rest
 	// pose): the morph worker's, a frame or more behind the pose.
 	shownXF []mh.Affine
@@ -186,7 +188,7 @@ type viewer struct {
 	pose          mh.Pose
 	poseIdx       int // last preset applied
 	pendingPreset int // preset to apply once the joints are known, or -1
-	joints        []mh.V3
+	joints        []vec3.T
 	limits        mh.Limits // for joints
 	useLimits     bool
 	ground        float64
@@ -220,7 +222,7 @@ type viewer struct {
 	handleMesh   *fr.Mesh // the hands' and feet's handles
 
 	// The ragdoll (see ragdoll.go); rest is the rest body it is fitted to.
-	rest []mh.V3
+	rest []vec3.T
 	rag  *ragdollState
 	// jig swings the soft tissue (see jiggle.go).
 	jig         jiggleState
@@ -237,7 +239,7 @@ type viewer struct {
 	// restSkins holds every skin in the rest pose of the body shape,
 	// counted by restGen, for cutting guides; guideBodyKey is the shape
 	// and skin the editor last got.
-	restSkins    [][]mh.V3
+	restSkins    [][]vec3.T
 	restGen      int
 	guideBodyKey [2]int
 	// ragdollAt, if set, drops the ragdoll and simulates it this many
@@ -882,7 +884,7 @@ func (v *viewer) poseLine() string {
 		if l := v.limits; l != nil && l[v.selected].Kind != mh.NoLimit {
 			r, ok := v.pose[v.selected]
 			if !ok {
-				r = mh.Identity3()
+				r = mat33.Identity()
 			}
 			a, b, t := l[v.selected].Angles(r)
 			if l[v.selected].Kind == mh.Hinge {

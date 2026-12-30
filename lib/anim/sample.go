@@ -5,6 +5,8 @@ import (
 	"slices"
 
 	mh "github.com/ahmedtd/gogames/lib/makehuman"
+	"github.com/ahmedtd/vmath/mat33"
+	"github.com/ahmedtd/vmath/vec3"
 )
 
 // Clip is an animation bound to a skeleton and its limits: a curve for
@@ -257,23 +259,23 @@ func (c *Clip) Keyed(b int) bool {
 const deg = math.Pi / 180
 
 // Rotation is the root's orientation as a rotation.
-func (r Root) Rotation() mh.M3 {
-	h := mh.AxisAngle(mh.V3{0, 1, 0}, r.Heading*deg)
-	p := mh.AxisAngle(mh.V3{1, 0, 0}, r.Pitch*deg)
-	q := mh.AxisAngle(mh.V3{0, 0, 1}, -r.Roll*deg)
-	return h.Mul(p).Mul(q)
+func (r Root) Rotation() mat33.T {
+	h := mh.AxisAngle(vec3.T{0, 1, 0}, r.Heading*deg)
+	p := mh.AxisAngle(vec3.T{1, 0, 0}, r.Pitch*deg)
+	q := mh.AxisAngle(vec3.T{0, 0, 1}, -r.Roll*deg)
+	return mat33.MulMM(mat33.MulMM(h, p), q)
 }
 
 // Offset is the root's offset as a transform, to apply after the bone
 // transforms.
 func (r Root) Offset() mh.Affine {
-	return mh.Affine{R: mh.Identity3(), T: mh.V3(r.Pos)}
+	return mh.Affine{R: mat33.Identity(), T: vec3.T(r.Pos)}
 }
 
 // SetRotation sets the root's heading, pitch and roll from a rotation.
 // A rotation pitched straight up or down has its heading and roll
 // together; the heading takes it.
-func (r *Root) SetRotation(m mh.M3) {
+func (r *Root) SetRotation(m mat33.T) {
 	// m = Ry(h) Rx(p) Rz(-roll): its middle row is
 	// (cos p sin q, cos p cos q, -sin p) with q = -roll, and its third
 	// column's x and z are sin h cos p and cos h cos p.
@@ -292,7 +294,7 @@ func (r *Root) SetRotation(m mh.M3) {
 // KeyFrom is a key at frame for groups, read from pose and the body's
 // place (its offset; its orientation is the pose's root bone): joint
 // angles to a hundredth of a degree, a joint at rest left out.
-func KeyFrom(s *mh.Skeleton, lim mh.Limits, frame int, groups []string, pose mh.Pose, pos mh.V3) Key {
+func KeyFrom(s *mh.Skeleton, lim mh.Limits, frame int, groups []string, pose mh.Pose, pos vec3.T) Key {
 	k := Key{Frame: frame, Groups: slices.Clone(groups)}
 	sort := func() {
 		slices.SortFunc(k.Groups, func(a, b string) int { return slices.Index(Groups, a) - slices.Index(Groups, b) })

@@ -6,6 +6,7 @@ import (
 
 	"github.com/ahmedtd/gogames/lib/anim"
 	mh "github.com/ahmedtd/gogames/lib/makehuman"
+	"github.com/ahmedtd/vmath/vec3"
 )
 
 // key is a key for groups with joint angles (A, B, twist) by bone name.
@@ -248,7 +249,7 @@ func TestSolveStop(t *testing.T) {
 	}
 	pose, off := s.Pose(30)
 	want, root := anim.Bind(carry(10), m.skel, m.lim).Sample(30)
-	if off != mh.V3(root.Pos) {
+	if off != vec3.T(root.Pos) {
 		t.Errorf("offset %v, want %v", off, root.Pos)
 	}
 	for b, r := range want {

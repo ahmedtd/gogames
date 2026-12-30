@@ -5,6 +5,8 @@ import (
 	"math"
 
 	mh "github.com/ahmedtd/gogames/lib/makehuman"
+	"github.com/ahmedtd/vmath/mat33"
+	"github.com/ahmedtd/vmath/vec3"
 )
 
 // A lift position: joint angles in degrees (A, B, twist), the same on
@@ -39,7 +41,7 @@ type LiftPose struct {
 	Name string
 	Pose mh.Pose
 	// Offset moves the body after the bones: down, onto the floor.
-	Offset mh.V3
+	Offset vec3.T
 	Result Result
 }
 
@@ -114,10 +116,10 @@ func (m *Model) Calibrate() error {
 }
 
 // Solve is the bone transforms of pose, moved by offset after the bones.
-func (m *Model) Solve(pose mh.Pose, offset mh.V3) []mh.Affine {
+func (m *Model) Solve(pose mh.Pose, offset vec3.T) []mh.Affine {
 	g := m.skel.Solve(m.joints, pose)
-	if offset != (mh.V3{}) {
-		t := mh.Affine{R: mh.Identity3(), T: offset}
+	if offset != (vec3.T{}) {
+		t := mh.Affine{R: mat33.Identity(), T: offset}
 		for i := range g {
 			g[i] = g[i].Then(t)
 		}
@@ -131,42 +133,42 @@ func (m *Model) Solve(pose mh.Pose, offset mh.V3) []mh.Affine {
 // middle of its feet, then lowered until they meet the floor and moved
 // so that its feet are where they stand at rest. It returns the pose and
 // the offset to move it by.
-func (m *Model) Stand(pose mh.Pose, loads []Load) (mh.Pose, mh.V3) {
+func (m *Model) Stand(pose mh.Pose, loads []Load) (mh.Pose, vec3.T) {
 	root := m.Parts[0].Root
-	feetAt := func(g []mh.Affine) (low float64, mid mh.V3) {
+	feetAt := func(g []mh.Affine) (low float64, mid vec3.T) {
 		low = math.Inf(1)
 		n := 0
 		for _, f := range []int{m.FootL, m.FootR} {
 			for _, sp := range m.Soles[f] {
 				q := g[m.Parts[f].Root].Apply(sp)
 				low = min(low, q[1])
-				mid = mid.Add(q)
+				mid = vec3.AddVV(mid, q)
 				n++
 			}
 		}
-		return low, mid.Scale(1 / float64(n))
+		return low, vec3.MulVS(mid, 1/float64(n))
 	}
-	_, rest := feetAt(m.Solve(mh.Pose{}, mh.V3{}))
-	at := func(pitch float64) (mh.Pose, mh.V3, float64) {
+	_, rest := feetAt(m.Solve(mh.Pose{}, vec3.T{}))
+	at := func(pitch float64) (mh.Pose, vec3.T, float64) {
 		p := make(mh.Pose, len(pose))
 		for b, r := range pose {
 			p[b] = r
 		}
-		p[root] = mh.AxisAngle(mh.V3{1, 0, 0}, pitch*math.Pi/180)
+		p[root] = mh.AxisAngle(vec3.T{1, 0, 0}, pitch*math.Pi/180)
 		m.levelFeet(p)
-		g := m.Solve(p, mh.V3{})
+		g := m.Solve(p, vec3.T{})
 		low, mid := feetAt(g)
-		com := m.CenterOfMass(g).Scale(m.Mass)
+		com := vec3.MulVS(m.CenterOfMass(g), m.Mass)
 		mass := m.Mass
 		for _, l := range loads {
 			for _, h := range m.loadHands(l) {
 				share := l.Mass / float64(len(m.loadHands(l)))
-				com = com.Add(g[m.Parts[h].Root].Apply(m.Grips[h]).Scale(share))
+				com = vec3.AddVV(com, vec3.MulVS(g[m.Parts[h].Root].Apply(m.Grips[h]), share))
 				mass += share
 			}
 		}
-		com = com.Scale(1 / mass)
-		return p, mh.V3{rest[0] - mid[0], m.Ground - low, rest[2] - mid[2]}, com[2] - mid[2]
+		com = vec3.MulVS(com, 1/mass)
+		return p, vec3.T{rest[0] - mid[0], m.Ground - low, rest[2] - mid[2]}, com[2] - mid[2]
 	}
 	lo, hi := -50.0, 50.0
 	_, _, flo := at(lo)

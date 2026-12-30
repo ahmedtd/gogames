@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	mh "github.com/ahmedtd/gogames/lib/makehuman"
+	"github.com/ahmedtd/vmath/vec3"
 )
 
 var update = flag.Bool("update", false, "rewrite the example garments in data/garments")
@@ -315,16 +316,16 @@ func TestConformTubeTop(t *testing.T) {
 		}
 		posed := g.FitPosed(s.Rest, id)
 		for i := range rest {
-			if posed[i].Sub(rest[i]).Len() > 1e-12 {
-				t.Fatalf("identity pose moved vertex %d by %g", i, posed[i].Sub(rest[i]).Len())
+			if vec3.SubVV(posed[i], rest[i]).Norm() > 1e-12 {
+				t.Fatalf("identity pose moved vertex %d by %g", i, vec3.SubVV(posed[i], rest[i]).Norm())
 			}
 		}
 		for i, tri := range g.Tris {
 			st := s.Tris[g.TriSurf[i]]
 			a, b, c := s.Rest[st[0]], s.Rest[st[1]], s.Rest[st[2]]
-			n := b.Sub(a).Cross(c.Sub(a)).Normalize()
+			n := vec3.Normalize(vec3.CProd(vec3.SubVV(b, a), vec3.SubVV(c, a)))
 			for _, v := range tri {
-				if d := math.Abs(rest[v].Sub(a).Dot(n)); d > 1e-9 {
+				if d := math.Abs(vec3.IProd(vec3.SubVV(rest[v], a), n)); d > 1e-9 {
 					t.Fatalf("garment vertex %d is %g m off its surface triangle", v, d)
 				}
 			}

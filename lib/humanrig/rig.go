@@ -15,6 +15,8 @@ import (
 
 	"github.com/ahmedtd/gogames/lib/figure"
 	mh "github.com/ahmedtd/gogames/lib/makehuman"
+	"github.com/ahmedtd/vmath/mat33"
+	"github.com/ahmedtd/vmath/vec3"
 )
 
 // Body is the body a rig poses: its skeleton, the joints of its rest
@@ -22,7 +24,7 @@ import (
 // which Figure.Step puts on the floor).
 type Body struct {
 	Skeleton *mh.Skeleton
-	Joints   []mh.V3
+	Joints   []vec3.T
 	Ground   float64
 }
 
@@ -178,11 +180,11 @@ type Rig struct {
 		eyes       [2]int
 	}
 
-	pos              mh.V3 // on the floor (y 0)
+	pos              vec3.T // on the floor (y 0)
 	heading, turning float64
 	want             float64 // the heading it is turning to
-	vel              mh.V3
-	move, focus      mh.V3
+	vel              vec3.T
+	move, focus      vec3.T
 	hasMove          bool
 	hasFocus         bool
 
@@ -225,9 +227,9 @@ type Blend struct {
 
 // New is a rig for body b, standing at at (on the floor) facing heading
 // (radians to the left of +z), playing motions m.
-func New(b Body, m Motions, at mh.V3, heading float64) (*Rig, error) {
+func New(b Body, m Motions, at vec3.T, heading float64) (*Rig, error) {
 	r := &Rig{Tuning: DefaultTuning(), body: b, motions: m, heading: heading}
-	r.pos = mh.V3{at[0], 0, at[2]}
+	r.pos = vec3.T{at[0], 0, at[2]}
 	if err := r.check(); err != nil {
 		return nil, err
 	}
@@ -281,7 +283,7 @@ func (r *Rig) check() error {
 		if m == nil {
 			return fmt.Errorf("humanrig: no %s motion", name)
 		}
-		if !m.Loops || m.Travel.Len() == 0 {
+		if !m.Loops || m.Travel.Norm() == 0 {
 			return fmt.Errorf("humanrig: %s does not loop and travel", name)
 		}
 		return nil
@@ -317,13 +319,13 @@ func (r *Rig) SetMotion(name string, m *figure.Motion) error {
 }
 
 // MoveTo sets the point (on the floor) to walk to.
-func (r *Rig) MoveTo(p mh.V3) { r.move, r.hasMove = mh.V3{p[0], 0, p[2]}, true }
+func (r *Rig) MoveTo(p vec3.T) { r.move, r.hasMove = vec3.T{p[0], 0, p[2]}, true }
 
 // Stop drops the move target: the body slows to a stand where it is.
 func (r *Rig) Stop() { r.hasMove = false }
 
 // Focus sets the point to attend to.
-func (r *Rig) Focus(p mh.V3) { r.focus, r.hasFocus = p, true }
+func (r *Rig) Focus(p vec3.T) { r.focus, r.hasFocus = p, true }
 
 // Unfocus drops the focus: the body looks where its motions do.
 func (r *Rig) Unfocus() { r.hasFocus = false }
@@ -331,14 +333,14 @@ func (r *Rig) Unfocus() { r.hasFocus = false }
 // Place is where the body is: its frame (its feet on the floor, facing
 // +z) in the world, for Figure.Step.
 func (r *Rig) Place() mh.Affine {
-	return mh.Affine{R: mh.AxisAngle(mh.V3{0, 1, 0}, r.heading), T: r.pos}
+	return mh.Affine{R: mh.AxisAngle(vec3.T{0, 1, 0}, r.heading), T: r.pos}
 }
 
 // Position, Heading and Velocity are the body's place on the floor, the
 // way it faces (radians to the left of +z) and its velocity.
-func (r *Rig) Position() mh.V3  { return r.pos }
+func (r *Rig) Position() vec3.T { return r.pos }
 func (r *Rig) Heading() float64 { return r.heading }
-func (r *Rig) Velocity() mh.V3  { return r.vel }
+func (r *Rig) Velocity() vec3.T { return r.vel }
 
 // Moving reports whether the body is going to its target.
 func (r *Rig) Moving() bool { return r.going }
@@ -351,7 +353,7 @@ func (r *Rig) Attention() Attention { return r.att }
 // Step moves the body on dt seconds: it is the pose and the body's
 // offset in the model's frame (for Figure.Posed), and Place is where
 // that frame is now.
-func (r *Rig) Step(dt float64) (mh.Pose, mh.V3) {
+func (r *Rig) Step(dt float64) (mh.Pose, vec3.T) {
 	r.locomote(dt)
 	pose, off := r.motionPose(dt)
 	r.exertion(pose, dt)
@@ -362,7 +364,7 @@ func (r *Rig) Step(dt float64) (mh.Pose, mh.V3) {
 }
 
 // yawOf is the yaw of direction d (to the left of +z).
-func yawOf(d mh.V3) float64 { return math.Atan2(d[0], d[2]) }
+func yawOf(d vec3.T) float64 { return math.Atan2(d[0], d[2]) }
 
 // wrap is angle a in (-π, π].
 func wrap(a float64) float64 { return math.Remainder(a, 2*math.Pi) }
@@ -370,18 +372,18 @@ func wrap(a float64) float64 { return math.Remainder(a, 2*math.Pi) }
 func clamp(x, lo, hi float64) float64 { return min(max(x, lo), hi) }
 
 // along is the unit direction of yaw y on the floor.
-func along(y float64) mh.V3 { return mh.V3{math.Sin(y), 0, math.Cos(y)} }
+func along(y float64) vec3.T { return vec3.T{math.Sin(y), 0, math.Cos(y)} }
 
 // speed is gait g's speed in its motion (m/s).
 func (r *Rig) speed(g Gait) float64 {
 	m := r.motions.Gaits[g]
-	return m.Travel.Len() / m.Seconds()
+	return m.Travel.Norm() / m.Seconds()
 }
 
 // runSpeed is the run's speed in its motion (m/s).
 func (r *Rig) runSpeed() float64 {
 	m := r.motions.Run
-	return m.Travel.Len() / m.Seconds()
+	return m.Travel.Norm() / m.Seconds()
 }
 
 // SetPace sets the speed to go at (m/s): up to the run's ahead, and up
@@ -407,21 +409,21 @@ func (r *Rig) top(g Gait) float64 {
 // each reached as fast as the tuning lets.
 func (r *Rig) locomote(dt float64) {
 	tn := &r.Tuning
-	to := r.move.Sub(r.pos)
+	to := vec3.SubVV(r.move, r.pos)
 	to[1] = 0
-	dist := to.Len()
+	dist := to.Norm()
 	setOut := false
 	switch {
 	case !r.hasMove:
 		r.going = false
 	case !r.going && dist > tn.Start:
 		r.going = true
-		setOut = r.vel.Len() < 0.05
+		setOut = r.vel.Norm() < 0.05
 	case r.going && dist < tn.Arrive:
 		r.going = false
 	}
 	want := r.heading
-	var wantV mh.V3
+	var wantV vec3.T
 	if r.going {
 		toYaw := yawOf(to)
 		r.gait = r.chooseGait(toYaw)
@@ -442,9 +444,9 @@ func (r *Rig) locomote(dt float64) {
 		off := wrap(toYaw - dir)
 		dir += clamp(off, -20*deg, 20*deg)
 		s := min(r.top(r.gait), math.Sqrt(2*tn.Decel*max(dist-tn.Arrive/2, 0)))
-		wantV = along(dir).Scale(s * max(0, math.Cos(off)))
+		wantV = vec3.MulVS(along(dir), s*max(0, math.Cos(off)))
 	} else if r.hasFocus {
-		f := r.focus.Sub(r.pos)
+		f := vec3.SubVV(r.focus, r.pos)
 		e := wrap(yawOf(f) - r.heading)
 		if math.Abs(e) > tn.TurnToFocus {
 			r.turnFor = true
@@ -468,12 +470,12 @@ func (r *Rig) locomote(dt float64) {
 	r.turning += clamp(wantRate-r.turning, -tn.TurnAccel*dt, tn.TurnAccel*dt)
 	r.heading = wrap(r.heading + r.turning*dt)
 	// The velocity: momentum.
-	dv := wantV.Sub(r.vel)
-	if l, most := dv.Len(), tn.Accel*dt; l > most {
-		dv = dv.Scale(most / l)
+	dv := vec3.SubVV(wantV, r.vel)
+	if l, most := dv.Norm(), tn.Accel*dt; l > most {
+		dv = vec3.MulVS(dv, most/l)
 	}
-	r.vel = r.vel.Add(dv)
-	r.pos = r.pos.Add(r.vel.Scale(dt))
+	r.vel = vec3.AddVV(r.vel, dv)
+	r.pos = vec3.AddVV(r.pos, vec3.MulVS(r.vel, dt))
 }
 
 // chooseGait is the gait to go towards yaw toYaw by: the one that leaves
@@ -484,7 +486,7 @@ func (r *Rig) chooseGait(toYaw float64) Gait {
 	if !r.hasFocus {
 		return Walk
 	}
-	fy := yawOf(r.focus.Sub(r.pos))
+	fy := yawOf(vec3.SubVV(r.focus, r.pos))
 	cost := func(g Gait) float64 {
 		return math.Abs(wrap(fy-(toYaw-gaitDir[g])))/deg + tn.Bias[g]
 	}
@@ -504,7 +506,7 @@ func (r *Rig) chooseGait(toYaw float64) Gait {
 // motionPose mixes the motions for the body's velocity: the two gaits
 // either side of the way it goes (relative to the way it faces), in
 // step, each in place, then that with the idle by how fast it goes.
-func (r *Rig) motionPose(dt float64) (mh.Pose, mh.V3) {
+func (r *Rig) motionPose(dt float64) (mh.Pose, vec3.T) {
 	ms := &r.motions
 	r.idleT += dt
 	idle, idleOff := ms.Idle.At(r.idleT)
@@ -545,11 +547,11 @@ func (r *Rig) motionPose(dt float64) (mh.Pose, mh.V3) {
 	}
 	round := seconds(g0)*(1-u) + seconds(g1)*u
 	r.phase = math.Mod(r.phase+dt/round, 1)
-	inPlace := func(m *figure.Motion) (mh.Pose, mh.V3) {
+	inPlace := func(m *figure.Motion) (mh.Pose, vec3.T) {
 		p, off := m.At(r.phase * m.Seconds())
-		return p, off.Sub(m.Travel.Scale(r.phase))
+		return p, vec3.SubVV(off, vec3.MulVS(m.Travel, r.phase))
 	}
-	at := func(g Gait) (mh.Pose, mh.V3) {
+	at := func(g Gait) (mh.Pose, vec3.T) {
 		p, off := inPlace(ms.Gaits[g])
 		if g == Walk && run > 0 {
 			rp, rOff := inPlace(ms.Run)
@@ -575,36 +577,36 @@ func approach(x, aim, dt, tau, rate float64) float64 {
 }
 
 // toModel is world point p in the model's frame.
-func (r *Rig) toModel(p mh.V3) mh.V3 {
+func (r *Rig) toModel(p vec3.T) vec3.T {
 	pl := r.Place()
-	m := pl.R.Transpose().MulV(p.Sub(pl.T))
-	return m.Add(mh.V3{0, r.body.Ground, 0})
+	m := mat33.MulMV(mat33.Transpose(pl.R), vec3.SubVV(p, pl.T))
+	return vec3.AddVV(m, vec3.T{0, r.body.Ground, 0})
 }
 
 // attend turns the torso, the head and the eyes on top of pose towards
 // the focus, each tier from where it was.
-func (r *Rig) attend(pose mh.Pose, off mh.V3, dt float64) {
+func (r *Rig) attend(pose mh.Pose, off vec3.T, dt float64) {
 	tn := &r.Tuning
 	s, joints := r.body.Skeleton, r.body.Joints
 	solve := func() []mh.Affine {
 		g := s.Solve(joints, pose)
 		for i := range g {
-			g[i].T = g[i].T.Add(off)
+			g[i].T = vec3.AddVV(g[i].T, off)
 		}
 		return g
 	}
-	eyeAt := func(g []mh.Affine, i int) mh.V3 {
+	eyeAt := func(g []mh.Affine, i int) vec3.T {
 		b := r.bones.eyes[i]
 		return g[b].Apply(joints[s.Bones[b].HeadJoint])
 	}
 	g := solve()
 	var aim [3]float64 // torso, head yaw, head pitch
-	var focus mh.V3
+	var focus vec3.T
 	if r.hasFocus {
 		focus = r.toModel(r.focus)
-		mid := eyeAt(g, 0).Add(eyeAt(g, 1)).Scale(0.5)
-		d := focus.Sub(mid)
-		fwd := g[r.bones.head].R.MulV(mh.V3{0, 0, 1})
+		mid := vec3.MulVS(vec3.AddVV(eyeAt(g, 0), eyeAt(g, 1)), 0.5)
+		d := vec3.SubVV(focus, mid)
+		fwd := mat33.MulMV(g[r.bones.head].R, vec3.T{0, 0, 1})
 		e := wrap(yawOf(d) - yawOf(fwd))
 		// Right behind, keep turning the way the head is.
 		if math.Abs(e) > 0.8*math.Pi && e*r.att.HeadYaw < 0 {
@@ -620,7 +622,7 @@ func (r *Rig) attend(pose mh.Pose, off mh.V3, dt float64) {
 	a.HeadYaw = approach(a.HeadYaw, aim[1], dt, tn.HeadTime, tn.HeadRate)
 	a.HeadPitch = approach(a.HeadPitch, aim[2], dt, tn.HeadTime, tn.HeadRate)
 
-	up := mh.V3{0, 1, 0}
+	up := vec3.T{0, 1, 0}
 	for k, b := range r.bones.spine {
 		s.Rotate(joints, pose, b, up, a.Torso*r.bones.spineShare[k])
 	}
@@ -628,7 +630,7 @@ func (r *Rig) attend(pose mh.Pose, off mh.V3, dt float64) {
 	s.Rotate(joints, pose, r.bones.head, up, 0.6*a.HeadYaw)
 	// Up is about the head's left-to-right, the other way.
 	g = solve()
-	side := g[r.bones.neck].R.MulV(mh.V3{1, 0, 0})
+	side := mat33.MulMV(g[r.bones.neck].R, vec3.T{1, 0, 0})
 	s.Rotate(joints, pose, r.bones.neck, side, -0.4*a.HeadPitch)
 	s.Rotate(joints, pose, r.bones.head, side, -0.6*a.HeadPitch)
 
@@ -639,7 +641,7 @@ func (r *Rig) attend(pose mh.Pose, off mh.V3, dt float64) {
 	var eyePitch float64
 	if r.hasFocus {
 		for i := range 2 {
-			d := hr.Transpose().MulV(focus.Sub(eyeAt(g, i)))
+			d := mat33.MulMV(mat33.Transpose(hr), vec3.SubVV(focus, eyeAt(g, i)))
 			eyeYaw[i] = clamp(math.Atan2(d[0], d[2]), -tn.Eyes, tn.Eyes)
 			eyePitch += 0.5 * clamp(math.Atan2(d[1], math.Hypot(d[0], d[2])), -tn.EyesPitch, tn.EyesPitch)
 		}
@@ -648,7 +650,7 @@ func (r *Rig) attend(pose mh.Pose, off mh.V3, dt float64) {
 		a.EyeYaw[i] = approach(a.EyeYaw[i], eyeYaw[i], dt, tn.EyesTime, tn.EyesRate)
 	}
 	a.EyePitch = approach(a.EyePitch, eyePitch, dt, tn.EyesTime, tn.EyesRate)
-	hup, hside := hr.MulV(up), hr.MulV(mh.V3{1, 0, 0})
+	hup, hside := mat33.MulMV(hr, up), mat33.MulMV(hr, vec3.T{1, 0, 0})
 	for i, b := range r.bones.eyes {
 		s.Rotate(joints, pose, b, hup, a.EyeYaw[i])
 		s.Rotate(joints, pose, b, hside, -a.EyePitch)
@@ -657,9 +659,9 @@ func (r *Rig) attend(pose mh.Pose, off mh.V3, dt float64) {
 	if r.hasFocus {
 		g = solve()
 		for i := range 2 {
-			look := g[r.bones.eyes[i]].R.MulV(mh.V3{0, 0, 1})
-			d := focus.Sub(eyeAt(g, i)).Normalize()
-			a.Off = max(a.Off, math.Acos(clamp(look.Dot(d), -1, 1)))
+			look := mat33.MulMV(g[r.bones.eyes[i]].R, vec3.T{0, 0, 1})
+			d := vec3.Normalize(vec3.SubVV(focus, eyeAt(g, i)))
+			a.Off = max(a.Off, math.Acos(clamp(vec3.IProd(look, d), -1, 1)))
 		}
 	}
 }

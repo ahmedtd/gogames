@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"math"
 
-	mh "github.com/ahmedtd/gogames/lib/makehuman"
+	"github.com/ahmedtd/vmath/vec3"
 )
 
 // Lacing kinds.
@@ -136,8 +136,8 @@ type laceEnd struct {
 	ti   int
 	w    [3]float64
 	lift float64
-	pos  mh.V3
-	n    mh.V3
+	pos  vec3.T
+	n    vec3.T
 	hole float64 // the eyelet's hole radius, in meters
 }
 
@@ -193,20 +193,20 @@ func (b *dresser) restPose(d *Dressing) {
 
 // restAt is the rest-pose position and normal of the blend of garment
 // vertices v (weights w) and v2 (weights w2), as Place blends them.
-func (b *dresser) restAt(v [3]int32, w [3]float64, v2 [3]int32, w2 [3]float64) (mh.V3, mh.V3) {
-	var x, n mh.V3
+func (b *dresser) restAt(v [3]int32, w [3]float64, v2 [3]int32, w2 [3]float64) (vec3.T, vec3.T) {
+	var x, n vec3.T
 	acc := func(vs [3]int32, ws [3]float64) {
 		for k, vi := range vs {
 			if ws[k] != 0 {
-				x = x.Add(b.rest[vi].Scale(ws[k]))
-				n = n.Add(b.restN[vi].Scale(ws[k]))
+				x = vec3.AddVV(x, vec3.MulVS(b.rest[vi], ws[k]))
+				n = vec3.AddVV(n, vec3.MulVS(b.restN[vi], ws[k]))
 			}
 		}
 	}
 	acc(v, w)
 	acc(v2, w2)
-	if n.Len() > 0 {
-		n = n.Normalize()
+	if n.Norm() > 0 {
+		n = vec3.Normalize(n)
 	}
 	return x, n
 }
@@ -215,7 +215,7 @@ func (b *dresser) restAt(v [3]int32, w [3]float64, v2 [3]int32, w2 [3]float64) (
 // uc), to p.
 func (b *dresser) span(l Lacing, si int, a, c laceEnd, ua, uc [2]float64, p *DressPart) {
 	ta, tc := b.g.Tris[a.ti], b.g.Tris[c.ti]
-	length := a.pos.Sub(c.pos).Len()
+	length := vec3.SubVV(a.pos, c.pos).Norm()
 	n := max(2, int(math.Ceil(length/laceStep)))
 	// The cross-section's frame runs from a's heaviest vertex to c's.
 	heavy := func(t [3]int32, w [3]float64) int32 {
@@ -238,12 +238,12 @@ func (b *dresser) span(l Lacing, si int, a, c laceEnd, ua, uc [2]float64, p *Dre
 			continue
 		}
 		x, nrm := b.restAt(ta, scale3(a.w, 1-t), tc, scale3(c.w, t))
-		top := x.Add(nrm.Scale(base[i]))
+		top := vec3.AddVV(x, vec3.MulVS(nrm, base[i]))
 		ref, ok := b.under(lerp2(ua, uc, t))
 		if !ok {
 			continue
 		}
-		clear[i] = max(0, ref.Sub(top).Dot(nrm))
+		clear[i] = max(0, vec3.IProd(vec3.SubVV(ref, top), nrm))
 	}
 	lift := tautHull(clear)
 	// Rows: arc length, for UVs and the ends' taper.
@@ -321,18 +321,18 @@ func (b *dresser) span(l Lacing, si int, a, c laceEnd, ua, uc [2]float64, p *Dre
 
 // under is the rest-pose point a lacing must stay over at uv: the cloth's
 // top, or across a gap the skin plus laceGap.
-func (b *dresser) under(uv [2]float64) (mh.V3, bool) {
+func (b *dresser) under(uv [2]float64) (vec3.T, bool) {
 	if ti, w, ok := b.locate(uv); ok {
 		x, n := b.restAt(b.g.Tris[ti], w, [3]int32{}, [3]float64{})
-		return x.Add(n.Scale(b.thickness(ti) + layerGap)), true
+		return vec3.AddVV(x, vec3.MulVS(n, b.thickness(ti)+layerGap)), true
 	}
 	s := b.g.Surface
 	st, bc, ok := s.Locate(uv)
 	if !ok {
-		return mh.V3{}, false
+		return vec3.T{}, false
 	}
 	_, _, n := surfaceJacobian(s, int32(st))
-	return s.PointAt(s.Rest, st, bc).Add(n.Scale(laceGap)), true
+	return vec3.AddVV(s.PointAt(s.Rest, st, bc), vec3.MulVS(n, laceGap)), true
 }
 
 // tautHull is the upper concave hull of heights h at evenly spaced

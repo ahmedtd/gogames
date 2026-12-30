@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	mh "github.com/ahmedtd/gogames/lib/makehuman"
+	"github.com/ahmedtd/vmath/vec3"
 )
 
 // seamTop is the tube top in two materials, leather on the left of the
@@ -34,26 +34,26 @@ func seamTop(s *Surface) *Pattern {
 }
 
 // base is a point's place on the garment before its lift.
-func base(q Point, verts []mh.V3) mh.V3 {
-	var x mh.V3
+func base(q Point, verts []vec3.T) vec3.T {
+	var x vec3.T
 	for k, v := range q.V {
-		x = x.Add(verts[v].Scale(q.W[k]))
+		x = vec3.AddVV(x, vec3.MulVS(verts[v], q.W[k]))
 	}
 	return x
 }
 
-func segDist3(a, b, p mh.V3) float64 {
-	d := b.Sub(a)
+func segDist3(a, b, p vec3.T) float64 {
+	d := vec3.SubVV(b, a)
 	t := 0.0
-	if l2 := d.Dot(d); l2 > 0 {
-		t = min(max(p.Sub(a).Dot(d)/l2, 0), 1)
+	if l2 := vec3.IProd(d, d); l2 > 0 {
+		t = min(max(vec3.IProd(vec3.SubVV(p, a), d)/l2, 0), 1)
 	}
-	return p.Sub(a.Add(d.Scale(t))).Len()
+	return vec3.SubVV(p, vec3.AddVV(a, vec3.MulVS(d, t))).Norm()
 }
 
 // nearestEdge is p's distance from the closest of edges, and whether
 // that edge joins two faces (faces counts them).
-func nearestEdge(p mh.V3, verts []mh.V3, edges map[[2]int32]bool, faces map[[2]int32]int) (float64, bool) {
+func nearestEdge(p vec3.T, verts []vec3.T, edges map[[2]int32]bool, faces map[[2]int32]int) (float64, bool) {
 	best, seam := math.Inf(1), false
 	for e := range edges {
 		if d := segDist3(verts[e[0]], verts[e[1]], p); d < best {
@@ -102,7 +102,7 @@ func TestDressSeam(t *testing.T) {
 		byKind[p.Kind] = append(byKind[p.Kind], p)
 		// Every point lands at its lift from the garment.
 		for j, x := range p.Place(verts, normals) {
-			if got := x.Sub(base(p.Points[j], verts)).Len(); math.Abs(got-math.Abs(p.Points[j].Lift)) > 1e-9 {
+			if got := vec3.SubVV(x, base(p.Points[j], verts)).Norm(); math.Abs(got-math.Abs(p.Points[j].Lift)) > 1e-9 {
 				t.Fatalf("%s point %d is %v from the garment, want %v", p.Kind, j, got, p.Points[j].Lift)
 			}
 		}
@@ -329,7 +329,7 @@ func TestDressDecorations(t *testing.T) {
 			}
 			x := mp.Place(vs, d.Normals(vs))
 			for k := range decorSegments / 2 {
-				d := x[k].Sub(x[k+decorSegments/2]).Len()
+				d := vec3.SubVV(x[k], x[k+decorSegments/2]).Norm()
 				if want := 2 * spec.Profile[0][0] * size; math.Abs(d-want) > 1e-9 {
 					t.Fatalf("%s squashed %v: width %v across, want %v", kind, squash, d, want)
 				}
@@ -342,7 +342,7 @@ func TestDressDecorations(t *testing.T) {
 		for k, q := range mp.Points {
 			h = max(h, q.Lift)
 			if q.Off == [2]float64{} {
-				if l := x[k].Sub(base(q, verts)).Len(); math.Abs(l-q.Lift) > 1e-9 {
+				if l := vec3.SubVV(x[k], base(q, verts)).Norm(); math.Abs(l-q.Lift) > 1e-9 {
 					t.Errorf("%s: centre %v out, lifted %v", kind, l, q.Lift)
 				}
 			}
@@ -385,10 +385,10 @@ func TestRelaxStitchedHem(t *testing.T) {
 		x0, x := g.Fit(skin), g.FitRelaxed(skin, r)
 		var l0, l float64
 		for e := range hem {
-			if r.Offsets[e[0]].Len() == 0 || r.Offsets[e[1]].Len() == 0 {
+			if r.Offsets[e[0]].Norm() == 0 || r.Offsets[e[1]].Norm() == 0 {
 				continue
 			}
-			a, b := x0[e[0]].Sub(x0[e[1]]).Len(), x[e[0]].Sub(x[e[1]]).Len()
+			a, b := vec3.SubVV(x0[e[0]], x0[e[1]]).Norm(), vec3.SubVV(x[e[0]], x[e[1]]).Norm()
 			worst = max(worst, b/a)
 			l0, l = l0+a, l+b
 		}

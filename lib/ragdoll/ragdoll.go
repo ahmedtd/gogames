@@ -92,7 +92,7 @@ type Ragdoll struct {
 // New fits a ragdoll to a body: verts are its rest-pose skin (at least
 // the base mesh's body vertices), joints its rest joint positions and
 // lim the joint limits for them.
-func New(s *mh.Skeleton, verts []mh.V3, joints []mh.V3, lim mh.Limits, o Options) (*Ragdoll, error) {
+func New(s *mh.Skeleton, verts []vec3.T, joints []vec3.T, lim mh.Limits, o Options) (*Ragdoll, error) {
 	if o.Mass == 0 {
 		o.Mass = 65
 	}
@@ -162,7 +162,7 @@ func New(s *mh.Skeleton, verts []mh.V3, joints []mh.V3, lim mh.Limits, o Options
 			return 0
 		})
 		p := r.partOf[best.Bone]
-		skin[p] = append(skin[p], vec3.T(verts[v]))
+		skin[p] = append(skin[p], verts[v])
 	}
 
 	for i := range r.Parts {
@@ -173,7 +173,7 @@ func New(s *mh.Skeleton, verts []mh.V3, joints []mh.V3, lim mh.Limits, o Options
 		// part's share.
 		var from *vec3.T
 		if limb[i] {
-			h := vec3.T(joints[s.Bones[r.Parts[i].Root].HeadJoint])
+			h := joints[s.Bones[r.Parts[i].Root].HeadJoint]
 			from = &h
 		}
 		c := fitCapsule(skin[i], from, o.RadiusQuantile)
@@ -194,7 +194,7 @@ func New(s *mh.Skeleton, verts []mh.V3, joints []mh.V3, lim mh.Limits, o Options
 		if p.Parent < 0 {
 			continue
 		}
-		pivot := vec3.T(joints[s.Bones[p.Root].HeadJoint])
+		pivot := joints[s.Bones[p.Root].HeadJoint]
 		parent := r.Parts[p.Parent].Body
 		p.Joint = &physics.Joint{
 			Parent:       parent,
@@ -264,7 +264,7 @@ func fitCapsule(pts []vec3.T, from *vec3.T, radiusQuantile float64) physics.Caps
 type rigLimit struct{ l mh.Limit }
 
 func (r rigLimit) Clamp(q quat.T) quat.T {
-	c := quat.FromMat33(mat33.T(r.l.Clamp(mh.M3(quat.Mat33(q)))))
+	c := quat.FromMat33(r.l.Clamp(quat.Mat33(q)))
 	if quat.Dot(c, q) < 0 {
 		c = quat.T{-c[0], -c[1], -c[2], -c[3]}
 	}
@@ -288,8 +288,8 @@ func (r *Ragdoll) Spawn(w *physics.World, g []mh.Affine) {
 	for i := range r.Parts {
 		p := &r.Parts[i]
 		root := g[p.Root]
-		p.Body.Rot = quat.FromMat33(mat33.T(root.R))
-		p.Body.Pos = vec3.T(root.Apply(mh.V3(p.center)))
+		p.Body.Rot = quat.FromMat33(root.R)
+		p.Body.Pos = root.Apply(p.center)
 		p.Body.Vel, p.Body.AngVel = vec3.T{}, vec3.T{}
 		w.AddBody(p.Body)
 	}
@@ -313,8 +313,8 @@ func (r *Ragdoll) Spawn(w *physics.World, g []mh.Affine) {
 }
 
 func invert(a mh.Affine) mh.Affine {
-	rt := a.R.Transpose()
-	return mh.Affine{R: rt, T: rt.MulV(a.T).Scale(-1)}
+	rt := mat33.Transpose(a.R)
+	return mh.Affine{R: rt, T: vec3.MulVS(mat33.MulMV(rt, a.T), -1)}
 }
 
 // Transforms are the bone transforms of the simulated pose, for
@@ -323,8 +323,8 @@ func invert(a mh.Affine) mh.Affine {
 func (r *Ragdoll) Transforms() []mh.Affine {
 	parts := make([]mh.Affine, len(r.Parts))
 	for i, p := range r.Parts {
-		rot := mh.M3(quat.Mat33(p.Body.Rot))
-		parts[i] = mh.Affine{R: rot, T: mh.V3(p.Body.Pos).Sub(rot.MulV(mh.V3(p.center)))}
+		rot := quat.Mat33(p.Body.Rot)
+		parts[i] = mh.Affine{R: rot, T: vec3.SubVV(p.Body.Pos, mat33.MulMV(rot, p.center))}
 	}
 	g := make([]mh.Affine, len(r.skel.Bones))
 	for b := range g {
@@ -355,8 +355,8 @@ func (r *Ragdoll) Capsules(g []mh.Affine) []physics.Capsule {
 		root := g[p.Root]
 		c := p.Body.Capsule
 		out[i] = physics.Capsule{
-			P0:     vec3.T(root.Apply(mh.V3(vec3.AddVV(p.center, c.P0)))),
-			P1:     vec3.T(root.Apply(mh.V3(vec3.AddVV(p.center, c.P1)))),
+			P0:     root.Apply(vec3.AddVV(p.center, c.P0)),
+			P1:     root.Apply(vec3.AddVV(p.center, c.P1)),
 			Radius: c.Radius,
 		}
 	}

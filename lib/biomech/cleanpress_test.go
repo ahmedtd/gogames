@@ -8,6 +8,7 @@ import (
 
 	"github.com/ahmedtd/gogames/lib/anim"
 	mh "github.com/ahmedtd/gogames/lib/makehuman"
+	"github.com/ahmedtd/vmath/vec3"
 )
 
 // cleanKeys are the stock clean and press's keys: angles in degrees by
@@ -69,11 +70,11 @@ var cleanKeys = []struct {
 // standSpread is the pose of joints (as specPose's) stood on the floor
 // balanced holding loads (Stand), its hips spread (upperleg01's B) so the
 // left foot is where it is at rest, as the stance of a motion stays.
-func standSpread(t *testing.T, m *Model, joints map[string][3]float64, load []Load) (mh.Pose, mh.V3) {
+func standSpread(t *testing.T, m *Model, joints map[string][3]float64, load []Load) (mh.Pose, vec3.T) {
 	t.Helper()
 	footX := func(g []mh.Affine) float64 { return g[m.Parts[m.FootL].Root].Apply(soleMiddle(m.Soles[m.FootL]))[0] }
-	restX := footX(m.Solve(mh.Pose{}, mh.V3{}))
-	at := func(spread float64) (mh.Pose, mh.V3) {
+	restX := footX(m.Solve(mh.Pose{}, vec3.T{}))
+	at := func(spread float64) (mh.Pose, vec3.T) {
 		j := maps.Clone(joints)
 		h := j["upperleg01"]
 		h[1] = spread

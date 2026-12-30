@@ -370,7 +370,7 @@ In the viewer (phase 2):
 #### Design
 
 
-- `Fit(skin []V3)` takes the fitted rest-pose skin vertices and places each
+- `Fit(skin []vec3.T)` takes the fitted rest-pose skin vertices and places each
   garment vertex as the blend of its embedding's surface vertices, plus its
   stored offset in the local frame of the surface (normal, tangent,
   bitangent from the embedding triangle).

@@ -4,7 +4,7 @@ import (
 	"math"
 	"testing"
 
-	mh "github.com/ahmedtd/gogames/lib/makehuman"
+	"github.com/ahmedtd/vmath/vec3"
 )
 
 // slide runs rig r for secs, calling each before every step, and is how
@@ -12,7 +12,7 @@ import (
 // a leg fell short of its held foot.
 func slide(r *Rig, secs float64, each func(t float64)) (slid, short float64) {
 	s, joints := r.body.Skeleton, r.body.Joints
-	var last [2]mh.V3
+	var last [2]vec3.T
 	var was [2]bool
 	for k := range int(math.Round(secs / dt)) {
 		if each != nil {
@@ -22,14 +22,14 @@ func slide(r *Rig, secs float64, each func(t float64)) (slid, short float64) {
 		g := s.Solve(joints, pose)
 		planted, _ := r.plantedFeet()
 		for i, f := range r.feet {
-			b := r.toWorld(g[f.ball].Apply(joints[s.Bones[f.ball].HeadJoint]).Add(off))
+			b := r.toWorld(vec3.AddVV(g[f.ball].Apply(joints[s.Bones[f.ball].HeadJoint]), off))
 			b[1] = 0
 			on := planted[i] && f.step < 0
 			if on && was[i] {
-				slid += b.Sub(last[i]).Len()
+				slid += vec3.SubVV(b, last[i]).Norm()
 			}
 			if on && f.planted {
-				short = max(short, b.Sub(f.hold).Len())
+				short = max(short, vec3.SubVV(b, f.hold).Norm())
 			}
 			last[i], was[i] = b, on
 		}
@@ -44,14 +44,14 @@ func TestFeetStay(t *testing.T) {
 	for _, c := range []struct {
 		name       string
 		secs, most float64 // the most the feet may slide, all told (m)
-		move       *mh.V3
-		focus      mh.V3
+		move       *vec3.T
+		focus      vec3.T
 	}{
-		{"walk", 4, 0.08, &mh.V3{0, 0, 4}, mh.V3{0, 1.5, 10}},
-		{"walk-turn", 5, 0.08, &mh.V3{3, 0, 1}, mh.V3{6, 1.5, 2}},
-		{"strafe", 4, 0.04, &mh.V3{2, 0, 0}, mh.V3{0, 1.5, 5}},
-		{"start-stop", 5, 0.06, &mh.V3{0, 0, 1}, mh.V3{0, 1.5, 10}},
-		{"turn-spot", 3, 0.08, nil, mh.V3{0, 1.5, -3}},
+		{"walk", 4, 0.08, &vec3.T{0, 0, 4}, vec3.T{0, 1.5, 10}},
+		{"walk-turn", 5, 0.08, &vec3.T{3, 0, 1}, vec3.T{6, 1.5, 2}},
+		{"strafe", 4, 0.04, &vec3.T{2, 0, 0}, vec3.T{0, 1.5, 5}},
+		{"start-stop", 5, 0.06, &vec3.T{0, 0, 1}, vec3.T{0, 1.5, 10}},
+		{"turn-spot", 3, 0.08, nil, vec3.T{0, 1.5, -3}},
 	} {
 		var slid [2]float64
 		for k, lock := range []bool{false, true} {
@@ -104,7 +104,7 @@ func countSteps(t *testing.T, r *Rig, secs float64, each func(t float64)) []int 
 // them, facing the focus.
 func TestTurnSteps(t *testing.T) {
 	r := testRig(t, 0)
-	r.Focus(mh.V3{0, 1.5, -3})
+	r.Focus(vec3.T{0, 1.5, -3})
 	steps := countSteps(t, r, 3, nil)
 	t.Logf("steps %v, heading %.0f°", steps, degOf(r.Heading()))
 	if len(steps) < 2 || len(steps) > 4 {
@@ -120,7 +120,7 @@ func TestTurnSteps(t *testing.T) {
 	}
 	tn := r.Tuning
 	for i, f := range r.Feet() {
-		if !f.Planted || f.Stepping || f.Off.Len() > tn.StepAfter*tn.StepDist || math.Abs(f.Yaw) > tn.StepAfter*tn.StepTurn {
+		if !f.Planted || f.Stepping || f.Off.Norm() > tn.StepAfter*tn.StepDist || math.Abs(f.Yaw) > tn.StepAfter*tn.StepTurn {
 			t.Errorf("foot %d ends %+v, want planted near where the idle puts it", i, f)
 		}
 	}
@@ -132,7 +132,7 @@ func TestFollowSteps(t *testing.T) {
 	r := testRig(t, 0)
 	const rate = 45 * deg
 	steps := countSteps(t, r, 2*math.Pi/rate, func(tt float64) {
-		r.Focus(mh.V3{3 * math.Sin(rate*tt), 1.5, 3 * math.Cos(rate*tt)})
+		r.Focus(vec3.T{3 * math.Sin(rate*tt), 1.5, 3 * math.Cos(rate*tt)})
 	})
 	t.Logf("%d steps following the focus round", len(steps))
 	if len(steps) < 4 || len(steps) > 10 {

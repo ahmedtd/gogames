@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/ahmedtd/vmath/vec3"
 )
 
 // Front opening of lacedTop: a gap of 2*gapHalf in UV across the front
@@ -179,7 +181,7 @@ func TestDressRibbon(t *testing.T) {
 	// Rows of two; narrow at the eyelets, full width between.
 	widest, narrowest := 0.0, math.Inf(1)
 	for i := 0; i+1 < len(x); i += 2 {
-		w := x[i].Sub(x[i+1]).Len()
+		w := vec3.SubVV(x[i], x[i+1]).Norm()
 		widest, narrowest = max(widest, w), min(narrowest, w)
 	}
 	if math.Abs(widest-0.01) > 0.001 {

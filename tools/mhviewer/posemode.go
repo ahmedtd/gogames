@@ -12,6 +12,7 @@ import (
 
 	"github.com/ahmedtd/gogames/lib/imui"
 	mh "github.com/ahmedtd/gogames/lib/makehuman"
+	"github.com/ahmedtd/vmath/mat33"
 )
 
 // skeletonState is the tree's state: each shown bone's shown children,
@@ -130,7 +131,7 @@ func (v *viewer) boneAngles(ui *imui.Context) {
 	} else {
 		r, ok := v.pose[b]
 		if !ok {
-			r = mh.Identity3()
+			r = mat33.Identity()
 		}
 		a, bb, tw := l.Angles(r)
 		deg := func(x float64) float64 { return x * 180 / math.Pi }

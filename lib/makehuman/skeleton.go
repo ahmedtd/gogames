@@ -7,6 +7,9 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+
+	"github.com/ahmedtd/vmath/mat33"
+	"github.com/ahmedtd/vmath/vec3"
 )
 
 // Bone is one bone of the default skeleton.
@@ -157,14 +160,14 @@ func (s *Skeleton) Bone(name string) int {
 }
 
 // JointPositions locates every joint on the given (morphed, unposed) vertices.
-func (s *Skeleton) JointPositions(verts []V3) []V3 {
-	out := make([]V3, len(s.Joints))
+func (s *Skeleton) JointPositions(verts []vec3.T) []vec3.T {
+	out := make([]vec3.T, len(s.Joints))
 	for i, j := range s.Joints {
-		var c V3
+		var c vec3.T
 		for _, v := range j.Verts {
-			c = c.Add(verts[v])
+			c = vec3.AddVV(c, verts[v])
 		}
-		out[i] = c.Scale(1 / float64(len(j.Verts)))
+		out[i] = vec3.MulVS(c, 1/float64(len(j.Verts)))
 	}
 	return out
 }
@@ -172,11 +175,11 @@ func (s *Skeleton) JointPositions(verts []V3) []V3 {
 // Pose holds per-bone rotations, each about the bone's head and expressed in
 // the rest-pose (world) axes. Bones not in the map are not rotated relative
 // to their parent.
-type Pose map[int]M3
+type Pose map[int]mat33.T
 
 // Solve returns each bone's world transform from the rest pose, given the
 // joint positions of the morphed rest mesh.
-func (s *Skeleton) Solve(joints []V3, pose Pose) []Affine {
+func (s *Skeleton) Solve(joints []vec3.T, pose Pose) []Affine {
 	g := make([]Affine, len(s.Bones))
 	for i, b := range s.Bones {
 		local := IdentityAffine()
@@ -194,14 +197,14 @@ func (s *Skeleton) Solve(joints []V3, pose Pose) []Affine {
 
 // SkinVertex returns rest vertex v (at position p) posed by the bone
 // transforms.
-func (s *Skeleton) SkinVertex(v int, p V3, g []Affine) V3 {
+func (s *Skeleton) SkinVertex(v int, p vec3.T, g []Affine) vec3.T {
 	ws := s.Weights[v]
 	if len(ws) == 0 {
 		return p
 	}
-	var out V3
+	var out vec3.T
 	for _, w := range ws {
-		out = out.Add(g[w.Bone].Apply(p).Scale(w.Weight))
+		out = vec3.AddVV(out, vec3.MulVS(g[w.Bone].Apply(p), w.Weight))
 	}
 	return out
 }
@@ -218,21 +221,21 @@ func (s *Skeleton) Descendants(root int) []bool {
 // Skin applies linear blend skinning to verts[:n] with the bone transforms.
 // It returns the posed positions and, per vertex, the blended linear part
 // (the Jacobian of the posed position with respect to the rest position).
-func (s *Skeleton) Skin(verts []V3, n int, g []Affine, out []V3, lin []M3) {
+func (s *Skeleton) Skin(verts []vec3.T, n int, g []Affine, out []vec3.T, lin []mat33.T) {
 	for v := 0; v < n; v++ {
 		ws := s.Weights[v]
 		if len(ws) == 0 {
 			out[v] = verts[v]
 			if lin != nil {
-				lin[v] = Identity3()
+				lin[v] = mat33.Identity()
 			}
 			continue
 		}
-		var p V3
-		var m M3
+		var p vec3.T
+		var m mat33.T
 		for _, w := range ws {
 			t := g[w.Bone]
-			p = p.Add(t.Apply(verts[v]).Scale(w.Weight))
+			p = vec3.AddVV(p, vec3.MulVS(t.Apply(verts[v]), w.Weight))
 			for k := range m {
 				m[k] += t.R[k] * w.Weight
 			}

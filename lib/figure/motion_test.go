@@ -6,10 +6,11 @@ import (
 	"github.com/ahmedtd/gogames/lib/anim"
 	"github.com/ahmedtd/gogames/lib/biomech"
 	mh "github.com/ahmedtd/gogames/lib/makehuman"
+	"github.com/ahmedtd/vmath/vec3"
 )
 
 // mechanism is the base body's model, without a renderer.
-func mechanism(t *testing.T) (*biomech.Model, *mh.Skeleton, []mh.V3) {
+func mechanism(t *testing.T) (*biomech.Model, *mh.Skeleton, []vec3.T) {
 	t.Helper()
 	a := testAssets(t)
 	m := a.Model
@@ -38,19 +39,19 @@ func swing(loops bool) *anim.Animation {
 }
 
 // heads are the bones' heads in a pose at a place.
-func heads(s *mh.Skeleton, joints []mh.V3, pose mh.Pose, place mh.V3) []mh.V3 {
+func heads(s *mh.Skeleton, joints []vec3.T, pose mh.Pose, place vec3.T) []vec3.T {
 	g := s.Solve(joints, pose)
-	out := make([]mh.V3, len(g))
+	out := make([]vec3.T, len(g))
 	for i, b := range s.Bones {
-		out[i] = g[i].Apply(joints[b.HeadJoint]).Add(place)
+		out[i] = vec3.AddVV(g[i].Apply(joints[b.HeadJoint]), place)
 	}
 	return out
 }
 
-func farthest(a, b []mh.V3) float64 {
+func farthest(a, b []vec3.T) float64 {
 	d := 0.0
 	for i := range a {
-		d = max(d, a[i].Sub(b[i]).Len())
+		d = max(d, vec3.SubVV(a[i], b[i]).Norm())
 	}
 	return d
 }
@@ -164,7 +165,7 @@ func TestMotion(t *testing.T) {
 	tr.Travel = [3]float64{0, 0, 0.5}
 	walker := bake(t, bm, s, tr)
 	_, p0 := walker.At(0)
-	if _, p1 := walker.At(walker.Seconds()); p1.Sub(p0).Sub(mh.V3{0, 0, 0.5}).Len() > 1e-9 {
+	if _, p1 := walker.At(walker.Seconds()); vec3.SubVV(vec3.SubVV(p1, p0), vec3.T{0, 0, 0.5}).Norm() > 1e-9 {
 		t.Errorf("a round on, the place %v from %v", p1, p0)
 	}
 	var w Player
@@ -172,12 +173,12 @@ func TestMotion(t *testing.T) {
 	w.Step(walker.Seconds())
 	_, before := w.Pose()
 	w.Play(walker, 0.3)
-	if _, after := w.Pose(); after.Sub(before).Len() > 1e-9 {
+	if _, after := w.Pose(); vec3.SubVV(after, before).Norm() > 1e-9 {
 		t.Errorf("played again, the place jumps from %v to %v", before, after)
 	}
 	w.Step(0.5)
 	_, now := w.Pose()
-	if _, want := walker.At(0.5); now.Sub(want.Add(mh.V3{0, 0, 0.5})).Len() > 1e-9 || w.Place() != (mh.V3{0, 0, 0.5}) {
+	if _, want := walker.At(0.5); vec3.SubVV(now, vec3.AddVV(want, vec3.T{0, 0, 0.5})).Norm() > 1e-9 || w.Place() != (vec3.T{0, 0, 0.5}) {
 		t.Errorf("the second round at %v, want %v on from the first's", now, want)
 	}
 }
@@ -191,7 +192,7 @@ func bake(t *testing.T, bm *biomech.Model, s *mh.Skeleton, a *anim.Animation) *M
 	return mo
 }
 
-func headsAt(s *mh.Skeleton, joints []mh.V3, m *Motion, t float64) []mh.V3 {
+func headsAt(s *mh.Skeleton, joints []vec3.T, m *Motion, t float64) []vec3.T {
 	pose, place := m.At(t)
 	return heads(s, joints, pose, place)
 }
