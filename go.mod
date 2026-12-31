@@ -11,7 +11,6 @@ require (
 	github.com/google/go-cmp v0.6.0
 	github.com/google/subcommands v1.2.0
 	github.com/hajimehoshi/ebiten/v2 v2.8.5
-	go.starlark.net v0.0.0-20230112144946-fae38c8a6d89
 	golang.org/x/image v0.20.0
 	golang.org/x/sync v0.16.0
 	google.golang.org/protobuf v1.25.0
