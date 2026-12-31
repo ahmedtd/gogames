@@ -45,6 +45,7 @@ import (
 
 	"github.com/ahmedtd/gogames/lib/anim"
 	"github.com/ahmedtd/gogames/lib/biomech"
+	"github.com/ahmedtd/gogames/lib/datadir"
 	"github.com/ahmedtd/gogames/lib/figure"
 	fr "github.com/ahmedtd/gogames/lib/figurerender"
 	"github.com/ahmedtd/gogames/lib/hairstyle"
@@ -60,10 +61,10 @@ import (
 
 func main() {
 	var o options
-	flag.StringVar(&o.data, "data", "", "MakeHuman data directory (default: the repo's third_party/makehuman/data)")
-	flag.StringVar(&o.garments, "garments", "", "the garments directory (default: the repo's data/garments)")
-	flag.StringVar(&o.anims, "anims", "", "the animations directory (default: the repo's data/animations)")
-	flag.StringVar(&o.hairstyles, "hairstyles", "", "the hairstyles directory (default: the repo's data/hairstyles)")
+	dataDir := datadir.Flag(nil)
+	flag.StringVar(&o.garments, "garments", "", "the garments directory (default: <data-dir>/garments)")
+	flag.StringVar(&o.anims, "anims", "", "the animations directory (default: <data-dir>/animations)")
+	flag.StringVar(&o.hairstyles, "hairstyles", "", "the hairstyles directory (default: <data-dir>/hairstyles)")
 	flag.BoolVar(&o.noSolve, "nosolve", false, "play the keys' interpolation where no bake fits, without solving")
 	flag.StringVar(&o.render, "render", "auto", "auto (ray traced where the GPU has ray queries), ray, or raster")
 	flag.StringVar(&o.capture, "capture", "", "render one frame offscreen to this PNG and exit")
@@ -80,6 +81,7 @@ func main() {
 	flag.IntVar(&o.width, "width", 1280, "window or capture width")
 	flag.IntVar(&o.height, "height", 800, "window or capture height")
 	flag.Parse()
+	o.data = *dataDir
 	if err := run(o); err != nil {
 		log.Fatal(err)
 	}
@@ -157,11 +159,7 @@ func run(o options) error {
 		name string
 	}{{&o.garments, "garments"}, {&o.anims, "animations"}, {&o.hairstyles, "hairstyles"}} {
 		if *d.dir == "" {
-			dir, err := dataDir(d.name)
-			if err != nil {
-				return err
-			}
-			*d.dir = dir
+			*d.dir = filepath.Join(o.data, d.name)
 		}
 	}
 	switch o.render {
@@ -170,7 +168,7 @@ func run(o options) error {
 		return fmt.Errorf("-render %q: want auto, ray or raster", o.render)
 	}
 	start := time.Now()
-	a, err := figure.LoadAssets(o.data, figure.AssetOptions{})
+	a, err := figure.LoadAssets(mh.DataDir(o.data), figure.AssetOptions{})
 	if err != nil {
 		return err
 	}
@@ -229,25 +227,6 @@ func entry(list string, i, n int) ([]float64, bool) {
 		out[k] = v
 	}
 	return out, true
-}
-
-// dataDir finds data/name from the working directory up.
-func dataDir(name string) (string, error) {
-	dir, err := os.Getwd()
-	if err != nil {
-		return "", err
-	}
-	for {
-		p := filepath.Join(dir, "data", name)
-		if st, err := os.Stat(p); err == nil && st.IsDir() {
-			return p, nil
-		}
-		up := filepath.Dir(dir)
-		if up == dir {
-			return "", fmt.Errorf("no data/%s above the working directory (pass its flag)", name)
-		}
-		dir = up
-	}
 }
 
 type game struct {

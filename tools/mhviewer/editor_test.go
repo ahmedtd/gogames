@@ -583,7 +583,7 @@ func TestDecorKinds(t *testing.T) {
 
 func TestStatusLinesFit(t *testing.T) {
 	e := testEditor(t)
-	ui, err := newUI()
+	ui, err := newUI("../../data")
 	if err != nil {
 		t.Fatal(err)
 	}

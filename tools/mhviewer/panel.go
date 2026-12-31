@@ -6,7 +6,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/ahmedtd/gogames/embeddedassets/departuremonofont"
+	"github.com/ahmedtd/gogames/lib/assets/departuremonofont"
 	"github.com/ahmedtd/gogames/lib/figure"
 	"github.com/ahmedtd/gogames/lib/imui"
 	mh "github.com/ahmedtd/gogames/lib/makehuman"
@@ -25,13 +25,14 @@ const (
 	valueChars = 7
 )
 
-var uiFont = sync.OnceValues(func() (*opentype.Font, error) {
-	return opentype.Parse(departuremonofont.DepartureMonoOTF)
-})
-
-// newUI makes the viewer's UI context.
-func newUI() (*imui.Context, error) {
-	f, err := uiFont()
+// newUI makes the viewer's UI context, with the font from the data
+// directory dataDir.
+func newUI(dataDir string) (*imui.Context, error) {
+	otf, err := departuremonofont.LoadOTF(dataDir)
+	if err != nil {
+		return nil, err
+	}
+	f, err := opentype.Parse(otf)
 	if err != nil {
 		return nil, err
 	}

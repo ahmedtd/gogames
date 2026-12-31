@@ -1,8 +1,8 @@
-# MakeHuman assets (third_party/makehuman) are large; store them with Git LFS.
-third_party/makehuman/data/**/*.target filter=lfs diff=lfs merge=lfs -text
-third_party/makehuman/data/**/*.obj filter=lfs diff=lfs merge=lfs -text
-third_party/makehuman/data/**/*.mhw filter=lfs diff=lfs merge=lfs -text
-third_party/makehuman/data/**/*.png filter=lfs diff=lfs merge=lfs -text
+# MakeHuman assets (data/third_party/makehuman) are large; store them with Git LFS.
+data/third_party/makehuman/data/**/*.target filter=lfs diff=lfs merge=lfs -text
+data/third_party/makehuman/data/**/*.obj filter=lfs diff=lfs merge=lfs -text
+data/third_party/makehuman/data/**/*.mhw filter=lfs diff=lfs merge=lfs -text
+data/third_party/makehuman/data/**/*.png filter=lfs diff=lfs merge=lfs -text
 
 # Garment files are binary (safetensors).
 *.garment binary

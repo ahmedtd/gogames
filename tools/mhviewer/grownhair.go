@@ -25,7 +25,7 @@ import (
 // never changed in place: the workers read it; an edit makes a new one),
 // and what the morpher grew of it.
 type grownState struct {
-	// dir holds the checked-in styles (defaultHairstyleDir), names their
+	// dir holds the checked-in styles (hairstyleSubdir), names their
 	// names (files less .json).
 	dir   string
 	names []string
@@ -49,9 +49,8 @@ type grownState struct {
 	wornHidden     []bool
 }
 
-// defaultHairstyleDir holds the checked-in styles, from the repository's
-// root, as the other data directories are found.
-const defaultHairstyleDir = "data/hairstyles"
+// hairstyleSubdir, in the data directory, holds the checked-in styles.
+const hairstyleSubdir = "hairstyles"
 
 // listGrown finds the styles in dir.
 func (g *grownState) listGrown(dir string) error {
@@ -67,7 +66,7 @@ func (g *grownState) listGrown(dir string) error {
 	return nil
 }
 
-// loadGrown wears the style at path, or named so in data/hairstyles.
+// loadGrown wears the style at path, or named so in the data directory's hairstyles.
 func (v *viewer) loadGrown(name string) error {
 	path := name
 	if !strings.ContainsAny(name, "/.") {

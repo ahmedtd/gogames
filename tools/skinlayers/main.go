@@ -36,6 +36,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/ahmedtd/gogames/lib/datadir"
 	"github.com/ahmedtd/gogames/lib/makehuman"
 	"github.com/ahmedtd/gogames/lib/skin"
 )
@@ -49,24 +50,18 @@ var (
 func main() {
 	home, _ := os.UserHomeDir()
 	skinsDir := flag.String("skins", filepath.Join(home, "project/makehuman-assets/extracted/skins"), "directory of MakeHuman system skins")
-	dataDir := flag.String("data", "", "MakeHuman data directory (default: found above the working directory)")
-	out := flag.String("out", "", "output directory (default: <data>/skinlayers)")
+	root := datadir.Flag(nil)
+	out := flag.String("out", "", "output directory (default: the MakeHuman data's skinlayers, in <data-dir>/third_party/makehuman/data)")
 	size := flag.Int("size", 1024, "output map size")
 	lutN := flag.Int("lut", 96, "inversion LUT resolution")
 	sigma := flag.Float64("sigma", 16, "detail high-pass Gaussian sigma, in output texels")
 	flag.Parse()
 
-	if *dataDir == "" {
-		d, err := makehuman.FindDataDir()
-		if err != nil {
-			log.Fatal(err)
-		}
-		*dataDir = d
-	}
+	dataDir := makehuman.DataDir(*root)
 	if *out == "" {
-		*out = filepath.Join(*dataDir, "skinlayers")
+		*out = filepath.Join(dataDir, "skinlayers")
 	}
-	base, err := makehuman.LoadBase(*dataDir)
+	base, err := makehuman.LoadBase(dataDir)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -484,4 +479,3 @@ func writePNG(path string, img image.Image) error {
 	}
 	return f.Close()
 }
-

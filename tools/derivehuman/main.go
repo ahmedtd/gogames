@@ -26,6 +26,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/ahmedtd/gogames/lib/datadir"
 	mh "github.com/ahmedtd/gogames/lib/makehuman"
 )
 
@@ -35,17 +36,17 @@ func usage() {
 }
 
 type common struct {
-	photos, mhdata, out, subjects string
-	res, workers                  int
-	refine                        int
-	smooth                        float64
-	exclude                       string
+	photos, dataDir, out, subjects string
+	res, workers                   int
+	refine                         int
+	smooth                         float64
+	exclude                        string
 }
 
 func (c *common) register(fs *flag.FlagSet) {
 	home, _ := os.UserHomeDir()
 	fs.StringVar(&c.photos, "photos", filepath.Join(home, "project", "female-a-t-poses"), "directory of photo set folders")
-	fs.StringVar(&c.mhdata, "mhdata", "", "MakeHuman data directory (default: the repo's third_party/makehuman/data)")
+	fs.StringVar(&c.dataDir, "data-dir", datadir.Default, "the asset data directory (the repository's data/)")
 	fs.StringVar(&c.out, "out", "", "output directory (required)")
 	fs.StringVar(&c.subjects, "subjects", "", "comma-separated subjects to process (default all)")
 	fs.IntVar(&c.res, "res", 480, "working image height in pixels")
@@ -139,16 +140,10 @@ func listSubjects(dir, filter string) ([]Subject, error) {
 }
 
 func loadModel(c *common) (*mh.Model, error) {
-	if c.mhdata == "" {
-		d, err := mh.FindDataDir()
-		if err != nil {
-			return nil, err
-		}
-		c.mhdata = d
-	}
-	m, err := mh.Load(c.mhdata)
+	mhdata := mh.DataDir(c.dataDir)
+	m, err := mh.Load(mhdata)
 	if err != nil {
-		return nil, fmt.Errorf("loading MakeHuman data from %s: %w", c.mhdata, err)
+		return nil, fmt.Errorf("loading MakeHuman data from %s: %w", mhdata, err)
 	}
 	return m, nil
 }

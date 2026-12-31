@@ -31,8 +31,8 @@ their file headers.
 
 ## Assets
 
-- `third_party/makehuman/data/eyebrows/<name>/` and
-  `third_party/makehuman/data/eyelashes/<name>/` hold the `.obj`,
+- `data/third_party/makehuman/data/eyebrows/<name>/` and
+  `data/third_party/makehuman/data/eyelashes/<name>/` hold the `.obj`,
   `.mhclo`, `.mhmat` and texture, in MakeHuman's layout.
 - `.obj` and `.png` are in Git LFS, as the other MakeHuman assets are.
 

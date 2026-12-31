@@ -12,9 +12,10 @@ import (
 	"os"
 	"time"
 
-	"github.com/ahmedtd/gogames/embeddedassets/fantasyui"
-	"github.com/ahmedtd/gogames/embeddedassets/kenneyrtsmedievalspritesheet"
-	"github.com/ahmedtd/gogames/embeddedassets/simplespacespritesheet"
+	"github.com/ahmedtd/gogames/lib/assets/fantasyui"
+	"github.com/ahmedtd/gogames/lib/assets/kenneyrtsmedievalspritesheet"
+	"github.com/ahmedtd/gogames/lib/assets/simplespacespritesheet"
+	"github.com/ahmedtd/gogames/lib/datadir"
 	"github.com/ahmedtd/gogames/lib/viewport2"
 	"github.com/ahmedtd/vmath/aabox2"
 	"github.com/ahmedtd/vmath/mat22"
@@ -44,6 +45,7 @@ func main() {
 
 type GameCommand struct {
 	seedString string
+	dataDir    *string
 }
 
 var _ subcommands.Command = (*GameCommand)(nil)
@@ -62,6 +64,7 @@ func (*GameCommand) Usage() string {
 
 func (c *GameCommand) SetFlags(f *flag.FlagSet) {
 	f.StringVar(&c.seedString, "seed", "abcdef", "Seed for world generation")
+	c.dataDir = datadir.Flag(f)
 }
 
 func (c *GameCommand) Execute(ctx context.Context, f *flag.FlagSet, _ ...interface{}) subcommands.ExitStatus {
@@ -73,15 +76,15 @@ func (c *GameCommand) Execute(ctx context.Context, f *flag.FlagSet, _ ...interfa
 }
 
 func (c *GameCommand) do(ctx context.Context) error {
-	if err := kenneyrtsmedievalspritesheet.Load(); err != nil {
+	if err := kenneyrtsmedievalspritesheet.Load(*c.dataDir); err != nil {
 		return fmt.Errorf("while loading kenneyrtsmedievalspritesheet: %w", err)
 	}
 
-	if err := simplespacespritesheet.Load(); err != nil {
+	if err := simplespacespritesheet.Load(*c.dataDir); err != nil {
 		return fmt.Errorf("while loading simplespacespritesheet: %w", err)
 	}
 
-	if err := fantasyui.Load(); err != nil {
+	if err := fantasyui.Load(*c.dataDir); err != nil {
 		return fmt.Errorf("while loading fantasyui: %w", err)
 	}
 

@@ -4,7 +4,8 @@ import (
 	"math/rand/v2"
 	"testing"
 
-	"github.com/ahmedtd/gogames/embeddedassets/kenneycastlekit"
+	"github.com/ahmedtd/gogames/lib/assets/kenneycastlekit"
+	"github.com/ahmedtd/gogames/lib/datadir"
 	"github.com/ahmedtd/gogames/lib/graphics/renderable3"
 	"github.com/ahmedtd/vmath/fmat44"
 	"github.com/ahmedtd/vmath/fvec2"
@@ -13,6 +14,16 @@ import (
 
 	"github.com/ahmedtd/vmath/fmath"
 )
+
+// testDataDir finds the repository's data directory.
+func testDataDir(tb testing.TB) string {
+	tb.Helper()
+	dir, err := datadir.Find()
+	if err != nil {
+		tb.Fatal(err)
+	}
+	return dir
+}
 
 func approxEqual(a, b float32) bool {
 	return fmath.Abs(a-b) < 1e-4
@@ -107,7 +118,7 @@ func TestMeshInstanceTransformedTriangle(t *testing.T) {
 // MeshInstance.RayContact finds the same nearest hit as testing every
 // triangle of the ballista directly.
 func TestMeshInstanceMatchesBruteForce(t *testing.T) {
-	mesh, err := kenneycastlekit.LoadSiegeBallista(true)
+	mesh, err := kenneycastlekit.LoadSiegeBallista(testDataDir(t), true)
 	if err != nil {
 		t.Fatalf("while loading ballista: %v", err)
 	}

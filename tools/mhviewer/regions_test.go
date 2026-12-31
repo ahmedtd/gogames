@@ -98,7 +98,7 @@ func TestMaterialRegions(t *testing.T) {
 // garment (unconformed), editing it.
 func garmentViewer(t *testing.T, eds ...*editor) *viewer {
 	t.Helper()
-	ui, err := newUI()
+	ui, err := newUI("../../data")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -10,8 +10,9 @@
 // and the body's left at +X. The base mesh is not grounded: shift by the
 // lowest vertex to stand it on y = 0.
 //
-// The assets are vendored in third_party/makehuman/data (Git LFS);
-// FindDataDir locates them. LoadModifiers reads MakeHuman's slider set, and
+// The assets are vendored in data/third_party/makehuman/data (Git LFS):
+// DataDir names it within the repository's data directory, and
+// FindDataDir locates it for tests. LoadModifiers reads MakeHuman's slider set, and
 // Modifiers.Targets turns slider values into target weights for Model.Morph.
 // LoadProxy reads separate meshes fitted to the body, such as the eyes
 // (EyesPath), and Proxy.Fit places them on a morphed body.

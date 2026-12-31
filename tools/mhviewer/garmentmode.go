@@ -60,8 +60,8 @@ var garmentTools = []struct {
 	{toolSlit, "L"}, {toolDecor, "D"}, {toolLace, "J"}, {toolGuide, "G"}, {toolPaint, "P"},
 }
 
-// defaultGarmentDir is where Load... and New start.
-const defaultGarmentDir = "data/garments"
+// garmentSubdir, in the data directory, is where Load... and New start.
+const garmentSubdir = "garments"
 
 // syncGarments keeps viewer.gar as long as the wardrobe's garments.
 func (v *viewer) syncGarments() {
@@ -358,12 +358,12 @@ func (v *viewer) garmentTree(ui *imui.Context) {
 }
 
 // garmentDir is where Load... and New start: the first loaded garment's
-// folder, or data/garments.
+// folder, or the data directory's garments.
 func (v *viewer) garmentDir() string {
 	if len(v.wear.paths) > 0 {
 		return filepath.Dir(v.wear.paths[0])
 	}
-	return defaultGarmentDir
+	return filepath.Join(v.root, garmentSubdir)
 }
 
 // fileBrowser lists a folder's subfolders and garments to load.

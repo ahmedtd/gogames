@@ -2,17 +2,19 @@ package main
 
 import (
 	"context"
-	"embed"
+	_ "embed"
 	"encoding/binary"
 	"errors"
+	"flag"
 	"fmt"
-	"io/fs"
 	"log"
 	"log/slog"
 	"math"
 	"os"
+	"path/filepath"
 	"unsafe"
 
+	"github.com/ahmedtd/gogames/lib/datadir"
 	"github.com/ahmedtd/gogames/lib/wgpuuniform"
 	"github.com/ahmedtd/vmath/faffinetransform3"
 	"github.com/ahmedtd/vmath/fmat33"
@@ -28,11 +30,12 @@ import (
 var (
 	//go:embed shader.wgsl
 	shaderWGSL string
-	//go:embed models
-	modelsFS embed.FS
+
+	dataDir = datadir.Flag(nil)
 )
 
 func main() {
+	flag.Parse()
 	if err := run(); err != nil {
 		log.Fatalf("FAIL: %v", err)
 	}
@@ -334,11 +337,7 @@ func uploadSceneComponents(device *wgpu.Device, queue *wgpu.Queue, scene *RawSce
 }
 
 func loadScene(device *wgpu.Device, queue *wgpu.Queue) (*SceneComponents, error) {
-	models, err := fs.Sub(modelsFS, "models")
-	if err != nil {
-		return nil, err
-	}
-	scene, err := loadRawScene(models)
+	scene, err := loadRawScene(os.DirFS(filepath.Join(*dataDir, "wgputest", "models")))
 	if err != nil {
 		return nil, fmt.Errorf("load models: %w", err)
 	}

@@ -4,7 +4,8 @@ import (
 	"math/rand/v2"
 	"testing"
 
-	"github.com/ahmedtd/gogames/embeddedassets/kenneycastlekit"
+	"github.com/ahmedtd/gogames/lib/assets/kenneycastlekit"
+	"github.com/ahmedtd/gogames/lib/datadir"
 	"github.com/ahmedtd/vmath/fvec4"
 )
 
@@ -14,7 +15,11 @@ import (
 // random points near the leaf, and some at its triangles' vertices and edge
 // midpoints, where the inside/outside tests are on a knife edge.
 func TestLeafTrisMatchesTriangle(t *testing.T) {
-	mesh, err := kenneycastlekit.LoadSiegeBallista(true)
+	dataDir, err := datadir.Find()
+	if err != nil {
+		t.Fatal(err)
+	}
+	mesh, err := kenneycastlekit.LoadSiegeBallista(dataDir, true)
 	if err != nil {
 		t.Fatalf("while loading ballista: %v", err)
 	}

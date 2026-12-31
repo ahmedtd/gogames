@@ -10,7 +10,8 @@ import (
 	"log"
 	"os"
 
-	"github.com/ahmedtd/gogames/embeddedassets/departuremonofont"
+	"github.com/ahmedtd/gogames/lib/assets/departuremonofont"
+	"github.com/ahmedtd/gogames/lib/datadir"
 	"github.com/ahmedtd/gogames/lib/resource/spritesheet"
 	"github.com/ahmedtd/gogames/lib/viewport2"
 	"github.com/ahmedtd/vmath/mat22"
@@ -36,6 +37,7 @@ func main() {
 
 type ViewCommand struct {
 	spriteSheetPath string
+	dataDir         *string
 
 	uiFaceSource *text.GoTextFaceSource
 	uiNormalFace *text.GoTextFace
@@ -62,6 +64,7 @@ func (*ViewCommand) Usage() string {
 
 func (c *ViewCommand) SetFlags(f *flag.FlagSet) {
 	f.StringVar(&c.spriteSheetPath, "sprite-sheet", "", "Path to a sprite sheet textproto")
+	c.dataDir = datadir.Flag(f)
 }
 
 func (c *ViewCommand) Execute(ctx context.Context, f *flag.FlagSet, _ ...interface{}) subcommands.ExitStatus {
@@ -79,7 +82,11 @@ func (c *ViewCommand) do(ctx context.Context) error {
 	}
 	c.sheet = newSheet
 
-	c.uiFaceSource, err = text.NewGoTextFaceSource(bytes.NewReader(departuremonofont.DepartureMonoOTF))
+	fontOTF, err := departuremonofont.LoadOTF(*c.dataDir)
+	if err != nil {
+		return err
+	}
+	c.uiFaceSource, err = text.NewGoTextFaceSource(bytes.NewReader(fontOTF))
 	if err != nil {
 		return fmt.Errorf("while loading Departure Mono font: %w", err)
 	}

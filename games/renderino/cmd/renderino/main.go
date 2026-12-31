@@ -22,11 +22,12 @@ import (
 	"runtime/pprof"
 	"time"
 
-	"github.com/ahmedtd/gogames/embeddedassets/departuremonofont"
-	"github.com/ahmedtd/gogames/embeddedassets/kenneycastlekit"
-	"github.com/ahmedtd/gogames/embeddedassets/kenneyprototypekit"
 	"github.com/ahmedtd/gogames/games/renderino/internal/meshbvh"
 	"github.com/ahmedtd/gogames/games/renderino/internal/scenebvh"
+	"github.com/ahmedtd/gogames/lib/assets/departuremonofont"
+	"github.com/ahmedtd/gogames/lib/assets/kenneycastlekit"
+	"github.com/ahmedtd/gogames/lib/assets/kenneyprototypekit"
+	"github.com/ahmedtd/gogames/lib/datadir"
 	"github.com/ahmedtd/gogames/lib/graphics/pinholecamera"
 	"github.com/ahmedtd/vmath/fmat33"
 	"github.com/ahmedtd/vmath/fmat44"
@@ -68,6 +69,7 @@ func main() {
 
 type RunCommand struct {
 	numRenderThreads int
+	dataDir          *string
 }
 
 var _ subcommands.Command = (*RunCommand)(nil)
@@ -86,6 +88,7 @@ func (c *RunCommand) Usage() string {
 
 func (c *RunCommand) SetFlags(f *flag.FlagSet) {
 	f.IntVar(&c.numRenderThreads, "num-render-threads", 0, "How many render threads should be used?")
+	c.dataDir = datadir.Flag(f)
 }
 
 func (c *RunCommand) Execute(ctx context.Context, f *flag.FlagSet, args ...any) subcommands.ExitStatus {
@@ -102,7 +105,7 @@ func (c *RunCommand) executeError(ctx context.Context, f *flag.FlagSet, args ...
 		log.Println(http.ListenAndServe("localhost:8080", nil))
 	}()
 
-	renderer, err := NewRenderer(c.numRenderThreads)
+	renderer, err := NewRenderer(*c.dataDir, c.numRenderThreads)
 	if err != nil {
 		return fmt.Errorf("while creating renderer: %w", err)
 	}
@@ -193,13 +196,17 @@ type RenderTile struct {
 
 var _ ebiten.Game = &Renderer{}
 
-func NewRenderer(numRenderThreads int) (*Renderer, error) {
-	r, err := newHeadlessRenderer(numRenderThreads)
+func NewRenderer(dataDir string, numRenderThreads int) (*Renderer, error) {
+	r, err := newHeadlessRenderer(dataDir, numRenderThreads)
 	if err != nil {
 		return nil, err
 	}
 
-	uiFaceSource, err := text.NewGoTextFaceSource(bytes.NewReader(departuremonofont.DepartureMonoOTF))
+	fontOTF, err := departuremonofont.LoadOTF(dataDir)
+	if err != nil {
+		return nil, err
+	}
+	uiFaceSource, err := text.NewGoTextFaceSource(bytes.NewReader(fontOTF))
 	if err != nil {
 		return nil, fmt.Errorf("while loading Departure Mono font: %w", err)
 	}
@@ -215,10 +222,11 @@ func NewRenderer(numRenderThreads int) (*Renderer, error) {
 	return r, nil
 }
 
-// newHeadlessRenderer builds a Renderer with its scene and initial world
-// state, but without anything that needs a running ebiten game (UI fonts,
-// cursor position), so that benchmarks can render frames off-screen.
-func newHeadlessRenderer(numRenderThreads int) (*Renderer, error) {
+// newHeadlessRenderer builds a Renderer with its scene (loaded from the data
+// directory dataDir) and initial world state, but without anything that
+// needs a running ebiten game (UI fonts, cursor position), so that
+// benchmarks can render frames off-screen.
+func newHeadlessRenderer(dataDir string, numRenderThreads int) (*Renderer, error) {
 	camera := &pinholecamera.PinholeCamera{
 		Center:          fvec3.T{-10, 0, 10},
 		ApertureToWorld: fmat33.Identity(),
@@ -228,7 +236,7 @@ func newHeadlessRenderer(numRenderThreads int) (*Renderer, error) {
 	renderGroup := &errgroup.Group{}
 	renderGroup.SetLimit(numRenderThreads)
 
-	ballistaMesh, err := kenneycastlekit.LoadSiegeBallista(true)
+	ballistaMesh, err := kenneycastlekit.LoadSiegeBallista(dataDir, true)
 	if err != nil {
 		return nil, fmt.Errorf("while loading ballista mesh: %w", err)
 	}
@@ -246,13 +254,13 @@ func newHeadlessRenderer(numRenderThreads int) (*Renderer, error) {
 		ballistas = append(ballistas, NewMeshInstance(ballistaModel, modelToWorld))
 	}
 
-	floorMesh, err := kenneyprototypekit.Load("floor-square")
+	floorMesh, err := kenneyprototypekit.Load(dataDir, "floor-square")
 	if err != nil {
 		return nil, fmt.Errorf("while loading floor mesh: %w", err)
 	}
 	floorModel := NewMeshModel(floorMesh)
 
-	dogMesh, err := kenneyprototypekit.Load("animal-dog")
+	dogMesh, err := kenneyprototypekit.Load(dataDir, "animal-dog")
 	if err != nil {
 		return nil, fmt.Errorf("while loading animal-dog mesh: %w", err)
 	}

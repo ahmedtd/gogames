@@ -10,7 +10,7 @@ import (
 	"github.com/ahmedtd/vmath/vec3"
 )
 
-// testDataDir finds the vendored assets (third_party/makehuman/data), or
+// testDataDir finds the vendored assets (data/third_party/makehuman/data), or
 // MAKEHUMAN_DATA if set. It skips when the data is missing or is an
 // unfetched Git LFS pointer.
 func testDataDir(t *testing.T) string {

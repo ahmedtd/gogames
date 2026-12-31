@@ -1,7 +1,7 @@
 // Command mhviewer shows the MakeHuman body and lets you drag every
 // modifier slider to see what it does.
 //
-//	go run ./tools/mhviewer [-data third_party/makehuman/data]
+//	go run ./tools/mhviewer [--data-dir data]
 //
 // Controls: left-drag in the view orbits, right-drag moves the camera up
 // and down, the wheel zooms. In the panel, drag a slider to set it,
@@ -9,7 +9,7 @@
 // every slider, F and M load the female and male presets, 1 / 3 / 7 show
 // the front, side and back, Space toggles turntable rotation, E toggles
 // the eyes, K cycles the skin (the base skin, or a replacement skin from
-// third_party/makehuman/data/proxymeshes), B shows the bones, P cycles
+// data/third_party/makehuman/data/proxymeshes), B shows the bones, P cycles
 // the preset poses and O returns to the rest pose. With the bones shown,
 // drag a bone to pose it (see bones.go). G drops the body as a ragdoll
 // from its pose; drag a part to pull it (see ragdoll.go). The breasts and
@@ -28,7 +28,7 @@
 // when it is present.
 //
 // The skin is coloured by lib/skin's spectral model from the layer maps in
-// third_party/makehuman/data/skinlayers: gender, age and ethnicity come
+// data/third_party/makehuman/data/skinlayers: gender, age and ethnicity come
 // from the macro sliders, and the Skin tab adjusts pigments from there.
 package main
 
@@ -41,12 +41,14 @@ import (
 	"log"
 	"math"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/ahmedtd/gogames/lib/biomech"
 	"github.com/ahmedtd/gogames/lib/clothing"
+	"github.com/ahmedtd/gogames/lib/datadir"
 	"github.com/ahmedtd/gogames/lib/figure"
 	fr "github.com/ahmedtd/gogames/lib/figurerender"
 	"github.com/ahmedtd/gogames/lib/imui"
@@ -63,13 +65,13 @@ import (
 )
 
 func main() {
-	dataDir := flag.String("data", "", "MakeHuman data directory (default: the repo's third_party/makehuman/data)")
+	dataDir := datadir.Flag(nil)
 	width := flag.Int("width", 1400, "window width")
 	height := flag.Int("height", 900, "window height")
 	var o options
 	flag.StringVar(&o.set, "set", "", "initial modifier values, as id=value,id=value (ids as in the slider JSON, e.g. macrodetails/Age)")
 	flag.StringVar(&o.mode, "mode", "", "initial panel mode: bodyparams, pose, view, garment, animate or hair")
-	flag.StringVar(&o.hairstyle, "hairstyle", "", "a hairstyle (docs/hairstyles.md): a name in data/hairstyles, such as long, or a file")
+	flag.StringVar(&o.hairstyle, "hairstyle", "", "a hairstyle (docs/hairstyles.md): a name in <data-dir>/hairstyles, such as long, or a file")
 	flag.StringVar(&o.eyebrows, "eyebrows", "", "eyebrows to wear: a name in MakeHuman's data/eyebrows")
 	flag.StringVar(&o.eyelashes, "eyelashes", "", "eyelashes to wear: a name in MakeHuman's data/eyelashes")
 	flag.StringVar(&o.hairColor, "haircolor", "", "the eyebrows' and eyelashes' colour: black, dark brown, brown, red, blonde or grey, or eumelanin,pheomelanin")
@@ -109,6 +111,9 @@ func femalePreset() mh.Values { return mh.Values{"macrodetails/Gender": 0} }
 func malePreset() mh.Values   { return mh.Values{"macrodetails/Gender": 1} }
 
 type viewer struct {
+	// root is the data directory (datadir), holding the animations,
+	// garments and hairstyles and the MakeHuman assets.
+	root     string
 	model    *mh.Model
 	mods     *mh.Modifiers
 	morph    *morpher
@@ -262,14 +267,9 @@ type options struct {
 	frame                                           float64
 }
 
-func run(dataDir string, width, height int, o options) error {
-	if dataDir == "" {
-		d, err := mh.FindDataDir()
-		if err != nil {
-			return fmt.Errorf("%w (pass -data)", err)
-		}
-		dataDir = d
-	}
+// run runs the viewer on the assets in the data directory root.
+func run(root string, width, height int, o options) error {
+	dataDir := mh.DataDir(root)
 	model, err := mh.Load(dataDir)
 	if err != nil {
 		return fmt.Errorf("loading MakeHuman data from %s: %w (are the Git LFS files fetched?)", dataDir, err)
@@ -346,6 +346,7 @@ func run(dataDir string, width, height int, o options) error {
 		}
 	}
 	v := &viewer{
+		root:     root,
 		model:    model,
 		mods:     mods,
 		eyes:     eyes,
@@ -380,7 +381,7 @@ func run(dataDir string, width, height int, o options) error {
 		v.baseline = malePreset()
 	}
 	v.vals = copyValues(v.baseline)
-	if v.ui, err = newUI(); err != nil {
+	if v.ui, err = newUI(root); err != nil {
 		return err
 	}
 	v.panel.bodyTop = v.bodyTop
@@ -401,7 +402,7 @@ func run(dataDir string, width, height int, o options) error {
 	if err := v.hair.parseHair(o.eyebrows, o.eyelashes, o.hairColor); err != nil {
 		return err
 	}
-	if err := v.hair.grown.listGrown(defaultHairstyleDir); err != nil {
+	if err := v.hair.grown.listGrown(filepath.Join(v.root, hairstyleSubdir)); err != nil {
 		return err
 	}
 	if o.hairstyle != "" {
@@ -491,7 +492,7 @@ func run(dataDir string, width, height int, o options) error {
 				return err
 			}
 		default:
-			v.newGarment(defaultGarmentDir)
+			v.newGarment(filepath.Join(v.root, garmentSubdir))
 		}
 		if v.con.ed == nil {
 			return fmt.Errorf("-edit %q: couldn't open it", o.edit)

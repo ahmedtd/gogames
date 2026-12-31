@@ -14,7 +14,7 @@ func poseViewer(t *testing.T) *viewer {
 	t.Helper()
 	femaleSurface(t)
 	m := edModel
-	ui, err := newUI()
+	ui, err := newUI("../../data")
 	if err != nil {
 		t.Fatal(err)
 	}

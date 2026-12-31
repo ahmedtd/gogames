@@ -35,10 +35,11 @@ import (
 )
 
 const (
-	defaultAnimDir = "data/animations"
-	newAnimFrames  = 60
-	maxAnimFrames  = 1800
-	animUndo       = 200
+	// animSubdir holds the stock animations, in the data directory.
+	animSubdir    = "animations"
+	newAnimFrames = 60
+	maxAnimFrames = 1800
+	animUndo      = 200
 )
 
 // animState is the Animate mode's state.
@@ -108,7 +109,7 @@ func (v *viewer) openAnimate() {
 		a.speed, a.loop, a.drag = 1, true, -1
 	}
 	if a.dir == "" {
-		a.dir = defaultAnimDir
+		a.dir = filepath.Join(v.root, animSubdir)
 	}
 	if a.doc == nil && a.load != "" {
 		frame := a.frame

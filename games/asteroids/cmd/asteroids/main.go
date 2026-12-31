@@ -9,7 +9,8 @@ import (
 	"math/rand/v2"
 	"time"
 
-	"github.com/ahmedtd/gogames/embeddedassets/simplespacespritesheet"
+	"github.com/ahmedtd/gogames/lib/assets/simplespacespritesheet"
+	"github.com/ahmedtd/gogames/lib/datadir"
 	"github.com/ahmedtd/vmath/mat22"
 	"github.com/ahmedtd/vmath/mat33"
 	"github.com/ahmedtd/vmath/vec2"
@@ -19,15 +20,16 @@ import (
 )
 
 func main() {
+	dataDir := datadir.Flag(nil)
 	flag.Parse()
 
-	if err := do(); err != nil {
+	if err := do(*dataDir); err != nil {
 		log.Fatalf("Error: %v", err)
 	}
 }
 
-func do() error {
-	if err := simplespacespritesheet.Load(); err != nil {
+func do(dataDir string) error {
+	if err := simplespacespritesheet.Load(dataDir); err != nil {
 		return fmt.Errorf("while loading simplespacespritesheet: %w", err)
 	}
 

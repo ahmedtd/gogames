@@ -5,9 +5,11 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"path/filepath"
 
 	"github.com/ahmedtd/gogames/games/sandgrid/renderer"
 	"github.com/ahmedtd/gogames/games/sandgrid/world"
+	"github.com/ahmedtd/gogames/lib/datadir"
 	"github.com/ahmedtd/gogames/lib/resource/loader"
 
 	"github.com/hajimehoshi/ebiten/v2"
@@ -17,16 +19,12 @@ import (
 //
 // For now, run with:
 //
-//     go run ./sandgrid/cmd/sandgrid
+//     go run ./games/sandgrid/cmd/sandgrid
 
-var (
-	assetDir = flag.String("asset-dir", "./games/sandgrid/rawassets", "Asset directory to use.")
-)
+var dataDir = datadir.Flag(nil)
 
 func main() {
 	flag.Parse()
-
-	log.Printf("--asset-dir=%q", *assetDir)
 
 	if err := do(); err != nil {
 		log.Fatalf("Error: %v", err)
@@ -37,7 +35,7 @@ func do() error {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	loader, err := loader.New(*assetDir)
+	loader, err := loader.New(filepath.Join(*dataDir, "sandgrid"))
 	if err != nil {
 		return fmt.Errorf("while creating resource loader: %w", err)
 	}

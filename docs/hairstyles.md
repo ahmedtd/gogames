@@ -381,7 +381,7 @@ simulation alike, so the hair grown is the hair the solver holds:
 - **Removed:** `figure.HairRig` and its cloth (hairsim.go), its GPU job
   `JobHair` and its WGSL, `Spec.Hair`, `Hair.Curly` (the afro's shading
   without a highlight), `mh.Hair`, and the ten vendored styles
-  (`third_party/makehuman/data/hair`, 14 MB). docs/hair.md is now about
+  (`data/third_party/makehuman/data/hair`, 14 MB). docs/hair.md is now about
   the eyebrows and eyelashes, with a note of what was there.
 - **The viewer** has one Hair mode: the style's authoring, then the
   eyebrows and eyelashes and their colour, then the highlight and Frame

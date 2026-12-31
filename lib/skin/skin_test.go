@@ -119,7 +119,7 @@ func TestInvert(t *testing.T) {
 // TestBake bakes the default appearance from the repo's layer maps, and
 // writes it to $SKIN_BAKE if set.
 func TestBake(t *testing.T) {
-	dir := filepath.Join("..", "..", "third_party", "makehuman", "data", "skinlayers")
+	dir := filepath.Join("..", "..", "data", "third_party", "makehuman", "data", "skinlayers")
 	l, err := LoadLayers(dir)
 	if err != nil {
 		t.Skipf("no layer maps (are the Git LFS files fetched?): %v", err)

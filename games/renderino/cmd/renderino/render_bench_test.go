@@ -39,7 +39,7 @@ var poseImageDir = flag.String("pose-image-dir", "", "If set, TestBenchPoses wri
 func newBenchRenderer(tb testing.TB, pose benchPose) *Renderer {
 	tb.Helper()
 
-	r, err := newHeadlessRenderer(runtime.GOMAXPROCS(0))
+	r, err := newHeadlessRenderer(testDataDir(tb), runtime.GOMAXPROCS(0))
 	if err != nil {
 		tb.Fatalf("while creating renderer: %v", err)
 	}

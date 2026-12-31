@@ -6,7 +6,8 @@ import (
 	"image/color"
 	"testing"
 
-	"github.com/ahmedtd/gogames/embeddedassets/departuremonofont"
+	"github.com/ahmedtd/gogames/lib/assets/departuremonofont"
+	"github.com/ahmedtd/gogames/lib/datadir"
 	"github.com/ahmedtd/gogames/lib/imui"
 	"github.com/gogpu/gputypes"
 	"github.com/gogpu/wgpu"
@@ -105,7 +106,15 @@ func render(t *testing.T, dev *wgpu.Device, format gputypes.TextureFormat, w, h 
 }
 
 func newContext(t *testing.T) *imui.Context {
-	f, err := opentype.Parse(departuremonofont.DepartureMonoOTF)
+	dataDir, err := datadir.Find()
+	if err != nil {
+		t.Fatal(err)
+	}
+	otf, err := departuremonofont.LoadOTF(dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := opentype.Parse(otf)
 	if err != nil {
 		t.Fatal(err)
 	}

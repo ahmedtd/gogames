@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/ahmedtd/gogames/lib/datadir"
 )
 
 // ModifierKind says how a modifier's value maps to targets.
@@ -317,22 +319,24 @@ func (ms *Modifiers) Targets(v Values) map[string]float64 {
 	return w
 }
 
+// DataDir is the MakeHuman data directory within the repository's data
+// directory (datadir): third_party/makehuman/data.
+func DataDir(dataRoot string) string {
+	return filepath.Join(dataRoot, "third_party", "makehuman", "data")
+}
+
 // FindDataDir locates the MakeHuman data vendored in this repository
-// (third_party/makehuman/data) by walking up from the working directory.
+// (data/third_party/makehuman/data) by walking up from the working
+// directory, as tests do; programs take --data-dir (datadir.Flag) and use
+// DataDir.
 func FindDataDir() (string, error) {
-	dir, err := os.Getwd()
+	root, err := datadir.Find()
 	if err != nil {
 		return "", err
 	}
-	for {
-		p := filepath.Join(dir, "third_party", "makehuman", "data")
-		if st, err := os.Stat(filepath.Join(p, "3dobjs", "base.obj")); err == nil && !st.IsDir() {
-			return p, nil
-		}
-		parent := filepath.Dir(dir)
-		if parent == dir {
-			return "", fmt.Errorf("third_party/makehuman/data not found above the working directory")
-		}
-		dir = parent
+	p := DataDir(root)
+	if st, err := os.Stat(filepath.Join(p, "3dobjs", "base.obj")); err != nil || st.IsDir() {
+		return "", fmt.Errorf("no MakeHuman data in %s", p)
 	}
+	return p, nil
 }

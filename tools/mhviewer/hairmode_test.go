@@ -53,13 +53,13 @@ func TestHairChoice(t *testing.T) {
 func TestGrownChoice(t *testing.T) {
 	v := &viewer{}
 	g := &v.hair.grown
-	if err := g.listGrown("../../" + defaultHairstyleDir); err != nil {
+	if err := g.listGrown("../../data/" + hairstyleSubdir); err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Contains(g.names, "long") || !slices.Contains(g.names, "short") {
 		t.Fatalf("styles %q", g.names)
 	}
-	if err := v.loadGrown("../../" + defaultHairstyleDir + "/long.json"); err != nil {
+	if err := v.loadGrown("../../data/" + hairstyleSubdir + "/long.json"); err != nil {
 		t.Fatal(err)
 	}
 	if g.st == nil || g.st.Name != "long" || g.gen != 1 {

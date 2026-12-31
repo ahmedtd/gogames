@@ -14,8 +14,9 @@ import (
 	"runtime/pprof"
 	"time"
 
-	"github.com/ahmedtd/gogames/embeddedassets/departuremonofont"
-	"github.com/ahmedtd/gogames/embeddedassets/kenneycastlekit"
+	"github.com/ahmedtd/gogames/lib/assets/departuremonofont"
+	"github.com/ahmedtd/gogames/lib/assets/kenneycastlekit"
+	"github.com/ahmedtd/gogames/lib/datadir"
 	"github.com/ahmedtd/gogames/lib/graphics/renderable3"
 	"github.com/ahmedtd/gogames/lib/graphics/scene3"
 	"github.com/ahmedtd/vmath/fmat44"
@@ -43,6 +44,7 @@ func main() {
 
 type RunCommand struct {
 	numRenderThreads int
+	dataDir          *string
 }
 
 var _ subcommands.Command = (*RunCommand)(nil)
@@ -61,6 +63,7 @@ func (c *RunCommand) Usage() string {
 
 func (c *RunCommand) SetFlags(f *flag.FlagSet) {
 	f.IntVar(&c.numRenderThreads, "num-render-threads", 0, "How many render threads should be used?")
+	c.dataDir = datadir.Flag(f)
 }
 
 func (c *RunCommand) Execute(ctx context.Context, f *flag.FlagSet, args ...any) subcommands.ExitStatus {
@@ -77,7 +80,7 @@ func (c *RunCommand) executeError(ctx context.Context, f *flag.FlagSet, args ...
 		log.Println(http.ListenAndServe("localhost:8080", nil))
 	}()
 
-	renderer, err := NewRenderer(c.numRenderThreads)
+	renderer, err := NewRenderer(*c.dataDir, c.numRenderThreads)
 	if err != nil {
 		return fmt.Errorf("while creating renderer: %w", err)
 	}
@@ -126,14 +129,18 @@ type Renderer struct {
 
 var _ ebiten.Game = &Renderer{}
 
-func NewRenderer(numRenderThreads int) (*Renderer, error) {
+func NewRenderer(dataDir string, numRenderThreads int) (*Renderer, error) {
 
-	ballistaMesh, err := kenneycastlekit.LoadSiegeBallista(false)
+	ballistaMesh, err := kenneycastlekit.LoadSiegeBallista(dataDir, false)
 	if err != nil {
 		return nil, fmt.Errorf("while loading ballista mesh: %w", err)
 	}
 
-	uiFaceSource, err := text.NewGoTextFaceSource(bytes.NewReader(departuremonofont.DepartureMonoOTF))
+	fontOTF, err := departuremonofont.LoadOTF(dataDir)
+	if err != nil {
+		return nil, err
+	}
+	uiFaceSource, err := text.NewGoTextFaceSource(bytes.NewReader(fontOTF))
 	if err != nil {
 		return nil, fmt.Errorf("while loading Departure Mono font: %w", err)
 	}
