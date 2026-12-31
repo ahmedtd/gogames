@@ -13,7 +13,6 @@ require (
 	github.com/hajimehoshi/ebiten/v2 v2.8.5
 	golang.org/x/image v0.20.0
 	golang.org/x/sync v0.16.0
-	google.golang.org/protobuf v1.25.0
 )
 
 require (
